@@ -48,8 +48,10 @@ See [`IMPROVEMENT_SUGGESTIONS.md`](./IMPROVEMENT_SUGGESTIONS.md) for a prioritiz
 - Run `npm run test:all` for unit tests + fixture drift checks.
 - `npm run test:eval-pipeline` runs the full audio→features pipeline over the Rainbow Passage
   at **two frame rates**: the historical 93 ms chunked walk and the app's real
-  requestAnimationFrame hop. They are different operating points — every EMA rate and
-  steady-state tolerance in the analyzer is per frame — so both are asserted.
+  60 Hz hop. They are different operating points — every EMA rate and
+  steady-state tolerance in the analyzer is per frame — so both are asserted. The app drives
+  the analyzer at exactly that 60 Hz rate whatever the display refreshes at
+  (`analysis-clock.js`); `analysis-clock.test.mjs` checks the metrics agree at 30–144 fps.
 
 ### Resonance validity and reliability
 

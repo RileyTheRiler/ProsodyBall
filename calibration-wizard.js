@@ -1,3 +1,5 @@
+import { AnalysisClock, ANALYSIS_STEP_SEC } from './analysis-clock.js';
+
 // The vowel set §5's Phase 4 entry names, in the order it names them. Each is ONE production
 // and becomes ONE segment: the ceiling search compares candidates on how well they track
 // formants across the vowel space, and a boundary run through a continuity tracker is a
@@ -53,6 +55,7 @@ export class CalibrationWizard {
     this.dialog = this.overlay?.querySelector?.('[role="dialog"]') || this.overlay;
     this.focusManager = focusManager;
     this.isWizardLoopActive = false;
+    this._analysisClock = new AnalysisClock();
   }
 
   _show() {
@@ -66,6 +69,16 @@ export class CalibrationWizard {
     this.overlay?.classList.remove('show');
     this.focusManager?.deactivate(this.dialog);
     this.isWizardLoopActive = false;
+  }
+
+  // Drive the analyzer at its fixed 60 Hz operating point (see analysis-clock.js). These loops
+  // sleep 60–80 ms between iterations, and used to call update() once per iteration with the
+  // whole gap as dt — ~15 updates a second, a quarter of the rate every per-frame time constant
+  // in the analyzer is tuned for. The calibration readings were taken at that rate.
+  // At least one step per iteration: each loop reads fresh analyzer state right after this.
+  _stepAnalyzer(analyzer, dt) {
+    const steps = Math.max(1, this._analysisClock.advance(dt));
+    for (let i = 0; i < steps; i++) analyzer.update(ANALYSIS_STEP_SEC);
   }
 
   cancel() {
@@ -293,12 +306,13 @@ export class CalibrationWizard {
 
     const start = performance.now();
     let last = start;
+    this._analysisClock.reset();
     while ((performance.now() - start) / 1000 < holdSecs && this.isWizardLoopActive) {
       if (!this.overlay?.classList.contains('show')) { this.isWizardLoopActive = false; break; }
       const now = performance.now();
       const dt = (now - last) / 1000;
       last = now;
-      analyzer.update(Math.max(0.016, dt));
+      this._stepAnalyzer(analyzer, dt);
       const e = analyzer.metrics?.energy || 0;
       if (vuFill) vuFill.style.width = `${Math.min(100, e * 500)}%`;
       onFrame();
@@ -410,12 +424,13 @@ export class CalibrationWizard {
     const f1 = [], f2 = [], disp = [];
     const start = performance.now();
     let last = start;
+    this._analysisClock.reset();
     while ((performance.now() - start) / 1000 < HOLD_SECS && this.isWizardLoopActive) {
       if (!this.overlay?.classList.contains('show')) { this.isWizardLoopActive = false; break; }
       const now = performance.now();
       const dt = (now - last) / 1000;
       last = now;
-      analyzer.update(Math.max(0.016, dt));
+      this._stepAnalyzer(analyzer, dt);
 
       const e = analyzer.metrics?.energy || 0;
       if (vuFill) vuFill.style.width = `${Math.min(100, e * 500)}%`;
@@ -521,6 +536,8 @@ export class CalibrationWizard {
     const roomStart = performance.now();
     let last = performance.now();
 
+    this._analysisClock.reset();
+
     while ((performance.now() - roomStart) / 1000 < maxWait && this.isWizardLoopActive) {
       if (!this.overlay?.classList.contains('show')) {
         this.isWizardLoopActive = false;
@@ -530,7 +547,7 @@ export class CalibrationWizard {
       const now = performance.now();
       const dt = (now - last) / 1000;
       last = now;
-      analyzer.update(Math.max(0.016, dt));
+      this._stepAnalyzer(analyzer, dt);
 
       if (vuFill) {
         const e = analyzer.metrics?.energy || 0;
@@ -617,6 +634,7 @@ export class CalibrationWizard {
     this.skipBtn?.addEventListener('click', onLoopSkip);
 
     try {
+    this._analysisClock.reset();
     while ((performance.now() - vowelStart) / 1000 < vowelTimeout && this.isWizardLoopActive) {
       if (!this.overlay?.classList.contains('show')) {
         this.isWizardLoopActive = false;
@@ -626,7 +644,7 @@ export class CalibrationWizard {
       const now = performance.now();
       const dt = (now - last) / 1000;
       last = now;
-      analyzer.update(Math.max(0.016, dt));
+      this._stepAnalyzer(analyzer, dt);
 
       if (ctx) {
         ctx.clearRect(0, 0, canvas.width, canvas.height);

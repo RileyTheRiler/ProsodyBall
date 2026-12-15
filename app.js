@@ -1,4 +1,4 @@
-import { computeProsodyScore, computeRawProsody, pitchHzToPosition, getMicDiagnostics, ensureAudioContextRunning, clamp01, computeFrameReliability, normalizeAgainstPercentiles, normalizeAgainstRange, computeWeightTarget, computeAttackHardness, computeGenderScore, genderScoreToHue, computeSpectralCentroid, fitFormantDispersion, formantEstimateConfidence, computeCepstrum, computeCPP, computeGenderScoreMulti, computeModalF0Femininity, computeSibilantFemininity, dispersionToFemininity, cppToFemininity, correctOctaveError, aPosterioriSnrDb, snrToConfidence, snrTier, adaptiveOverSubtraction, NOISE_PROFILE_UPDATE_RATE, steadyStateWeight, selectResonanceMethod, FEMINIZATION_CUE_WEIGHTS, MASCULINIZATION_CUE_WEIGHTS, pitchHzToLogPosition, summarizeVoiceCloud, voiceMapZoneFromRules, fitPersonalRange, rangeFromExtremeSamples, summarizeClipMetrics, summarizePhraseTake, fitFormantScale, formantPatternResiduals, resonanceAbsoluteV2, poolFormantScale, resonanceScoreV1, classifyVowel, f2PositionFromResidual, normalizeResidualScale, VOWEL_TEMPLATE_FORMANTS, ResonanceAggregator, frameValidity, formantMeasurementNoise, crossEstimatorAgreement, resonanceConfidence, RESONANCE_CONFIDENCE_FLOOR, spectralBrightness, windowHomogeneity, rhoticFromRho, residualScaleFactor, selectLpcCeiling, LPC_DEFAULT_CEILING_HZ, LPC_CEILING_CANDIDATES_HZ, LPC_CEILING_MIN_FRAMES, FORMANT_NOISE_F0_REF_HZ } from './dsp-utils.js';
+import { computeProsodyScore, computeRawProsody, pitchHzToPosition, getMicDiagnostics, ensureAudioContextRunning, clamp01, computeFrameReliability, normalizeAgainstPercentiles, normalizeAgainstRange, computeWeightTarget, computeAttackHardness, computeGenderScore, genderScoreToHue, computeSpectralCentroid, fitFormantDispersion, formantEstimateConfidence, computeCepstrum, computeCPP, computeGenderScoreMulti, computeModalF0Femininity, computeSibilantFemininity, dispersionToFemininity, cppToFemininity, correctOctaveError, isSearchBandEdgeDip, aPosterioriSnrDb, snrToConfidence, snrTier, adaptiveOverSubtraction, NOISE_PROFILE_UPDATE_RATE, steadyStateWeight, selectResonanceMethod, FEMINIZATION_CUE_WEIGHTS, MASCULINIZATION_CUE_WEIGHTS, pitchHzToLogPosition, semitoneSpread, noiseCalibrationKeepMask, summarizeVoiceCloud, voiceMapZoneFromRules, fitPersonalRange, rangeFromExtremeSamples, summarizeClipMetrics, summarizePhraseTake, fitFormantScale, formantPatternResiduals, resonanceAbsoluteV2, poolFormantScale, resonanceScoreV1, classifyVowel, f2PositionFromResidual, normalizeResidualScale, VOWEL_TEMPLATE_FORMANTS, ResonanceAggregator, frameValidity, formantMeasurementNoise, crossEstimatorAgreement, resonanceConfidence, RESONANCE_CONFIDENCE_FLOOR, spectralBrightness, windowHomogeneity, rhoticFromRho, residualScaleFactor, selectLpcCeiling, LPC_DEFAULT_CEILING_HZ, LPC_CEILING_CANDIDATES_HZ, LPC_CEILING_MIN_FRAMES, FORMANT_NOISE_F0_REF_HZ } from './dsp-utils.js';
 import {
   RESONANCE_METRIC_VERSION, RESONANCE_SCALE_ABSOLUTE, RESONANCE_SCALE_CONTROL,
   RESONANCE_POPULATION_SPAN, RESONANCE_PROFILE_KEY,
@@ -13,6 +13,7 @@ import { PRACTICE_PHRASES, scorePhraseTake, buildContourSeries, practiceTipForGo
 import { buildPhraseSpeechSummary } from './speech-feedback.js';
 import { PerformanceMonitor } from './performance-monitor.js';
 import { CalibrationWizard } from './calibration-wizard.js';
+import { AnalysisClock } from './analysis-clock.js';
 import { runCalibrationWithTimeout } from './calibration-runner.js';
 import { BulbController } from './bulb-controller.js';
 import { NecklaceController, HapticSrc } from './necklace-controller.js';
@@ -62,7 +63,24 @@ function escapeHtml(text) {
 // ============================================================
 // YIN_THRESHOLD and PITCH_CONFIDENCE_FACTOR now come from dsp-constants.generated.js
 // (single source of truth: dsp-constants.json) — imported above, not defined here.
-const INTONATION_ST_DIVISOR = 6.0;        // Semitone std-dev mapped to [0,1] bounce (0–1 ST flat, 2–4 conversational, 4–6 expressive)
+// YIN search band, FIXED for the whole session. It used to be narrowed to the range learned
+// from the first ~5 s of speech (min×0.85 … max×1.15 of a p05–p95 fit), and a period shorter
+// than the band's minPeriod cannot be found at all: YIN's first dip at or above minPeriod is
+// then the SECOND period, so the estimate halves — at full confidence. Learned from a 112–165 Hz
+// start, a true 250 Hz read 125 Hz, 280 read 141, 320 read 160. That is exactly the user who
+// trains upward. The learned range still scales the display (pitchEffort); it no longer limits
+// what can be measured. Widening the band to 55–600 Hz added no gross errors on low or
+// weak-fundamental synthetic voices against the old 68–437 Hz default.
+const PITCH_SEARCH_MIN_HZ = 55;
+const PITCH_SEARCH_MAX_HZ = 600;
+// Seconds of continuous non-pitch before the pitch median filter forgets the last phrase. A
+// 7-entry median carried across a pause reports the PREVIOUS phrase's pitch for the first few
+// frames of the next one; a stop closure inside a word is shorter than this and keeps it.
+const PITCH_MEDIAN_RESET_SECS = 0.1;
+const INTONATION_ST_DIVISOR = 6.0;
+// Per-update (60 Hz) fade of the bounce reading while there is no new pitch evidence: ~0.8 s
+// half-life, so it rides through word gaps and fades over a couple of seconds of silence.
+const BOUNCE_HOLD_DECAY = 0.985;        // Semitone std-dev mapped to [0,1] bounce (0–1 ST flat, 2–4 conversational, 4–6 expressive)
 const TEMPO_TRANSITION_DIVISOR = 12;      // Energy crossings → [0,1] tempo
 const VOWEL_ONSET_SECS = 0.15;           // Seconds of sustain before vowel metric starts rising (sustain/diagnostic mode)
 const VOWEL_SATURATION_SECS = 0.6;       // Additional seconds to reach vowel = 1.0 (sustain/diagnostic mode)
@@ -223,7 +241,10 @@ export class VoiceAnalyzer {
     // Pitch
     this.pitchHistory = [];
     this.pitchHistoryMax = 30;
-    this.lastPitch = 0;
+    this.lastPitch = 0;          // most recent detected pitch — HELD through unvoiced frames
+    this.currentPitch = 0;       // this frame's pitch; 0 when the frame has none
+    this.pitchIsFresh = false;   // this frame's pitch is a new estimate, not a held worker value
+    this._unvoicedSecs = 0;
     this.smoothPitchHz = 160; // smoothed Hz for color mapping
     this._pitchMedianBuf = []; // for octave-jump suppression
     this.pitchConfidence = 0;  // 0=unreliable, 1=very confident (from YIN CMND)
@@ -545,6 +566,7 @@ export class VoiceAnalyzer {
     this.noiseFloor = 0.015; // default, will be calibrated
     this.hfNoiseFloor = 0; // HF baseline for fans/AC
     this.noiseCalibrationSamples = [];
+    this.noiseCalibrationMags = []; // per-frame linear spectra, so loud frames can be removed
     this.hfCalibrationSamples = [];
     this.noiseCalibrationDuration = 1.0; // seconds — longer for steady noise like fans
     this.noiseCalibrationTimer = 0;
@@ -750,6 +772,10 @@ export class VoiceAnalyzer {
     this.smoothPitchHz = 160;
     this._pitchMedianBuf = [];
     this.pitchConfidence = 0;
+    this.lastPitch = 0;
+    this.currentPitch = 0;
+    this.pitchIsFresh = false;
+    this._unvoicedSecs = 0;
     this.smoothResonance = 0.5;
     this.smoothF1 = 500;
     this.smoothF2 = 1500;
@@ -876,6 +902,7 @@ export class VoiceAnalyzer {
     this.syllableImpulse = 0;
     this.syllableState = 'silent';
     this.noiseCalibrationSamples = [];
+    this.noiseCalibrationMags = []; // per-frame linear spectra, so loud frames can be removed
     this.hfCalibrationSamples = [];
     this.noiseCalibrationTimer = 0;
     this.isCalibrated = false;
@@ -893,6 +920,7 @@ export class VoiceAnalyzer {
   /** Reset calibration state so a fresh calibration can run cleanly */
   resetCalibration() {
     this.noiseCalibrationSamples = [];
+    this.noiseCalibrationMags = []; // per-frame linear spectra, so loud frames can be removed
     this.hfCalibrationSamples = [];
     this.micCalibrationTiltSamples = [];
     this.noiseCalibrationTimer = 0;
@@ -919,28 +947,43 @@ export class VoiceAnalyzer {
     const n = samples.length;
 
     if (n >= MIN_NOISE_PROFILE_FRAMES) {
-      let sum = 0, sqSum = 0;
+      // Frames that are not room noise are dropped BEFORE anything is measured from them. The
+      // room check asks for quiet, but people cough, say "ok", or bump the desk — and a
+      // mean + 4·std floor over one second is dominated by that one event: 10 frames of a word at
+      // 0.1 RMS among 50 frames of 0.003 RMS room put the floor at ~0.16, pitch detection then
+      // needed ~0.32 RMS, and the slow adaptation took ~19 s to bring it back. The outlier test
+      // is robust (median + 6 × MAD-σ, with a relative floor on the scale so a perfectly steady
+      // room does not reject its own ordinary variation), so in a quiet room nothing is dropped
+      // and the floor is exactly what it was.
+      const keep = noiseCalibrationKeepMask(samples);
+      let kept = 0, sum = 0, sqSum = 0;
       for (let i = 0; i < n; i++) {
+        if (!keep[i]) continue;
+        kept++;
         sum += samples[i];
         sqSum += samples[i] * samples[i];
       }
-      const mean = sum / n;
+      const mean = sum / kept;
       // Optimize standard deviation with single pass: Math.sqrt(E[X^2] - (E[X])^2)
-      const std = Math.sqrt(Math.max(0, (sqSum / n) - (mean * mean)));
+      const std = Math.sqrt(Math.max(0, (sqSum / kept) - (mean * mean)));
+      this.noiseCalibrationRejectedFrames = n - kept;
 
       // Set floor at mean + 4*std — aggressively above ambient noise (fans, AC, etc)
       this.noiseFloor = Math.max(0.01, mean + std * 4);
 
-      // HF noise floor — mean + 2*std of HF energy during silence
+      // HF noise floor — mean + 2*std of HF energy during silence (the same kept frames: a
+      // cough is broadband, so it inflates the HF baseline and mutes articulation all session)
       const hfSamples = this.hfCalibrationSamples;
-      let hfSum = 0, hfSqSum = 0;
+      let hfSum = 0, hfSqSum = 0, hfN = 0;
       for (let i = 0; i < hfSamples.length; i++) {
+        if (i < n && !keep[i]) continue;
+        hfN++;
         hfSum += hfSamples[i];
         hfSqSum += hfSamples[i] * hfSamples[i];
       }
-      const hfMean = hfSamples.length ? hfSum / hfSamples.length : 0;
-      const hfStd = hfSamples.length
-        ? Math.sqrt(Math.max(0, (hfSqSum / hfSamples.length) - (hfMean * hfMean)))
+      const hfMean = hfN ? hfSum / hfN : 0;
+      const hfStd = hfN
+        ? Math.sqrt(Math.max(0, (hfSqSum / hfN) - (hfMean * hfMean)))
         : 0;
       this.hfNoiseFloor = hfMean + hfStd * 2;
 
@@ -949,17 +992,27 @@ export class VoiceAnalyzer {
         this.micTiltBaselineDb = sorted[Math.floor(sorted.length / 2)];
       }
 
-      // Average the accumulated spectral profile
+      // Average the accumulated spectral profile over the kept frames. Spectral subtraction
+      // removes this profile from every frame for the rest of the session, so a word left in
+      // it would be subtracted from the user's own voice.
       if (this.noiseSpectralProfile) {
+        let divisor = n;
+        const mags = this.noiseCalibrationMags || [];
+        for (let f = 0; f < n; f++) {
+          if (keep[f] || !mags[f] || mags[f].length !== this.noiseSpectralProfile.length) continue;
+          for (let i = 0; i < this.noiseSpectralProfile.length; i++) this.noiseSpectralProfile[i] -= mags[f][i];
+          divisor--;
+        }
         for (let i = 0; i < this.noiseSpectralProfile.length; i++) {
-          this.noiseSpectralProfile[i] /= n;
+          this.noiseSpectralProfile[i] = Math.max(0, this.noiseSpectralProfile[i] / divisor);
         }
       }
+      this.noiseCalibrationMags = [];
       // A real calibration replaces the thresholds outright, so recalibrating into a
       // quieter room can lower them again.
       this.syllableThreshold = this.noiseFloor * 1.2;
       this.sustainedThreshold = this.noiseFloor * 1.5;
-      console.log(`Noise calibrated: floor=${(this.noiseFloor * 1000).toFixed(1)}mRMS, hfFloor=${this.hfNoiseFloor.toFixed(4)}, micTilt=${this.micTiltBaselineDb.toFixed(1)}dB, frames=${n}`);
+      console.log(`Noise calibrated: floor=${(this.noiseFloor * 1000).toFixed(1)}mRMS, hfFloor=${this.hfNoiseFloor.toFixed(4)}, micTilt=${this.micTiltBaselineDb.toFixed(1)}dB, frames=${n}, rejected=${n - kept}`);
     } else {
       // Nothing measured — only raise the thresholds toward the fallback floor, never
       // lower ones an earlier calibration had already established.
@@ -1249,10 +1302,9 @@ export class VoiceAnalyzer {
       dsBuf[i] = (buf[2 * i] + buf[2 * i + 1]) * 0.5;
     }
 
-    // Adjust params for downsampled rate (Adaptive bounds based on voice profile)
-    // Add a 15% safety buffer to variations on the frequency scale
-    const safeMinHz = Math.max(40, this.pitchProfile.min * 0.85);
-    const safeMaxHz = Math.min(600, this.pitchProfile.max * 1.15);
+    // Fixed search band — see PITCH_SEARCH_MIN_HZ for why it is not the learned range.
+    const safeMinHz = PITCH_SEARCH_MIN_HZ;
+    const safeMaxHz = PITCH_SEARCH_MAX_HZ;
 
     // Convert safely to period limits (Inverted: Max Hz maps to Min Period)
     const minPeriod = Math.max(2, Math.floor(dsRate / safeMaxHz)); 
@@ -1323,6 +1375,7 @@ export class VoiceAnalyzer {
     // fundamental dip is weak (common for deep voices), reporting double the pitch. Recover the
     // true (longer) period when an equally-good-or-better dip exists at a multiple of bestTau.
     bestTau = correctOctaveError(cmnd, bestTau, { maxPeriod });
+    if (isSearchBandEdgeDip(cmnd, bestTau, { minPeriod, maxPeriod })) return 0;
 
     // Step 4: Parabolic interpolation for sub-sample accuracy
     let period = bestTau;
@@ -1358,6 +1411,7 @@ export class VoiceAnalyzer {
   }
 
   detectPitch(precomputedRms) {
+    this.pitchIsFresh = false;
     const silenceThreshold = this.isCalibrated ? this.noiseFloor * 2.5 : 0.015;
     if (Number.isFinite(precomputedRms) && precomputedRms < silenceThreshold) return 0;
 
@@ -1370,8 +1424,8 @@ export class VoiceAnalyzer {
         samples: samples.buffer,
         options: {
           sampleRate: this.audioCtx.sampleRate,
-          minHz: Math.max(40, this.pitchProfile.min * 0.85),
-          maxHz: Math.min(600, this.pitchProfile.max * 1.15),
+          minHz: PITCH_SEARCH_MIN_HZ,
+          maxHz: PITCH_SEARCH_MAX_HZ,
           threshold: YIN_THRESHOLD,
           confidenceFactor: PITCH_CONFIDENCE_FACTOR,
         },
@@ -1390,10 +1444,12 @@ export class VoiceAnalyzer {
       } else {
         this.pitchWorkerLastHz = 0;
       }
+      this.pitchIsFresh = true;
       return this.pitchWorkerLastHz;
     }
 
     if (this.pitchWorkerLastConsumed > 0) return this.pitchWorkerLastHz;
+    this.pitchIsFresh = true;
     return this._detectPitchSync(precomputedRms);
   }
 
@@ -1436,10 +1492,13 @@ export class VoiceAnalyzer {
       let eLowTilt = 0, eHighTilt = 0;
       const aWeights = this._aWeightTableFor(fftBinHz, this.frequencyData.length);
 
+      const frameMags = new Float32Array(this.frequencyData.length);
+      this.noiseCalibrationMags.push(frameMags);
       for (let i = 0; i < this.frequencyData.length; i++) {
         // Convert Decibels to Linear Magnitude for proper calibration scaling
         const linearMag = Math.pow(10, this.frequencyData[i] / 20);
         this.noiseSpectralProfile[i] += linearMag;
+        frameMags[i] = linearMag;
 
         const freqHz = i * fftBinHz;
         const powerA = linearMag * linearMag * aWeights[i];
@@ -1487,12 +1546,34 @@ export class VoiceAnalyzer {
     if (rms > this.noiseFloor * 2) {
       pitch = this.detectPitch(rms);
     }
+    this.currentPitch = pitch;
+    if (pitch > 0) {
+      this._unvoicedSecs = 0;
+    } else {
+      // No pitch this frame, so no pitch confidence either. Left alone, the value from the last
+      // voiced frame stood through every silent frame after it (the gate above returns before
+      // YIN runs): 3 s of room noise after speech read as confidence 0.87 and was counted as
+      // voiced in clip review, phrase segmentation and the recorder's own silence gate.
+      this.pitchConfidence = 0;
+      this.pitchIsFresh = false;
+      this._unvoicedSecs += dt;
+      if (this._unvoicedSecs >= PITCH_MEDIAN_RESET_SECS && this._pitchMedianBuf.length) {
+        this._pitchMedianBuf.length = 0;
+        this.pitchWorkerLastHz = 0;
+      }
+    }
     if (pitch > 0) {
       this.lastPitch = pitch;
-      this.pitchHistory.push(pitch);
-      if (this.pitchHistory.length > this.pitchHistoryMax) this.pitchHistory.shift();
+      // Bounce reads this history, so it takes only NEW, confident estimates: a held worker
+      // value pushed twice counts one pitch twice, and a low-confidence frame is where octave
+      // errors live — one of those is 12 semitones against a spread measured in single digits.
+      const usablePitch = this.pitchIsFresh && this.pitchConfidence > 0.4;
+      if (usablePitch) {
+        this.pitchHistory.push(pitch);
+        if (this.pitchHistory.length > this.pitchHistoryMax) this.pitchHistory.shift();
+      }
       // --- MODAL (median) F0 over a voiced window — habitual pitch, not the momentary note ---
-      if (this.pitchConfidence > 0.4) {
+      if (usablePitch) {
         this.modalF0Buf.push(pitch);
         if (this.modalF0Buf.length > this.modalF0BufMax) this.modalF0Buf.shift();
       }
@@ -2103,20 +2184,15 @@ export class VoiceAnalyzer {
     // 1. BOUNCE — pitch variation in semitones relative to modal F0.
     // Using semitones instead of Hz means the score is invariant to the user's absolute pitch:
     // the same expressive range sounds the same whether produced by a bass or a soprano.
-    if (this.pitchHistory.length > 3 && this.modalF0Hz > 0) {
-      const fRef = this.modalF0Hz;
-      const len = this.pitchHistory.length;
-      let stSum = 0;
-      for (let i = 0; i < len; i++) stSum += 12 * Math.log2(this.pitchHistory[i] / fRef);
-      const stMean = stSum / len;
-      let stSqSum = 0;
-      for (let i = 0; i < len; i++) {
-        const d = 12 * Math.log2(this.pitchHistory[i] / fRef) - stMean;
-        stSqSum += d * d;
-      }
-      this.metrics.bounce = clamp01(Math.sqrt(stSqSum / len) / INTONATION_ST_DIVISOR);
-    } else {
-      this.metrics.bounce *= 0.95;
+    // Computed into a local and committed below, once this frame's reliability is known: the
+    // "freeze on a muddy frame" branch has to be able to keep LAST frame's value, which it
+    // cannot do if this frame's has already overwritten it.
+    const prevBounce = this.metrics.bounce;
+    let bounceRaw = null;
+    if (this.pitchHistory.length > 3) {
+      // Octave errors (12 st from the window's median) are dropped before the spread is taken;
+      // see semitoneSpread.
+      bounceRaw = clamp01(semitoneSpread(this.pitchHistory) / INTONATION_ST_DIVISOR);
     }
 
     // Pre-calculate robust baseline for dynamic thresholding across metrics
@@ -2233,7 +2309,6 @@ export class VoiceAnalyzer {
     this.metrics.attack = this.attackImpulse;
 
     const voicedStrength = normalizeAgainstPercentiles(gatedRms, this.energyPercentiles.p50, this.energyPercentiles.p90, 1);
-    const pitchGate = pitch > 0 ? 1 : 0.35;
     const reliability = computeFrameReliability({
       pitchConfidence: this.pitchConfidence,
       formantConfidence: this.formantConfidence,
@@ -2250,12 +2325,18 @@ export class VoiceAnalyzer {
     const confidenceGate = this.isSpeechFrame ? reliability.confidenceGate : 0;
     this.wasLastFrameReliable = reliableFrame;
 
-    // Stricter confidence gating
-    if (!reliableFrame && gatedRms < this.energyPercentiles.p75) {
-      // Freeze/slow-decay updates when signal is muddy or user is breathing
-      this.metrics.bounce *= 0.95;
+    // Bounce moves only on frames that carry pitch evidence. It is the spread of the recent
+    // pitch track, and an unvoiced frame — a consonant, the gap between words, a breath — adds
+    // nothing to that track, so it HOLDS (fading slowly) instead of being re-scaled. It used to
+    // be multiplied by confidence × 0.35 on every unvoiced frame, which made it mostly a measure
+    // of how much of the time the speaker was voiced; that only looked right while a stale
+    // pitch confidence (never reset after voicing ended) propped the multiplier up. A muddy
+    // voiced frame is treated the same way: no update rather than a down-scaled one.
+    const muddy = !reliableFrame && gatedRms < this.energyPercentiles.p75;
+    if (pitch > 0 && bounceRaw != null && !muddy) {
+      this.metrics.bounce = bounceRaw * confidenceGate;
     } else {
-      this.metrics.bounce *= confidenceGate * pitchGate;
+      this.metrics.bounce = prevBounce * BOUNCE_HOLD_DECAY;
     }
 
     // Articulation eases toward the gated target. The gate is applied to the TARGET, not to
@@ -3788,6 +3869,7 @@ export class VoxBallGame {
     this.canvas = document.getElementById('gameCanvas');
     this.ctx = this.canvas.getContext('2d');
     this.analyzer = new VoiceAnalyzer();
+    this.analysisClock = new AnalysisClock();
     this.isRunning = false;
     this._isStarting = false; // guard for startGame/stopGame race
     this.lastTime = 0;
@@ -4503,9 +4585,12 @@ export class VoxBallGame {
         // Snapshot live analysis so the clip can carry review metrics. The attempt owns
         // and rate-limits this array; the recorder timer itself may run faster for PCM.
         attempt.addMetric(token, nowMs, {
-          hz: a.smoothPitchHz,
+          // This frame's own (median-filtered) pitch, not the EMA-smoothed display value: the
+          // display value lags onsets and is HELD through unvoiced frames, which flattened
+          // phrase-final contours and carried a phrase's last pitch into the pause after it.
+          hz: a.currentPitch,
           conf: a.pitchConfidence,
-          voiced: isSpeech && a.lastPitch > 0,
+          voiced: isSpeech && a.currentPitch > 0,
           // Clip review is a presentation surface: it reads CONTROL, the same number the ball
           // showed while the clip was being recorded. A suppressed frame has no reading and is
           // excluded from the clip average by `voiced`, so it is never averaged in as 0.
@@ -6433,6 +6518,7 @@ export class VoxBallGame {
       this.wakeLock.request();
       if (this.dafEnabled) this.startDAF();
       this.lastTime = performance.now();
+      this.analysisClock.reset();
       this.loop();
       } finally {
         this._isStarting = false;
@@ -7739,14 +7825,19 @@ export class VoxBallGame {
   loop() {
     if (!this.isRunning) return;
     const now = performance.now();
-    const dt = Math.min(0.05, (now - this.lastTime) / 1000);
+    const elapsed = (now - this.lastTime) / 1000;
+    const dt = Math.min(0.05, elapsed);
     this.lastTime = now;
 
     // While the calibration wizard is active it drives analyzer.update() from its
     // own loops — skip the main-loop update so frame time isn't counted twice
     // (double-driving corrupts calibration timers and every EMA-smoothed metric).
+    // Otherwise the analyzer runs on its fixed 60 Hz clock, NOT once per display frame — see
+    // analysis-clock.js for what the refresh rate used to do to every metric.
     if (!this.calibrationWizard?.isWizardLoopActive) {
-      this.analyzer.update(dt);
+      this.analysisClock.run(elapsed, (stepSec) => this.analyzer.update(stepSec));
+    } else {
+      this.analysisClock.reset();
     }
 
     // Skip rendering when the tab is hidden to save CPU/GPU.
@@ -7796,7 +7887,7 @@ export class VoxBallGame {
     // Sample pitch and resonance when speaking
     const sessM = this.analyzer.metrics;
     const sessHz = this.analyzer.smoothPitchHz;
-    if (sessM.energy > 0.05 && this.analyzer.lastPitch > 0) {
+    if (sessM.energy > 0.05 && this.analyzer.currentPitch > 0) {
       sess.pitchSum += sessHz;
       sess.pitchCount++;
       if (sessHz < sess.pitchMin) sess.pitchMin = sessHz;
@@ -7869,9 +7960,9 @@ export class VoxBallGame {
     // Guided onboarding overlay for first 30 seconds
     const guidedElapsed = (performance.now() - this.guidedStartTs) / 1000;
     if (this.isRunning && this.guidedStartTs > 0 && !this.guidedDismissed && guidedElapsed < this.guidedDurationSec) {
-      const hasVoice = this.analyzer.metrics.energy > 0.05 || this.analyzer.lastPitch > 0;
+      const hasVoice = this.analyzer.metrics.energy > 0.05 || this.analyzer.currentPitch > 0;
       this.guidedChecklist.voiceDetected = this.guidedChecklist.voiceDetected || hasVoice;
-      if (this.analyzer.pitchConfidence > 0.65 && this.analyzer.lastPitch > 0) {
+      if (this.analyzer.pitchConfidence > 0.65 && this.analyzer.currentPitch > 0) {
         this.guidedPitchStable += dt;
       } else {
         this.guidedPitchStable = Math.max(0, this.guidedPitchStable - dt * 0.5);
@@ -7998,7 +8089,9 @@ export class VoxBallGame {
     // During low-confidence frames, slow the smoothing factor so
     // unreliable data doesn't jerk the score around.
     // ==========================================================
-    const scoreSmoothing = 0.12 * Math.max(0.2, this.analyzer.frameConfidence);
+    // A per-frame rate expressed at 60 Hz and converted for this frame's dt, so the displayed
+    // score settles at the same speed on a 60 Hz and a 120 Hz screen.
+    const scoreSmoothing = 1 - Math.pow(1 - 0.12 * Math.max(0.2, this.analyzer.frameConfidence), dt * 60);
     this.prosodyScore = computeProsodyScore(this.prosodyScore, m, scoreSmoothing);
 
     const ps = this.prosodyScore;
@@ -9172,7 +9265,7 @@ export class VoxBallGame {
     const t = performance.now() / 1000;
     const B = this._avgBuffers;
 
-    if (a.lastPitch > 0 && a.smoothPitchHz > 0 && a.pitchConfidence > 0.35 && m.energy > 0.05) {
+    if (a.currentPitch > 0 && a.smoothPitchHz > 0 && a.pitchConfidence > 0.35 && m.energy > 0.05) {
       B.pitch.push({ t, v: a.smoothPitchHz });
     }
     // Only frames that PRODUCED A READING reach the windowed average. That is what makes the
@@ -9203,7 +9296,7 @@ export class VoxBallGame {
     // only updates in gender color mode), so map tinting works in every mode and matches
     // the background field, which is painted with the same function.
     if (t - this._voiceMapLastPush >= 0.1 &&
-        a.lastPitch > 0 && a.smoothPitchHz > 0 && a.pitchConfidence > 0.35 &&
+        a.currentPitch > 0 && a.smoothPitchHz > 0 && a.pitchConfidence > 0.35 &&
         a.resonancePresent && a.formantConfidence > 0.2 && m.energy > 0.05) {
       this._voiceMapPoints.push({
         t,
@@ -9426,7 +9519,7 @@ export class VoxBallGame {
     }
 
     // Vowel scatter plot: collect F1/F2 points during voiced speech
-    if (m.energy > 0.05 && this.analyzer.formantConfidence > 0.25 && this.analyzer.lastPitch > 0) {
+    if (m.energy > 0.05 && this.analyzer.formantConfidence > 0.25 && this.analyzer.currentPitch > 0) {
       const f1 = this.analyzer.smoothF1;
       const f2 = this.analyzer.smoothF2;
       this._vowelPlotPoints.push({ x: f2, y: f1 });

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   computeRawProsody, computeProsodyScore, pitchHzToPosition, correctOctaveError,
   computeFrameReliability, aPosterioriSnrDb, snrToConfidence, snrTier, adaptiveOverSubtraction,
-  steadyStateWeight, selectResonanceMethod, formantEstimateConfidence,
+  steadyStateWeight, selectResonanceMethod, formantEstimateConfidence, semitoneSpread, noiseCalibrationKeepMask,
   SNR_GREEN_DB, SNR_YELLOW_DB, OVERSUB_MIN, OVERSUB_MAX, STEADY_WEIGHT_FLOOR
 } from './dsp-utils.js';
 
@@ -205,4 +205,35 @@ test('selectResonanceMethod picks LPC clean, cepstral mid, centroid noisy', () =
   assert.equal(selectResonanceMethod(15), 'cepstral');          // between the tiers
   assert.equal(selectResonanceMethod(SNR_YELLOW_DB), 'cepstral');// yellow edge inclusive
   assert.equal(selectResonanceMethod(5), 'centroid');           // below yellow
+});
+
+// Accuracy review, finding 7: the bounce spread.
+test('semitoneSpread is register-independent', () => {
+  const low = [100, 110, 95, 120, 105, 98];
+  const high = low.map((hz) => hz * 2.2);
+  assert.ok(Math.abs(semitoneSpread(low) - semitoneSpread(high)) < 1e-9);
+});
+
+test('semitoneSpread ignores an octave error', () => {
+  const track = Array.from({ length: 30 }, (_, i) => 150 * 2 ** ((Math.sin(i / 3) * 2) / 12));
+  const clean = semitoneSpread(track);
+  const withError = [...track];
+  withError[12] = withError[12] / 2; // a halved estimate, 12 st off
+  assert.ok(Math.abs(semitoneSpread(withError) - clean) < 0.1,
+    `one octave error moved the spread from ${clean.toFixed(2)} to ${semitoneSpread(withError).toFixed(2)} st`);
+  assert.equal(semitoneSpread([]), 0);
+  assert.equal(semitoneSpread([150]), 0);
+});
+
+// Accuracy review, finding 5: which room-check frames are room noise.
+test('noiseCalibrationKeepMask drops a loud event and keeps a steady or fluctuating room', () => {
+  const steady = Array.from({ length: 40 }, () => 0.004);
+  assert.ok(noiseCalibrationKeepMask(steady).every(Boolean));
+  const fan = Array.from({ length: 40 }, (_, i) => 0.02 * (1 + 0.25 * Math.sin(i)));
+  assert.ok(noiseCalibrationKeepMask(fan).every(Boolean));
+  const cough = [...steady];
+  for (let i = 10; i < 16; i++) cough[i] = 0.1;
+  const mask = noiseCalibrationKeepMask(cough);
+  assert.equal(mask.filter((k) => !k).length, 6);
+  assert.deepEqual(noiseCalibrationKeepMask([]), []);
 });

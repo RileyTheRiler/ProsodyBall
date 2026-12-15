@@ -1,4 +1,4 @@
-const CACHE_NAME = 'prosodyball-shell-v5';
+const CACHE_NAME = 'prosodyball-shell-v6';
 const APP_SHELL = [
   './',
   './index.html',
@@ -12,6 +12,7 @@ const APP_SHELL = [
   './performance-monitor.js',
   './calibration-wizard.js',
   './calibration-runner.js',
+  './analysis-clock.js',
   './bulb-controller.js',
   './necklace-controller.js',
   './vibration-preferences.js',

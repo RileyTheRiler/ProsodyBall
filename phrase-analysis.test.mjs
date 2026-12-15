@@ -7,6 +7,7 @@ import {
   alignRunsToWords,
   summarizeWordMetrics,
   summarizePhraseTake,
+  classifyPhraseFinalContour,
 } from './dsp-utils.js';
 
 // One snapshot per recorder tick (512-sample analyser window at 44.1 kHz).
@@ -268,4 +269,56 @@ test('PHRASE_SEG_DEFAULTS: exported and internally consistent', () => {
   assert.ok(PHRASE_SEG_DEFAULTS.offMult < PHRASE_SEG_DEFAULTS.onMult);
   assert.ok(PHRASE_SEG_DEFAULTS.minGapSec > 0);
   assert.ok(PHRASE_SEG_DEFAULTS.minRunSec > 0);
+});
+
+// ---------- phrase-final contour (accuracy review, finding 3) ----------
+//
+// The contour used to compare the median of the last THIRD of voiced frames with the first
+// third, which mostly measures declination. A yes/no question with a +5.8 st final rise read
+// 'falling', so the coach told the user they had not risen and withheld the contour bonus.
+
+// 25 Hz snapshots, the recorder's metric rate.
+const T25 = 1 / 25;
+function contourTake(hzAt, seconds) {
+  const out = [];
+  for (let t = 0; t < seconds; t += T25) out.push({ hz: hzAt(t), conf: 0.9, voiced: true, energy: 0.1, syl: 0, res: null, prosody: 0 });
+  return out;
+}
+
+test('a question with a final rise reads rising even over declination', () => {
+  // "Are you coming to the party tonight?" — 200 → 175 Hz declination, then 175 → 240 Hz over the last 0.5 s.
+  const samples = contourTake((t) => (t < 2.1 ? 200 - 25 * (t / 2.1) : 175 + 65 * ((t - 2.1) / 0.5)), 2.6);
+  const out = summarizePhraseTake(samples, 'Are you coming to the party tonight?', { tickSec: T25 });
+  assert.equal(out.overall.contour, 'rising');
+});
+
+test('a statement that ends with a fall reads falling', () => {
+  // Starts low, peaks on the nucleus, falls to the bottom of the range on the last word.
+  const samples = contourTake((t) => (t < 1.0 ? 150 + 40 * t : t < 1.8 ? 190 : 190 - 60 * ((t - 1.8) / 0.5)), 2.3);
+  const out = summarizePhraseTake(samples, 'I left it on the kitchen table.', { tickSec: T25 });
+  assert.equal(out.overall.contour, 'falling');
+});
+
+test('a level ending reads flat; trailing silence does not count as the ending', () => {
+  const level = contourTake(() => 170, 2.0);
+  const trailing = [...level, ...Array.from({ length: 25 }, () => ({ hz: 0, conf: 0, voiced: false, energy: 0.001, syl: 0, res: null, prosody: 0 }))];
+  assert.equal(summarizePhraseTake(trailing, 'One two three four.', { tickSec: T25 }).overall.contour, 'flat');
+});
+
+test('classifyPhraseFinalContour declines to call a contour on too little voicing', () => {
+  assert.equal(classifyPhraseFinalContour([]), 'flat');
+  assert.equal(classifyPhraseFinalContour([{ t: 0, hz: 100 }, { t: 0.1, hz: 300 }]), 'flat');
+  // Short take: everything before the final window is the reference.
+  const short = [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7].map((t) => ({ t, hz: t < 0.35 ? 150 : 190 }));
+  assert.equal(classifyPhraseFinalContour(short), 'rising');
+});
+
+// ---------- phrase pitch range (accuracy review, finding 8) ----------
+test('one octave-error frame does not define the phrase pitch range', () => {
+  const samples = contourTake((t) => 140 + 20 * Math.sin(t * 4), 2.0);
+  samples[30] = { ...samples[30], hz: 290 }; // a doubled estimate
+  const out = summarizePhraseTake(samples, 'One two three four.', { tickSec: T25 });
+  assert.ok(out.overall.pitchRangeSemitones < 6,
+    `range ${out.overall.pitchRangeSemitones.toFixed(1)} st was set by the outlier`);
+  assert.ok(out.overall.pitchRangeSemitones > 2, 'the real ±20 Hz movement still registers');
 });

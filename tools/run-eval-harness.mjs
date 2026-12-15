@@ -203,13 +203,22 @@ export async function runEval({ verbose = false, hopSamples = null } = {}) {
 // pitch detection failing, SNR going wrong) trips a range; the margins absorb LPC
 // root-finder / smoothing numerical variation across environments. The fixture is a
 // male-range reader (~104 Hz, F1 ~420, F2 ~2223, masculine resonance ~0.31).
+// REBASELINED (accuracy review, 2026-12): pitchConfidence used to be left at the last voiced
+// frame's value through every silent frame after it, and lastPitch was never cleared. Every
+// stat below that reads pitch confidence — directly (voicedFrames), through the formant
+// confidence it feeds (formantFrames and the formant averages taken over those frames) or
+// through the speech gate's harmonicity input (gateOpenFrames, voicedFramesGated) — was counting
+// stale-confidence frames in this fixture's digitally silent pauses. The old ranges encoded that.
+// Measured on the original code: YIN found pitch on 171 of the live pass's 298 frames, yet 210
+// were counted voiced. The 93 ms pass is hit hardest because it has 54 frames in all: its
+// formant averages now rest on ~4 frames, so they are a coarse net, not a measurement.
 const GOLDEN = {
   frames: [54, 54],
-  voicedFrames: [27, 35],
-  formantFrames: [6, 18],
-  avgPitch: [95, 113],
-  avgF1: [340, 500],
-  avgF2: [2000, 2450],
+  voicedFrames: [10, 18],
+  formantFrames: [3, 10],
+  avgPitch: [86, 104],
+  avgF1: [540, 780],
+  avgF2: [1550, 1950],
   // Rebaselined when the uncalibrated fallback stopped measuring SNR as a broadband
   // rms/noiseFloor amplitude ratio and started measuring voice-band a-posteriori SNR like
   // the calibrated path. This harness pre-sets isCalibrated with no per-bin noise profile,
@@ -218,7 +227,7 @@ const GOLDEN = {
   // fixture's pauses are digitally silent, so the true SNR is very high and the measurement
   // is bounded by SNR_DB_CEIL on speech frames.
   avgSnrDb: [24, 34],
-  avgResonance: [0.2, 0.45],
+  avgResonance: [0.45, 0.7],
   // Speech gate on real speech. The failure that matters is the gate silencing
   // the user's own voice, so this is the tripwire for it.
   //
@@ -227,10 +236,12 @@ const GOLDEN = {
   // 31 voiced frames, because a ~104 Hz voice often has nothing measurable up
   // there. Synthetic spectra could not have caught that; this range does.
   //
-  // The one frame allowed through is the gate's 2-frame attack delay at the very
-  // start of the file, not a rejection of speech.
-  gateOpenFrames: [50, 54],
-  voicedFramesGated: [0, 1],
+  // The gate now CLOSES in the fixture's silent pauses (it used to be held open by the
+  // stale pitch confidence it reads as harmonicity), so it re-opens after each pause with its
+  // 2-frame attack delay. At this 93 ms hop that delay is ~190 ms and costs a voiced frame at
+  // each phrase onset; at the live rate it is 33 ms (see LIVE_GOLDEN, at most a frame or two).
+  gateOpenFrames: [42, 50],
+  voicedFramesGated: [0, 4],
 };
 
 // Golden ranges for the SAME fixture driven at the app's real frame rate: a ~16.7 ms
@@ -245,16 +256,19 @@ const GOLDEN = {
 // 0.3 floor (making it a constant, not a weighting), the personal resonance-range learner could
 // not reach its formantSteadiness > 0.5 gate at all, and the four estimators disagreed by 0.63
 // of the 0-1 scale rather than 0.11. None of that was visible from the 93 ms pass alone.
+// voicedFrames, formantFrames and gateOpenFrames were rebaselined for the stale-confidence fix
+// described above GOLDEN; the pitch, formant, SNR and resonance averages did not move out of
+// their ranges.
 const LIVE_GOLDEN = {
   frames: [298, 298],
-  voicedFrames: [190, 230],
-  formantFrames: [160, 220],
+  voicedFrames: [75, 110],
+  formantFrames: [135, 175],
   avgPitch: [88, 104],
   avgF1: [440, 570],
   avgF2: [1620, 1900],
   avgSnrDb: [21, 29],
   avgResonance: [0.33, 0.51],
-  gateOpenFrames: [280, 298],
+  gateOpenFrames: [240, 275],
   voicedFramesGated: [0, 5],
 };
 
