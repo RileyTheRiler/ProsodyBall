@@ -50,6 +50,22 @@ export function correctOctaveError(cmnd, bestTau, { maxPeriod, relaxedThreshold 
   return bestTau;
 }
 
+// A YIN dip at the very edge of the search band is not a pitch. At the short-period edge the
+// CMND is usually still FALLING into the edge (the true minimum lies outside the band): a
+// fricative's high-frequency energy dips the CMND at small lags, and with the band reaching
+// 600 Hz a /s/ read as ~620 Hz at confidence > 0.4 — six times a 104 Hz speaker's pitch. At the
+// long-period edge there is no neighbour to confirm a minimum or interpolate against. Both are
+// rejected (no pitch) rather than reported.
+export function isSearchBandEdgeDip(cmnd, bestTau, { minPeriod, maxPeriod }) {
+  if (!cmnd || !(bestTau > 0)) return false;
+  if (bestTau >= maxPeriod) return true;
+  if (bestTau <= minPeriod) {
+    const below = cmnd[minPeriod - 1];
+    return !(Number.isFinite(below) && cmnd[minPeriod] < below);
+  }
+  return false;
+}
+
 export async function ensureAudioContextRunning(ctx) {
   if (!ctx) return { ok: false };
   if (ctx.state === 'suspended') {
@@ -520,6 +536,80 @@ export function cppToFemininity(cppDb, { min = 6, max = 14 } = {}) {
 // Log-frequency position: perceptually linear in semitones, so equal vertical steps are equal
 // musical intervals. A linear-Hz axis crushes the low (masculine) half of the range into a
 // sliver while stretching the top; log spacing gives both halves equal visual resolution.
+// Spread of a pitch track in semitones: the standard deviation about its mean, in st, after
+// dropping any value more than `outlierSt` from the track's median. Semitones make it
+// register-independent (the same swing scores the same for a bass and a soprano). The outlier
+// cut is for octave errors — a halved or doubled estimate sits 12 st from the median and, in a
+// 30-entry window, one of them alone adds ~2 st of "variation" no one produced. Real local
+// swings 9+ st from a half-second median are vanishingly rare in speech, so 9 keeps them.
+// Which room-check frames are room noise. A frame is dropped when its RMS sits more than
+// `k` robust standard deviations (1.4826 × MAD) above the median. The scale has a relative
+// floor (`minRelScale` × median) because a steady fan or a digital-silence input has a MAD
+// near zero, and without the floor its ordinary frame-to-frame wobble would be "outliers".
+// Returns a boolean array aligned with `rms`; everything is kept when nothing stands out.
+// The median is the reference, so this holds while fewer than half the frames are loud.
+export function noiseCalibrationKeepMask(rms, { k = 6, minRelScale = 0.1, minAbsScale = 1e-4 } = {}) {
+  const xs = Array.isArray(rms) ? rms : Array.from(rms || []);
+  if (xs.length === 0) return [];
+  const median = (arr) => {
+    const a2 = [...arr].sort((x, y) => x - y);
+    const m = a2.length >> 1;
+    return a2.length % 2 ? a2[m] : (a2[m - 1] + a2[m]) / 2;
+  };
+  const med = median(xs);
+  const mad = median(xs.map((x) => Math.abs(x - med)));
+  const scale = Math.max(1.4826 * mad, minRelScale * med, minAbsScale);
+  const limit = med + k * scale;
+  return xs.map((x) => x <= limit);
+}
+
+/**
+ * Did a room-check window have someone talking in it?
+ *
+ * `rms` is the per-frame RMS of the window and `voiced` the matching per-frame "a pitch was
+ * found" flags. Speech needs both: a share of pitched frames (room noise — fans, traffic, hiss —
+ * is almost never pitched) AND a level that moves (speech rises and falls with syllables; mains
+ * hum is pitched on every frame but steady). Measured on the Rainbow Passage at 60 frames/s with
+ * a 4096-sample window: every 1 s stretch of reading had 28–55 % pitched frames and an RMS
+ * coefficient of variation of 0.17–1.1; synthetic fan noise had 0 % pitched and CV ≤ 0.04;
+ * 60 Hz hum had 100 % pitched and CV ≈ 0. Very quiet windows are never flagged: talking that
+ * faint cannot lift the noise floor far enough to matter.
+ */
+export function roomCheckLooksLikeSpeech(rms, voiced, { minVoicedFraction = 0.2, minCv = 0.1, minMeanRms = 0.004, minFrames = 10 } = {}) {
+  const r = Array.isArray(rms) ? rms : Array.from(rms || []);
+  const v = Array.isArray(voiced) ? voiced : Array.from(voiced || []);
+  const n = r.length;
+  if (n < minFrames) return false;
+  let sum = 0, sq = 0, pitched = 0;
+  for (let i = 0; i < n; i++) {
+    sum += r[i];
+    sq += r[i] * r[i];
+    if (v[i]) pitched++;
+  }
+  const mean = sum / n;
+  if (!(mean >= minMeanRms)) return false;
+  const cv = Math.sqrt(Math.max(0, sq / n - mean * mean)) / mean;
+  return pitched / n >= minVoicedFraction && cv >= minCv;
+}
+
+export function semitoneSpread(hzValues, { outlierSt = 9 } = {}) {
+  const hz = (Array.isArray(hzValues) ? hzValues : Array.from(hzValues || [])).filter((v) => v > 0);
+  if (hz.length < 2) return 0;
+  const sorted = [...hz].sort((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  const median = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  const st = [];
+  for (const v of hz) {
+    const d = 12 * Math.log2(v / median);
+    if (Math.abs(d) <= outlierSt) st.push(d);
+  }
+  if (st.length < 2) return 0;
+  const mean = st.reduce((a, b) => a + b, 0) / st.length;
+  let sq = 0;
+  for (const d of st) sq += (d - mean) * (d - mean);
+  return Math.sqrt(sq / st.length);
+}
+
 export function pitchHzToLogPosition(hz, minHz = 80, maxHz = 400) {
   if (!(hz > 0)) return 0;
   const lo = Math.log2(minHz);
@@ -912,6 +1002,38 @@ export function summarizeWordMetrics(samples, slots, { tickSec = 512 / 44100, mi
 // summarize, and extend the whole-clip summary with phrase-level stats (duration, speech
 // vs pause time, pace, pitch range, coarse contour). Returns overall: null (and
 // segmentation 'fallback') for an all-silent take, mirroring summarizeClipMetrics.
+// Phrase-final intonation: 'rising' | 'falling' | 'flat'.
+//
+// Compares the median pitch of the last `finalSec` of voicing with the median of the `refSec`
+// before it. The question this answers is the one the phrase coach asks — did the phrase END
+// going up or down — and that lives in the final word, not across the whole utterance. The
+// earlier rule compared the last THIRD of voiced frames with the first third, which mostly
+// measures declination (the slow fall every utterance has): a yes/no question with a +5.8 st
+// final rise over its last half-second scored 'falling'.
+//
+// `points` are { t (s), hz } for confidently voiced frames, in time order. If too little voicing
+// precedes the final window, everything before it is the reference; with too few points either
+// side, 'flat' (no claim) rather than a guess.
+export function classifyPhraseFinalContour(points, { finalSec = 0.4, refSec = 0.8, thresholdSt = 1, minPoints = 3 } = {}) {
+  const pts = (Array.isArray(points) ? points : []).filter((p) => p && p.hz > 0 && Number.isFinite(p.t));
+  if (pts.length < 2 * minPoints) return 'flat';
+  const median = (arr) => {
+    const a2 = [...arr].sort((x, y) => x - y);
+    const m = a2.length >> 1;
+    return a2.length % 2 ? a2[m] : (a2[m - 1] + a2[m]) / 2;
+  };
+  const end = pts[pts.length - 1].t;
+  const finalStart = end - finalSec;
+  const finalHz = pts.filter((p) => p.t > finalStart).map((p) => p.hz);
+  let refHz = pts.filter((p) => p.t <= finalStart && p.t > finalStart - refSec).map((p) => p.hz);
+  if (refHz.length < minPoints) refHz = pts.filter((p) => p.t <= finalStart).map((p) => p.hz);
+  if (finalHz.length < minPoints || refHz.length < minPoints) return 'flat';
+  const st = 12 * Math.log2(median(finalHz) / median(refHz));
+  if (st > thresholdSt) return 'rising';
+  if (st < -thresholdSt) return 'falling';
+  return 'flat';
+}
+
 export function summarizePhraseTake(samples, phrase, { tickSec = 512 / 44100, noiseFloor = 0, seg = {} } = {}) {
   const all = Array.isArray(samples) ? samples : [];
   // Keep letters/digits/apostrophes/hyphens; drops bare punctuation tokens like "—".
@@ -932,22 +1054,21 @@ export function summarizePhraseTake(samples, phrase, { tickSec = 512 / 44100, no
       if (gap > 0) { pauseCount++; pauseTotalSec += gap; }
     }
     const sylTotal = words.reduce((a, w) => a + estimateSyllables(w), 0);
-    // Coarse contour: median voiced pitch of the last third vs the first third, ±1 st band.
-    const voicedHz = [];
-    for (const s of all) {
-      if (s && s.voiced && s.hz > 0 && s.conf >= PHRASE_SEG_DEFAULTS.minConf) voicedHz.push(s.hz);
+    // Phrase-final contour: the end of the voicing against the stretch just before it — see
+    // classifyPhraseFinalContour. Points keep their tick time so the windows are in seconds.
+    const voicedPts = [];
+    for (let i = 0; i < all.length; i++) {
+      const s = all[i];
+      if (s && s.voiced && s.hz > 0 && s.conf >= PHRASE_SEG_DEFAULTS.minConf) voicedPts.push({ t: i * tickSec, hz: s.hz });
     }
-    let contour = 'flat';
-    if (voicedHz.length >= 6) {
-      const median = (arr) => {
-        const a2 = [...arr].sort((x, y) => x - y);
-        const m = a2.length >> 1;
-        return a2.length % 2 ? a2[m] : (a2[m - 1] + a2[m]) / 2;
-      };
-      const third = Math.floor(voicedHz.length / 3);
-      const st = 12 * Math.log2(median(voicedHz.slice(-third)) / median(voicedHz.slice(0, third)));
-      if (st > 1) contour = 'rising';
-      else if (st < -1) contour = 'falling';
+    const contour = voicedPts.length >= 6 ? classifyPhraseFinalContour(voicedPts) : 'flat';
+    // Range from the 10th to the 90th percentile, not min to max: one octave-error frame used to
+    // define the whole range (a ~104 Hz male reader's take reported a 216 Hz maximum).
+    let pitchRangeSemitones = 0;
+    if (voicedPts.length >= 2) {
+      const hzSorted = voicedPts.map((p) => p.hz).sort((a, b) => a - b);
+      const q = (f) => hzSorted[Math.min(hzSorted.length - 1, Math.round(f * (hzSorted.length - 1)))];
+      pitchRangeSemitones = 12 * Math.log2(q(0.9) / q(0.1));
     }
     overall = {
       ...overall,
@@ -957,7 +1078,7 @@ export function summarizePhraseTake(samples, phrase, { tickSec = 512 / 44100, no
       pauseTotalSec,
       paceWps: speechSec > 0 ? words.length / speechSec : 0,
       paceSylPerSec: speechSec > 0 ? sylTotal / speechSec : 0,
-      pitchRangeSemitones: overall.pitchMinHz > 0 ? 12 * Math.log2(overall.pitchMaxHz / overall.pitchMinHz) : 0,
+      pitchRangeSemitones,
       contour,
     };
   }

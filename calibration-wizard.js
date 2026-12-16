@@ -1,3 +1,5 @@
+import { AnalysisClock, ANALYSIS_STEP_SEC } from './analysis-clock.js';
+
 // The vowel set §5's Phase 4 entry names, in the order it names them. Each is ONE production
 // and becomes ONE segment: the ceiling search compares candidates on how well they track
 // formants across the vowel space, and a boundary run through a continuity tracker is a
@@ -19,6 +21,8 @@ export const VOWEL_HOLD_SECS = 2.0;
 export const PHRASE_SECS = 6.0;
 // Below this a production has not produced enough evidence to be worth scoring a ceiling on.
 export const VOWEL_MIN_WINDOWS = 12;
+// How many times the quick room check listens again after hearing someone talk.
+export const ROOM_CHECK_MAX_RETRIES = 2;
 
 // Three postures. Only the two DELIBERATE extremes set the ends of the span; habitual sets
 // none of it (see spanFromPostures). The wording avoids male/female framing throughout, per
@@ -53,6 +57,7 @@ export class CalibrationWizard {
     this.dialog = this.overlay?.querySelector?.('[role="dialog"]') || this.overlay;
     this.focusManager = focusManager;
     this.isWizardLoopActive = false;
+    this._analysisClock = new AnalysisClock();
   }
 
   _show() {
@@ -66,6 +71,16 @@ export class CalibrationWizard {
     this.overlay?.classList.remove('show');
     this.focusManager?.deactivate(this.dialog);
     this.isWizardLoopActive = false;
+  }
+
+  // Drive the analyzer at its fixed 60 Hz operating point (see analysis-clock.js). These loops
+  // sleep 60–80 ms between iterations, and used to call update() once per iteration with the
+  // whole gap as dt — ~15 updates a second, a quarter of the rate every per-frame time constant
+  // in the analyzer is tuned for. The calibration readings were taken at that rate.
+  // At least one step per iteration: each loop reads fresh analyzer state right after this.
+  _stepAnalyzer(analyzer, dt) {
+    const steps = Math.max(1, this._analysisClock.advance(dt));
+    for (let i = 0; i < steps; i++) analyzer.update(ANALYSIS_STEP_SEC);
   }
 
   cancel() {
@@ -293,12 +308,13 @@ export class CalibrationWizard {
 
     const start = performance.now();
     let last = start;
+    this._analysisClock.reset();
     while ((performance.now() - start) / 1000 < holdSecs && this.isWizardLoopActive) {
       if (!this.overlay?.classList.contains('show')) { this.isWizardLoopActive = false; break; }
       const now = performance.now();
       const dt = (now - last) / 1000;
       last = now;
-      analyzer.update(Math.max(0.016, dt));
+      this._stepAnalyzer(analyzer, dt);
       const e = analyzer.metrics?.energy || 0;
       if (vuFill) vuFill.style.width = `${Math.min(100, e * 500)}%`;
       onFrame();
@@ -410,12 +426,13 @@ export class CalibrationWizard {
     const f1 = [], f2 = [], disp = [];
     const start = performance.now();
     let last = start;
+    this._analysisClock.reset();
     while ((performance.now() - start) / 1000 < HOLD_SECS && this.isWizardLoopActive) {
       if (!this.overlay?.classList.contains('show')) { this.isWizardLoopActive = false; break; }
       const now = performance.now();
       const dt = (now - last) / 1000;
       last = now;
-      analyzer.update(Math.max(0.016, dt));
+      this._stepAnalyzer(analyzer, dt);
 
       const e = analyzer.metrics?.energy || 0;
       if (vuFill) vuFill.style.width = `${Math.min(100, e * 500)}%`;
@@ -484,6 +501,57 @@ export class CalibrationWizard {
     });
   }
 
+  // One pass of the room check: listen until the analyzer finishes its noise calibration or the
+  // wait runs out. Returns whether it finished.
+  async _measureRoom(analyzer, attempt = 0) {
+    this._hideBtn(this.nextBtn);
+    this._hideBtn(this.skipBtn);
+    this._setStep('Step 1 of 2 · Room Check', attempt === 0
+      ? 'Stay quiet for a moment while we listen to your room…'
+      : 'Quiet again for a moment — just the room this time…', 10);
+
+    this._clearVisual();
+    const vuTrack = document.createElement('div');
+    vuTrack.className = 'cal-vu-track';
+    const vuFill = document.createElement('div');
+    vuFill.className = 'cal-vu-fill';
+    vuTrack.appendChild(vuFill);
+    if (this.visualEl) this.visualEl.appendChild(vuTrack);
+
+    const calDuration = analyzer.noiseCalibrationDuration || 1.0;
+    const maxWait = calDuration + 3;
+    const roomStart = performance.now();
+    let last = performance.now();
+
+    this._analysisClock.reset();
+
+    while ((performance.now() - roomStart) / 1000 < maxWait && this.isWizardLoopActive) {
+      if (!this.overlay?.classList.contains('show')) {
+        this.isWizardLoopActive = false;
+        break;
+      }
+
+      const now = performance.now();
+      const dt = (now - last) / 1000;
+      last = now;
+      this._stepAnalyzer(analyzer, dt);
+
+      if (vuFill) {
+        const e = analyzer.metrics?.energy || 0;
+        vuFill.style.width = `${Math.min(100, e * 500)}%`;
+      }
+
+      const elapsed = (performance.now() - roomStart) / 1000;
+      const pct = Math.min(40, 10 + (elapsed / calDuration) * 30);
+      if (this.progressEl) this.progressEl.style.width = `${pct}%`;
+
+      if (analyzer.isCalibrated) break;
+      await new Promise(r => setTimeout(r, 80));
+    }
+
+    return !!analyzer.isCalibrated;
+  }
+
   async run(analyzer) {
     if (!this.overlay) return { outcome: 'skipped', skipped: true, reason: 'missing-overlay' };
 
@@ -504,68 +572,51 @@ export class CalibrationWizard {
       return { outcome: 'skipped', skipped: true, reason: 'user-skip' };
     }
 
-    this._hideBtn(this.nextBtn);
-    this._hideBtn(this.skipBtn);
-    this._setStep('Step 1 of 2 · Room Check', 'Stay quiet for a moment while we listen to your room…', 10);
-
-    this._clearVisual();
-    const vuTrack = document.createElement('div');
-    vuTrack.className = 'cal-vu-track';
-    const vuFill = document.createElement('div');
-    vuFill.className = 'cal-vu-fill';
-    vuTrack.appendChild(vuFill);
-    if (this.visualEl) this.visualEl.appendChild(vuTrack);
-
-    const calDuration = analyzer.noiseCalibrationDuration || 1.0;
-    const maxWait = calDuration + 3;
-    const roomStart = performance.now();
-    let last = performance.now();
-
-    while ((performance.now() - roomStart) / 1000 < maxWait && this.isWizardLoopActive) {
-      if (!this.overlay?.classList.contains('show')) {
-        this.isWizardLoopActive = false;
-        break;
+    // The room check, repeated when it heard someone talking. A voice measured as "the room"
+    // becomes the noise floor for the whole session, and nothing quieter than that voice
+    // registers afterwards, so it is never accepted silently: the person chooses, and if they
+    // do not, it listens again (at most ROOM_CHECK_MAX_RETRIES times).
+    for (let attempt = 0; ; attempt++) {
+      const calibrated = await this._measureRoom(analyzer, attempt);
+      if (!calibrated) {
+        this._setStep(
+          'Room check incomplete',
+          'We couldn\'t fully calibrate — it\'s okay, you can still play! Voice tracking may be less accurate.',
+          40
+        );
+        this._showBtn(this.nextBtn, 'Continue Anyway');
+        this._showBtn(this.skipBtn, 'Cancel');
+        // Never block indefinitely here: auto-continue after a short grace period
+        // so the session does not appear frozen when ambient calibration times out.
+        const failChoice = await this._waitForClick(4500, 'next');
+        this._hide();
+        if (failChoice === 'skip') {
+          return { outcome: 'cancelled', skipped: true, reason: 'user-cancel' };
+        }
+        return { outcome: 'incomplete', skipped: true, reason: 'timeout', step: 1 };
       }
 
-      const now = performance.now();
-      const dt = (now - last) / 1000;
-      last = now;
-      analyzer.update(Math.max(0.016, dt));
-
-      if (vuFill) {
-        const e = analyzer.metrics?.energy || 0;
-        vuFill.style.width = `${Math.min(100, e * 500)}%`;
-      }
-
-      const elapsed = (performance.now() - roomStart) / 1000;
-      const pct = Math.min(40, 10 + (elapsed / calDuration) * 30);
-      if (this.progressEl) this.progressEl.style.width = `${pct}%`;
-
-      if (analyzer.isCalibrated) break;
-      await new Promise(r => setTimeout(r, 80));
-    }
-
-    if (!analyzer.isCalibrated) {
-      this._setStep(
-        'Room check incomplete',
-        'We couldn\'t fully calibrate — it\'s okay, you can still play! Voice tracking may be less accurate.',
-        40
+      if (!analyzer.noiseCalibrationSpeechSuspected || attempt >= ROOM_CHECK_MAX_RETRIES) break;
+      const speechDesc = document.createDocumentFragment();
+      speechDesc.append(
+        'It sounded like someone was talking. If a voice is measured as the room\u2019s background noise, ',
+        'quieter speech won\u2019t register later.',
+        document.createElement('br'), document.createElement('br'),
+        'Stay quiet for a second and let it listen again.'
       );
-      this._showBtn(this.nextBtn, 'Continue Anyway');
-      this._showBtn(this.skipBtn, 'Cancel');
-      // Never block indefinitely here: auto-continue after a short grace period
-      // so the session does not appear frozen when ambient calibration times out.
-      const failChoice = await this._waitForClick(4500, 'next');
-      this._hide();
-      if (failChoice === 'skip') {
-        return { outcome: 'cancelled', skipped: true, reason: 'user-cancel' };
-      }
-      return { outcome: 'incomplete', skipped: true, reason: 'timeout', step: 1 };
+      this._setStep('Room Check · that sounded like talking', speechDesc, 10);
+      this._showBtn(this.nextBtn, 'Listen again');
+      this._showBtn(this.skipBtn, 'Use it anyway');
+      const speechChoice = await this._waitForClick(8000, 'next');
+      if (speechChoice === 'skip') break;
+      analyzer.resetCalibration?.();
     }
 
     const roomDoneDesc = document.createDocumentFragment();
-    roomDoneDesc.append('✅ Room calibrated!', document.createElement('br'), document.createElement('br'),
-      'Next up: you\'ll be asked to hold a vowel sound (like "ahhh") for about 2 seconds. This helps us tune to your voice.');
+    roomDoneDesc.append(analyzer.noiseCalibrationSpeechSuspected
+      ? '⚠ Room measured, but it may include talking — if the ball barely reacts later, recalibrate in a quiet moment.'
+      : '✅ Room calibrated!', document.createElement('br'), document.createElement('br'),
+      'Next up: hold a vowel sound (like "ahhh") for about 2 seconds, so we can check your voice comes through clearly.');
     this._setStep(
       'Step 1 of 2 · Room Check ✓',
       roomDoneDesc,
@@ -602,9 +653,9 @@ export class CalibrationWizard {
     const vowelStart = performance.now();
     let vowelStable = 0;
     let vowelPassed = false;
-    let passedShown = false;
+    let shownVowelState = null;
     const minVowelTime = 2.0;
-    last = performance.now();
+    let last = performance.now();
     const vowelTimeout = 10;
 
     // Record clicks that arrive while the tracking loop is still running, so the
@@ -617,6 +668,7 @@ export class CalibrationWizard {
     this.skipBtn?.addEventListener('click', onLoopSkip);
 
     try {
+    this._analysisClock.reset();
     while ((performance.now() - vowelStart) / 1000 < vowelTimeout && this.isWizardLoopActive) {
       if (!this.overlay?.classList.contains('show')) {
         this.isWizardLoopActive = false;
@@ -626,7 +678,7 @@ export class CalibrationWizard {
       const now = performance.now();
       const dt = (now - last) / 1000;
       last = now;
-      analyzer.update(Math.max(0.016, dt));
+      this._stepAnalyzer(analyzer, dt);
 
       if (ctx) {
         ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -683,33 +735,30 @@ export class CalibrationWizard {
         vowelStable = Math.max(0, vowelStable - dt * 0.5);
       }
 
-      if (elapsed >= minVowelTime) {
-        if (this.nextBtn && this.nextBtn.style.display === 'none') {
-          const passDesc = document.createDocumentFragment();
-          if (vowelPassed) {
-            passDesc.append('✅ Got it! Click ', Object.assign(document.createElement('strong'), { textContent: 'Next' }), ' when you\'re ready.');
-          } else {
-            passDesc.append('Click ', Object.assign(document.createElement('strong'), { textContent: 'Next' }), ' when you\'re done, or keep going.');
-          }
-          this._setStep(
-            'Step 2 of 2 · Hold a Vowel',
-            passDesc,
-            90
-          );
-          this._showBtn(this.nextBtn, 'Next');
-          this._showBtn(this.skipBtn, 'Skip');
+      // The instruction stays on screen the whole time, with a status line under it that says
+      // what is being heard — so someone who is not getting through is told so, instead of being
+      // offered "Next" as if it had worked.
+      const heardNow = analyzer.metrics.energy > 0.05;
+      const vowelState = vowelPassed ? 'passed'
+        : heardNow ? 'holding'
+          : elapsed >= 1.5 ? 'quiet' : 'start';
+      if (vowelState !== shownVowelState) {
+        shownVowelState = vowelState;
+        const say = () => Object.assign(document.createElement('strong'), { textContent: '"ahhh"' });
+        const d = document.createDocumentFragment();
+        if (vowelState === 'passed') {
+          d.append('✅ Got it — your voice is coming through clearly. Press ', Object.assign(document.createElement('strong'), { textContent: 'Next' }), ' to finish.');
+        } else if (vowelState === 'holding') {
+          d.append('Keep holding ', say(), ' steadily…');
+        } else if (vowelState === 'quiet') {
+          d.append('Say ', say(), ' steadily — I can\u2019t hear you yet. Try a little louder, or move closer to the mic.');
+        } else {
+          d.append('Say ', say(), ' steadily now…');
         }
+        this._setStep(vowelState === 'passed' ? 'Step 2 of 2 · Hold a Vowel ✓' : 'Step 2 of 2 · Hold a Vowel', d, Math.max(50, pct));
       }
 
-      if (vowelPassed && elapsed >= minVowelTime && !passedShown) {
-        passedShown = true;
-        const passFinalDesc = document.createDocumentFragment();
-        passFinalDesc.append('✅ Great vowel sustain detected! Click ', Object.assign(document.createElement('strong'), { textContent: 'Next' }), ' to continue.');
-        this._setStep(
-          'Step 2 of 2 · Hold a Vowel ✓',
-          passFinalDesc,
-          95
-        );
+      if (elapsed >= minVowelTime && this.nextBtn && this.nextBtn.style.display === 'none') {
         this._showBtn(this.nextBtn, 'Next');
         this._showBtn(this.skipBtn, 'Skip');
       }
@@ -724,6 +773,20 @@ export class CalibrationWizard {
     } finally {
       this.nextBtn?.removeEventListener('click', onLoopNext);
       this.skipBtn?.removeEventListener('click', onLoopSkip);
+    }
+
+    if (!pendingChoice && !vowelPassed && this.isWizardLoopActive) {
+      // Timed out without hearing a steady vowel. Say so plainly rather than "All set!".
+      this._setStep(
+        'Voice check: couldn\u2019t hear a steady vowel',
+        'That\u2019s okay — you can still play. If the ball doesn\u2019t react to your voice, check which microphone is selected in Settings ⚙.',
+        95
+      );
+      this._showBtn(this.nextBtn, 'Continue');
+      this._hideBtn(this.skipBtn);
+      await this._waitForClick(6000, 'next');
+      this._hide();
+      return { outcome: 'partial', skipped: false, reason: 'vowel-not-heard' };
     }
 
     // Same safeguard for the final confirmation step.

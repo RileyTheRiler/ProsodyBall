@@ -9,6 +9,8 @@
   <title>Vox Ball — Voice Training Game</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/app-icon.svg" type="image/svg+xml">
+  <link rel="icon" href="icons/icon-192.png" type="image/png" sizes="192x192">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;700;800&family=Space+Mono:wght@400;700&display=swap">
@@ -98,11 +100,17 @@
       width: 100vw;
     }
 
+    /* The HUD wraps instead of letting its groups overlap: when the title, the primary
+       buttons and the secondary toolbar don't fit on one line (any width below ~1500 px
+       during a session), the secondary toolbar drops to its own line. Before, the groups
+       shrank below their content and painted over each other (DAF under the gear, the
+       title under Stop), and Settings could end up unreachable. */
     .hud {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
+      gap: 8px 10px;
       padding: 10px 14px;
       background: linear-gradient(180deg, rgba(18, 18, 31, 0.95) 0%, rgba(18, 18, 31, 0.7) 100%);
       backdrop-filter: blur(12px);
@@ -146,30 +154,43 @@
       display: flex;
       align-items: center;
       gap: 10px;
-      min-width: 190px;
+      flex: 0 0 auto;
       padding-right: 4px;
     }
 
     .hud-primary {
-      justify-content: center;
-      flex: 1;
+      justify-content: flex-start;
+      flex: 0 1 auto;
+      flex-wrap: wrap;
+      margin-right: auto;
       gap: 8px;
     }
 
+    /* Content is start-aligned so a toolbar wider than the screen scrolls to reveal its
+       left end; with flex-end the overflow went off the left edge where no scroll can
+       reach it. The first child's auto margin right-aligns the buttons whenever they do
+       fit (auto margins collapse to 0 on overflow, so they never push anything out). */
     .hud-secondary {
-      justify-content: flex-end;
+      justify-content: flex-start;
       gap: 6px;
       flex-wrap: nowrap;
       overflow-x: auto;
       scrollbar-width: none;
-      max-width: min(78vw, 1400px);
+      max-width: 100%;
+      margin-left: auto;
       padding: 4px 6px;
       border-radius: 10px;
       background: rgba(255, 255, 255, 0.03);
       border: 1px solid rgba(255, 255, 255, 0.06);
       box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
       flex-shrink: 1;
-      scroll-snap-type: x proximity;
+    }
+
+    /* Slightly tighter than the global .btn so the whole session toolbar fits on one
+       line at common laptop widths (1440 px and up). */
+    .hud-controls .btn {
+      padding-left: 14px;
+      padding-right: 14px;
     }
 
     .btn-fill {
@@ -192,8 +213,31 @@
       display: none;
     }
 
+    /* (No scroll-snap: snapping the first button to the padding edge left the bar scrolled
+       4 px in at rest, which hid the gear's edge and lit the left scroll cue.) */
     .hud-secondary > * {
-      scroll-snap-align: start;
+      flex-shrink: 0;
+    }
+
+    .hud-secondary > :first-child {
+      margin-left: auto;
+    }
+
+    /* Scroll cue: scroll-cue.js sets these when the toolbar is scrolled or has more
+       buttons past an edge, fading that edge so it reads as "there's more". */
+    .hud-secondary.more-right {
+      -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);
+      mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);
+    }
+
+    .hud-secondary.more-left {
+      -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 36px), transparent);
+      mask-image: linear-gradient(to left, #000 calc(100% - 36px), transparent);
+    }
+
+    .hud-secondary.more-left.more-right {
+      -webkit-mask-image: linear-gradient(to right, transparent, #000 36px, #000 calc(100% - 36px), transparent);
+      mask-image: linear-gradient(to right, transparent, #000 36px, #000 calc(100% - 36px), transparent);
     }
 
     /* Hide secondary HUD controls on the main menu; only show gear icon */
@@ -201,9 +245,25 @@
       display: none;
     }
 
+    /* On the start menu the toolbar holds only the gear: keep it compact on the first line
+       (the tablet/landscape rules size the toolbar for a session, which left a whole empty
+       row or bar around a lone gear) and keep everything else hidden — the phone rules that
+       re-show the teleprompter controls have higher specificity than the rule above. */
+    #app:not(.playing) .hud-secondary {
+      flex: 0 0 auto;
+      width: auto;
+    }
+
+    #app:not(.playing) .hud-secondary > :not(#settingsBtn) {
+      display: none;
+    }
+
     /* Reveal all secondary controls once a session starts */
     #app.playing .hud-secondary > * {
       display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
     }
 
 
@@ -944,6 +1004,8 @@
       color: rgba(255, 255, 255, 0.35);
       margin-left: 10px;
       letter-spacing: 0.05em;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
       display: none;
     }
 
@@ -968,6 +1030,24 @@
 
     .summary-overlay.show {
       display: flex;
+    }
+
+    .summary-note {
+      max-width: 400px;
+      width: 100%;
+      margin: 0 0 14px;
+      padding: 10px 14px;
+      border-radius: 10px;
+      background: rgba(255, 200, 87, 0.08);
+      border: 1px solid rgba(255, 200, 87, 0.25);
+      color: var(--text-primary, #eceaf4);
+      font-size: 0.88rem;
+      line-height: 1.45;
+      text-align: center;
+    }
+
+    .summary-note[hidden] {
+      display: none;
     }
 
     .summary-title {
@@ -1256,9 +1336,18 @@
       }
 
 
+      /* Tablets have the height to show every button, so the toolbar wraps onto a
+         second line rather than scrolling. */
       .hud-secondary {
         flex: 1 1 100%;
         max-width: 100%;
+        flex-wrap: wrap;
+        justify-content: flex-start;
+        overflow: visible;
+      }
+
+      .hud-secondary > :first-child {
+        margin-left: 0;
       }
 
       .meters-bar {
@@ -1281,6 +1370,7 @@
       border: 1px solid rgba(255, 255, 255, 0.12);
       border-radius: 4px;
       padding: 1px 2px;
+      min-height: 24px;
       margin-left: 4px;
       cursor: pointer;
       vertical-align: middle;
@@ -1303,11 +1393,11 @@
 
     .meters-expand-toggle {
       position: absolute;
-      top: -18px;
+      top: -24px;
       left: 50%;
       transform: translateX(-50%);
-      width: 36px;
-      height: 18px;
+      width: 48px;
+      height: 24px;
       background: rgba(18, 18, 31, 0.95);
       border: 1px solid rgba(255, 255, 255, 0.1);
       border-bottom: none;
@@ -1621,8 +1711,13 @@
       overflow: hidden;
     }
 
+    /* visibility follows the fade (delayed by its 0.4 s) so a hidden overlay also leaves
+       the accessibility tree and the tab order; opacity alone left the whole start menu
+       readable and focusable, invisibly, behind a running session. */
     .overlay.hidden {
       opacity: 0;
+      visibility: hidden;
+      transition: opacity 0.4s, visibility 0s linear 0.4s;
       pointer-events: none;
     }
 
@@ -1646,8 +1741,11 @@
     }
 
     /* Right column: detail + play button */
+    /* Sized to its content (and allowed to shrink, with the rules scrolling, when the
+       screen is short) rather than stretched to fill the overlay: stretched, it left a
+       large empty band between the rules and Start Speaking on desktop. */
     .menu-right {
-      flex: 1;
+      flex: 0 1 auto;
       display: flex;
       flex-direction: column;
       min-height: 0;
@@ -1729,9 +1827,10 @@
       animation: fadeSlideIn 0.25s ease-out;
     }
 
+    /* Three rules: one row of three when there is room, instead of 2 + an empty cell. */
     .rules-grid {
       display: grid;
-      grid-template-columns: 1fr 1fr;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
       gap: 10px;
       width: 100%;
       overflow-y: auto;
@@ -2220,11 +2319,7 @@
         height: 44px;
       }
 
-      /* --- GLOBAL TYPOGRAPHY FIXES: bump up tiny labels for readability --- */
-      .settings-label {
-        font-size: 0.82rem;
-        letter-spacing: 0.08em;
-      }
+
 
       .vib-panel-sub {
         font-size: 0.85rem;
@@ -2259,7 +2354,7 @@
       .hud-left {
         min-width: 0;
         gap: 6px;
-        flex: 1;
+        flex: 0 0 auto;
         flex-direction: row;
         align-items: center;
       }
@@ -2267,6 +2362,23 @@
       .hud-title {
         font-size: 1rem;
         white-space: nowrap;
+      }
+
+      /* On phones the small logo gives way so the timer, the session buttons and the gear
+         share the first line without squeezing (the timer used to wrap to two lines and the
+         title was cut to "VO"); the start menu shows "Vox Ball" large anyway.
+         Visually hidden, not display:none: it is the page's <h1>. */
+      .hud-title {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+      }
+
+      .hud-left .session-timer {
+        margin-left: 0;
       }
 
       .hud-controls {
@@ -2639,7 +2751,7 @@
       }
 
       /* Prevent the whole panel from crushing the game canvas.
-         overflow stays visible so the expand/collapse toggle (top: -18px,
+         overflow stays visible so the expand/collapse toggle (top: -24px,
          outside the panel's own box) doesn't get clipped — same fix as desktop. */
       .meters-panel {
         max-height: 50vh;
@@ -2704,17 +2816,7 @@
 
 
 
-      /* --- RECORDINGS DRAWER: bottom sheet --- */
-      .recordings-drawer {
-        max-width: 100%;
-        right: 0;
-        left: 0;
-        top: auto;
-        bottom: 0;
-        border-radius: 16px 16px 0 0;
-        max-height: 75vh;
-        padding-bottom: env(safe-area-inset-bottom, 0px);
-      }
+
 
       /* Drag handle hint at top of sheet */
       .recordings-drawer::before {
@@ -2727,38 +2829,21 @@
         margin: 8px auto 0;
       }
 
-      .recordings-header {
-        padding: 12px 16px;
-      }
+
 
       .recordings-header h3 {
         font-size: 1rem;
       }
 
-      .rec-chip {
-        font-size: 0.64rem;
-      }
 
-      .rec-item {
-        padding: 12px 14px;
-        gap: 10px;
-      }
 
-      .rec-item-name {
-        font-size: 0.9rem;
-      }
 
-      .rec-item-meta {
-        font-size: 0.82rem;
-      }
 
-      .rec-btn {
-        width: 44px;
-        height: 44px;
-        min-width: 44px;
-        border-radius: 10px;
-        font-size: 0.95rem;
-      }
+
+
+
+
+
 
       .btn-recordings span:first-child {
         display: none;
@@ -2859,177 +2944,15 @@
         font-size: 0.92rem;
       }
 
-      /* --- SETTINGS PANEL: full-width mobile sheet --- */
-      .settings-panel {
-        position: fixed;
-        top: max(8px, env(safe-area-inset-top, 0px));
-        right: max(8px, env(safe-area-inset-right, 0px));
-        bottom: max(8px, env(safe-area-inset-bottom, 0px));
-        left: max(8px, env(safe-area-inset-left, 0px));
-        max-width: 100%;
-        width: auto;
-        max-height: none;
-        overflow-y: auto;
-        -webkit-overflow-scrolling: touch;
-        overscroll-behavior: contain;
-        border-radius: 16px;
-        padding: 18px 14px;
-        transform: none;
-      }
 
-      .settings-panel.show {
-        transform: none;
-      }
 
-      .settings-panel-header {
-        position: sticky;
-        top: -18px;
-        z-index: 3;
-        margin: -18px -14px 2px;
-        padding: 12px 14px 10px;
-        background: rgba(18, 18, 31, 0.98);
-        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-      }
 
-      .settings-panel-close {
-        width: 44px;
-        height: 44px;
-        flex-basis: 44px;
-      }
 
-      .settings-panel h3 {
-        font-size: 1.15rem;
-      }
 
-      .settings-panel .theme-select {
-        display: block;
-        min-height: 44px;
-        font-size: 16px;
-        border-radius: 10px;
-        padding: 10px 12px;
-      }
 
-      .settings-group {
-        gap: 0;
-        padding: 0;
-        border: 1px solid rgba(255, 255, 255, 0.08);
-        border-radius: 12px;
-        overflow: clip;
-      }
 
-      .settings-section-toggle {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 12px;
-        width: 100%;
-        min-height: 52px;
-        padding: 12px 14px;
-        border: 0;
-        background: rgba(255, 255, 255, 0.035);
-        color: var(--text-primary);
-        font: inherit;
-        font-size: 0.9rem;
-        font-weight: 700;
-        text-align: left;
-        cursor: pointer;
-      }
 
-      .settings-section-toggle::after {
-        content: '⌄';
-        color: var(--text-muted);
-        font-size: 1.15rem;
-        transform: rotate(-90deg);
-        transition: transform 0.18s ease;
-      }
 
-      .settings-section-toggle[aria-expanded="true"]::after {
-        transform: rotate(0deg);
-      }
-
-      .settings-section-content {
-        display: flex;
-        flex-direction: column;
-        gap: 12px;
-        padding: 12px 14px 14px;
-      }
-
-      .settings-section-content[hidden] {
-        display: none;
-      }
-
-      .settings-section-content > .settings-label {
-        display: none;
-      }
-
-      .settings-label {
-        font-size: 0.85rem;
-      }
-
-      .calibration-readiness {
-        margin: 0;
-        padding: 9px 10px;
-        border-radius: 9px;
-        background: rgba(255, 255, 255, 0.035);
-        color: var(--text-muted);
-        font-size: 0.82rem;
-        line-height: 1.4;
-      }
-
-      .calibration-readiness.ready {
-        color: #8de3b1;
-        background: rgba(107, 203, 119, 0.08);
-      }
-
-      .btn-close-settings {
-        min-height: 52px;
-        font-size: 1.05rem;
-        border-radius: 12px;
-        margin-top: 12px;
-      }
-
-      .settings-panel .btn-help {
-        display: block;
-        min-height: 44px;
-        font-size: 0.92rem;
-        text-align: center;
-        border-radius: 10px;
-      }
-
-      /* --- CAMERA MODAL: mobile-optimized --- */
-      .camera-modal {
-        right: 8px;
-        left: 8px;
-        top: auto;
-        bottom: 80px;
-        width: auto;
-        height: 180px;
-        min-width: 0;
-        min-height: 120px;
-        border-radius: 14px;
-        resize: none;
-      }
-
-      .camera-header {
-        padding: 8px 12px;
-      }
-
-      .camera-close {
-        min-width: 44px;
-        min-height: 44px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        font-size: 1.1rem;
-      }
-
-      .camera-controls {
-        padding: 6px 12px;
-      }
-
-      .camera-controls label {
-        font-size: 0.82rem;
-      }
 
       /* --- SUMMARY OVERLAY: polished mobile results screen --- */
       .summary-overlay {
@@ -3123,20 +3046,9 @@
         font-size: 1rem;
       }
 
-      /* --- INFO TOOLTIPS: better mobile sizing --- */
-      .info-popup {
-        max-width: 220px;
-        font-size: 0.82rem;
-        padding: 10px 14px;
-        line-height: 1.5;
-        border-radius: 10px;
-      }
 
-      .info-trigger {
-        width: 24px;
-        height: 24px;
-        font-size: 0.72rem;
-      }
+
+
 
       /* --- HELP TOOLTIP: full-width panel --- */
       .tooltip {
@@ -3209,10 +3121,7 @@
         border-radius: 10px;
       }
 
-      /* --- MODAL BACKDROP: ensure full coverage on mobile --- */
-      .modal-backdrop {
-        -webkit-backdrop-filter: blur(8px);
-      }
+
     }
 
     /* ====== SMALL PHONE STYLES (≤420px) ====== */
@@ -3303,12 +3212,7 @@
         font-size: 1rem;
       }
 
-      /* Recordings: more compact items */
-      .rec-btn {
-        width: 40px;
-        height: 40px;
-        min-width: 40px;
-      }
+
     }
 
     /* ====== MOBILE LANDSCAPE (phones rotated sideways) ====== */
@@ -3335,10 +3239,46 @@
         font-size: 0.85rem;
       }
 
+      /* Visually hidden, not display:none: it is the page's <h1>. */
+      #app.playing .hud-title {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+      }
+
+      .hud-left .session-timer {
+        margin-left: 0;
+      }
+
       .hud-controls {
         width: auto;
         flex-wrap: nowrap;
         gap: 4px;
+      }
+
+      /* One line: the title and session buttons keep their size and the toolbar takes
+         what is left, scrolling (with the edge-fade cue) for the rest. Before, the toolbar
+         kept its full width too and painted over Stop/Play/DAF, and Settings could not be
+         clicked at all. */
+      .hud-left,
+      .hud-primary {
+        flex: 0 0 auto;
+      }
+
+      .hud-secondary {
+        flex: 1 1 0;
+        min-width: 0;
+        /* Undo the tablet rule (601-1024 px also matches here): end-aligned content in a
+           scroller pushes the overflow off the left edge, out of reach. */
+        justify-content: flex-start;
+      }
+
+      /* Sized by its longest option (~290 px), the dropdown filled most of the bar. */
+      #teleprompterModeSelect {
+        max-width: 170px;
       }
 
       .hud-controls .btn {
@@ -3528,10 +3468,7 @@
         font-size: 0.9rem;
       }
 
-      /* Recordings & panels: constrain height in landscape */
-      .recordings-drawer {
-        max-height: 85vh;
-      }
+
 
       .vib-panel {
         position: fixed;
@@ -3554,15 +3491,7 @@
         border-bottom: 1px solid rgba(255, 255, 255, 0.08);
       }
 
-      /* Camera modal: side-anchored for landscape */
-      .camera-modal {
-        height: 140px;
-        width: 200px;
-        bottom: 50px;
-        right: max(12px, env(safe-area-inset-right, 0px));
-        left: auto;
-        min-width: 160px;
-      }
+
 
       /* Calibration: compact in landscape */
       .calibration-card {
@@ -3588,10 +3517,7 @@
         font-size: 0.82rem;
       }
 
-      /* Settings: constrain */
-      .settings-panel {
-        max-height: 90vh;
-      }
+
     }
 
     /* Recording button */
@@ -3601,6 +3527,10 @@
       background: rgba(255, 255, 255, 0.06);
       color: var(--text-muted);
       border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .btn-rec[hidden] {
+      display: none !important;
     }
 
     .btn-rec.visible {
@@ -3786,6 +3716,48 @@
       line-height: 1;
       color: var(--text-primary);
       flex-shrink: 0;
+    }
+
+    .practice-score-box {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      flex-shrink: 0;
+    }
+
+    .practice-score-label {
+      font-size: 0.62rem;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      white-space: nowrap;
+    }
+
+    .practice-goal {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+
+    .practice-goal[hidden] {
+      display: none;
+    }
+
+    .practice-goal-btn {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 12px;
+      width: 100%;
+      padding: 12px 16px;
+      font-size: 0.95rem;
+    }
+
+    .practice-goal-btn span {
+      font-size: 0.75rem;
+      color: var(--text-muted);
     }
 
     .practice-score.good { color: #7dd87d; }
@@ -4224,6 +4196,17 @@
       line-height: 1;
     }
 
+    /* Invisible 4 px skirt: a 24 x 24 px hit area (WCAG 2.5.8) around the 16 px badge. */
+    .info-trigger {
+      position: relative;
+    }
+
+    .info-trigger::after {
+      content: '';
+      position: absolute;
+      inset: -5px;
+    }
+
     .info-trigger:hover,
     .info-trigger:focus {
       background: rgba(192, 132, 252, 0.3);
@@ -4574,6 +4557,15 @@
     .settings-status-item strong {
       color: var(--text-primary);
       font-weight: 700;
+      text-align: right;
+      min-width: 0;
+    }
+
+    /* The short label keeps its words whole; the (possibly long) value wraps instead.
+       With the page-wide word-break: break-word, the label was the one squeezed and broke
+       as "Resonanc / e range". */
+    .settings-status-item > span {
+      flex-shrink: 0;
     }
 
     .settings-group:last-child {
@@ -4751,31 +4743,332 @@
       background: linear-gradient(90deg, var(--accent-artic), var(--accent-vowel));
       transition: width 0.06s linear; /* Smooth micro-jitter tracking noise streams */
     }
+
+    /* Phone Settings sheet + accordion. This block must come AFTER the base .settings-*
+       rules: it used to sit inside the big max-width: 600px block above them, so the base
+       rules (same specificity, later in the file) won — the section toggles stayed
+       display:none, the sections stayed display:contents with a 16 px padding, and on
+       phones every section showed as an empty ~18 px strip with no way to open it. */
+    @media (max-width: 600px) {
+
+
+      .settings-panel.show {
+        transform: none;
+      }
+
+      .settings-panel-header {
+        position: sticky;
+        top: -18px;
+        z-index: 3;
+        margin: -18px -14px 2px;
+        padding: 12px 14px 10px;
+        background: rgba(18, 18, 31, 0.98);
+        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      }
+
+      .settings-panel-close {
+        width: 44px;
+        height: 44px;
+        flex-basis: 44px;
+      }
+
+      .settings-panel h3 {
+        font-size: 1.15rem;
+      }
+
+      .settings-panel .theme-select {
+        display: block;
+        min-height: 44px;
+        font-size: 16px;
+        border-radius: 10px;
+        padding: 10px 12px;
+      }
+
+      /* flex-shrink: 0 — the panel is a scrolling flex column, and with overflow: clip
+         each accordion section was otherwise shrunk to fit the panel's height instead of
+         the panel scrolling: sections collapsed to ~18 px with their titles cut off. */
+      .settings-group {
+        gap: 0;
+        padding: 0;
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        border-radius: 12px;
+        overflow: clip;
+        flex-shrink: 0;
+      }
+
+      .settings-section-toggle {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        width: 100%;
+        min-height: 52px;
+        padding: 12px 14px;
+        border: 0;
+        background: rgba(255, 255, 255, 0.035);
+        color: var(--text-primary);
+        font: inherit;
+        font-size: 0.9rem;
+        font-weight: 700;
+        text-align: left;
+        cursor: pointer;
+      }
+
+      .settings-section-toggle::after {
+        content: '⌄';
+        color: var(--text-muted);
+        font-size: 1.15rem;
+        transform: rotate(-90deg);
+        transition: transform 0.18s ease;
+      }
+
+      .settings-section-toggle[aria-expanded="true"]::after {
+        transform: rotate(0deg);
+      }
+
+      .settings-section-content {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        padding: 12px 14px 14px;
+      }
+
+      .settings-section-content[hidden] {
+        display: none;
+      }
+
+      .settings-section-content > .settings-label {
+        display: none;
+      }
+
+
+
+      .calibration-readiness {
+        margin: 0;
+        padding: 9px 10px;
+        border-radius: 9px;
+        background: rgba(255, 255, 255, 0.035);
+        color: var(--text-muted);
+        font-size: 0.82rem;
+        line-height: 1.4;
+      }
+
+      .calibration-readiness.ready {
+        color: #8de3b1;
+        background: rgba(107, 203, 119, 0.08);
+      }
+
+      .btn-close-settings {
+        min-height: 52px;
+        font-size: 1.05rem;
+        border-radius: 12px;
+        margin-top: 12px;
+      }
+
+      .settings-panel .btn-help {
+        display: block;
+        min-height: 44px;
+        font-size: 0.92rem;
+        text-align: center;
+        border-radius: 10px;
+      }
+    }
+
+    /* Responsive overrides that must follow the base component rules. These were written
+       inside the responsive blocks above, but the base rules for the same selectors come
+       later in the file and (same specificity) silently won, so none of them ever applied:
+       the phone Clips bottom sheet, 44 px clip/camera buttons, 24 px info buttons, phone
+       info popups, landscape drawer/camera sizes. Moved here unchanged, in their original
+       order. A media rule for these components belongs here or later, not above. */
+    @media (max-width: 600px) {
+      /* --- GLOBAL TYPOGRAPHY FIXES: bump up tiny labels for readability --- */
+      .settings-label {
+        font-size: 0.82rem;
+        letter-spacing: 0.08em;
+      }
+
+      /* --- RECORDINGS DRAWER: bottom sheet --- */
+      .recordings-drawer {
+        max-width: 100%;
+        width: auto;
+        right: 0;
+        left: 0;
+        top: auto;
+        bottom: 0;
+        border-radius: 16px 16px 0 0;
+        max-height: 75vh;
+        padding-bottom: env(safe-area-inset-bottom, 0px);
+      }
+
+      .recordings-header {
+        padding: 12px 16px;
+      }
+
+      .rec-chip {
+        font-size: 0.64rem;
+      }
+
+      .rec-item {
+        padding: 12px 14px;
+        gap: 10px;
+      }
+
+      .rec-item-name {
+        font-size: 0.9rem;
+      }
+
+      .rec-item-meta {
+        font-size: 0.82rem;
+      }
+
+      .rec-btn {
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
+        border-radius: 10px;
+        font-size: 0.95rem;
+      }
+
+      /* --- CAMERA MODAL: mobile-optimized --- */
+      .camera-modal {
+        right: 8px;
+        left: 8px;
+        top: auto;
+        bottom: 80px;
+        width: auto;
+        height: 180px;
+        min-width: 0;
+        min-height: 120px;
+        border-radius: 14px;
+        resize: none;
+      }
+
+      .camera-header {
+        padding: 8px 12px;
+      }
+
+      .camera-close {
+        min-width: 44px;
+        min-height: 44px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 1.1rem;
+      }
+
+      .camera-controls {
+        padding: 6px 12px;
+      }
+
+      .camera-controls label {
+        font-size: 0.82rem;
+      }
+
+      /* --- INFO TOOLTIPS: better mobile sizing --- */
+      .info-popup {
+        max-width: 220px;
+        font-size: 0.82rem;
+        padding: 10px 14px;
+        line-height: 1.5;
+        border-radius: 10px;
+      }
+
+      .info-trigger {
+        width: 24px;
+        height: 24px;
+        font-size: 0.72rem;
+      }
+
+      /* --- MODAL BACKDROP: ensure full coverage on mobile --- */
+      .modal-backdrop {
+        -webkit-backdrop-filter: blur(8px);
+      }
+    }
+
+    @media (max-width: 420px) {
+      /* Recordings: more compact items */
+      .rec-btn {
+        width: 40px;
+        height: 40px;
+        min-width: 40px;
+      }
+    }
+
+    @media (max-width: 900px) and (max-height: 500px) and (orientation: landscape) {
+      /* Recordings & panels: constrain height in landscape */
+      .recordings-drawer {
+        max-height: 85vh;
+      }
+
+      /* Camera modal: side-anchored for landscape */
+      .camera-modal {
+        height: 140px;
+        width: 200px;
+        bottom: 50px;
+        right: max(12px, env(safe-area-inset-right, 0px));
+        left: auto;
+        min-width: 160px;
+      }
+
+      /* Settings: constrain */
+      .settings-panel {
+        max-height: 90vh;
+      }
+    }
+
+    @media (max-width: 600px) {
+      /* --- SETTINGS PANEL: full-width mobile sheet --- */
+      .settings-panel {
+        position: fixed;
+        top: max(8px, env(safe-area-inset-top, 0px));
+        right: max(8px, env(safe-area-inset-right, 0px));
+        bottom: max(8px, env(safe-area-inset-bottom, 0px));
+        left: max(8px, env(safe-area-inset-left, 0px));
+        max-width: 100%;
+        width: auto;
+        max-height: none;
+        overflow-y: auto;
+        -webkit-overflow-scrolling: touch;
+        overscroll-behavior: contain;
+        border-radius: 16px;
+        padding: 18px 14px;
+        transform: none;
+      }
+
+      .settings-label {
+        font-size: 0.85rem;
+      }
+    }
   </style>
 </head>
 
 <body>
   <div id="app">
-    <div class="hud">
+    <header class="hud">
       <div class="hud-left">
-        <div class="hud-title">VOX BALL</div>
+        <h1 class="hud-title">VOX BALL</h1>
         <span class="session-timer" id="sessionTimer">0:00</span>
       </div>
       <div class="hud-controls hud-primary" aria-label="Primary session controls">
         <button class="btn btn-start" id="startBtn">🎙 Start</button>
-        <label class="btn btn-help btn-upload" for="audioUploadInput" title="Upload Audio File" aria-label="Upload Audio File">
+        <!-- A real button: the old <label for> wrapper could not take keyboard focus (the
+             file input is display:none), and aria-label is not allowed on a label. -->
+        <button type="button" class="btn btn-help btn-upload" id="audioUploadBtn" title="Upload an audio file" aria-label="Upload an audio file">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
             stroke-linecap="round" stroke-linejoin="round" style="pointer-events: none;">
             <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
             <polyline points="17 8 12 3 7 8"></polyline>
             <line x1="12" y1="3" x2="12" y2="15"></line>
           </svg>
-          <input type="file" id="audioUploadInput" accept="audio/*" style="display: none;">
-        </label>
+        </button>
+        <input type="file" id="audioUploadInput" accept="audio/*" hidden>
         <button class="btn btn-voice-rec" id="voiceRecBtn" aria-pressed="false" title="Record your voice" aria-label="Record your voice"><span class="rec-dot"></span></button>
         <button class="btn btn-voice-play" id="voicePlayBtn" disabled title="Play your last recording"><span aria-hidden="true">▶</span><span class="voice-play-label">&nbsp;Play</span></button>
-        <button class="btn btn-daf" id="dafBtn" title="Delayed Auditory Feedback" aria-label="Open Delayed Auditory Feedback settings" aria-expanded="false" aria-controls="dafPanel">DAF</button>
-        <button class="btn btn-rec" id="recBtn"><span class="rec-dot"></span><span class="rec-label">Rec</span></button>
+        <button class="btn btn-daf" id="dafBtn" title="Delayed Auditory Feedback" aria-label="DAF: delayed auditory feedback settings" aria-expanded="false" aria-controls="dafPanel">DAF</button>
+        <!-- Legacy recorder button, superseded by #voiceRecBtn. Kept (hidden) because older code
+             paths still toggle its classes; it used to take 73 px of the toolbar at opacity 0, an
+             invisible button that started a recording when clicked. -->
+        <button class="btn btn-rec" id="recBtn" hidden tabindex="-1" aria-hidden="true"><span class="rec-dot"></span><span class="rec-label">Rec</span></button>
         <button class="btn btn-recordings" id="recordingsBtn" aria-expanded="false" aria-controls="recordingsDrawer"><span>Clips&nbsp;</span><span class="badge" id="recBadge">0</span></button>
       </div>
       <div class="hud-controls hud-secondary" aria-label="Secondary settings">
@@ -4792,7 +5085,7 @@
           <option value="rainbow">Teleprompter: Rainbow Passage</option>
           <option value="custom">Teleprompter: Custom Text</option>
         </select>
-        <button class="btn btn-help" id="teleprompterCustomBtn" aria-label="Edit custom teleprompter text" title="Edit custom teleprompter text">Edit Text</button>
+        <button class="btn btn-help" id="teleprompterCustomBtn" aria-label="Edit Text for the custom teleprompter" title="Edit the custom teleprompter text">Edit Text</button>
         <button class="btn btn-help" id="practiceBtn" aria-label="Guided phrase practice" title="Guided phrase practice" aria-expanded="false" aria-controls="practicePanel">Practice</button>
 
         <button class="btn btn-cb" id="cbToggle" aria-label="Toggle colorblind mode" title="Colorblind mode">
@@ -4829,7 +5122,7 @@
           Menu
         </button>
       </div>
-    </div>
+    </header>
 
     <div id="modalBackdrop" class="modal-backdrop"></div>
     <div id="settingsPanel" class="settings-panel" role="dialog" aria-modal="true" aria-labelledby="settingsPanelTitle" tabindex="-1">
@@ -4945,9 +5238,9 @@
       <div class="settings-group">
         <span class="settings-label">Calibration</span>
         <p class="calibration-readiness" id="calibrationReadiness" aria-live="polite"></p>
-        <button class="btn btn-help btn-fill" id="recalibrateBtn" aria-label="Run microphone calibration again"
+        <button class="btn btn-help btn-fill" id="recalibrateBtn"
           title="Run mic calibration again">Recalibrate</button>
-        <button class="btn btn-help btn-fill" id="guidedResonanceBtn" aria-label="Run guided resonance setup"
+        <button class="btn btn-help btn-fill" id="guidedResonanceBtn"
           title="About a minute: five short vowels to tune the analysis to your voice, then one sentence read three ways to map the ring to your own range">🎚 Guided resonance setup</button>
       </div>
 
@@ -5030,11 +5323,11 @@
       <button class="btn btn-close-settings" id="closeSettingsBtn">Close</button>
     </div>
 
-    <div class="teleprompter-stack" id="teleprompterStack">
+    <div class="teleprompter-stack" id="teleprompterStack" role="region" aria-label="Teleprompter">
       <div class="teleprompter-overlay" id="teleprompterOverlay"></div>
       <div class="teleprompter-hint" id="teleprompterHint"><span class="kbd-hint">Space</span> / <span class="kbd-hint">Tap</span> advance sentence</div>
     </div>
-    <div class="game-area">
+    <main class="game-area">
       <canvas id="gameCanvas"></canvas>
       <div class="zoom-controls ball-only" id="zoomControls">
         <button class="zoom-btn" id="zoomInBtn" type="button" aria-label="Zoom in on ball">+</button>
@@ -5045,12 +5338,12 @@
         <div class="overlay-subtitle">Speak to control the ball, then press Start.</div>
 
         <div class="menu-right">
-          <div class="mode-detail-panel" id="ballDetails">
+          <div class="mode-detail-panel show" id="ballDetails">
                 <div class="detail-header">
                   <div class="detail-title">⚽ Vox Ball</div>
                   <div class="detail-blurb">Control a bouncing ball with your voice. Pitch variance controls bounce height, vowels grow the ball and leave trails, and crisp consonants sparkle.</div>
                 </div>
-                <div class="rules-grid">
+                <div class="rules-grid" role="region" aria-label="How the ball responds to your voice" tabindex="0">
                   <div class="rule-card rule-bounce">
                     <div class="rule-name">① Bounciness</div>
                     <div class="rule-desc">Vary your pitch up and down. Bigger pitch swings = higher bounces.</div>
@@ -5069,13 +5362,19 @@
               <div class="mic-note">Requires microphone access · All processing is local</div>
             </div>
             <div class="iframe-notice" id="iframeNotice"></div>
-            <div class="perf-panel" id="perfPanel"></div>
+          </div>
+
+          <!-- Siblings of #welcomeOverlay, not children: that overlay is faded out
+               (opacity 0, pointer-events none) for the whole session and after it,
+               so anything nested inside it is invisible and unclickable. -->
+          <div class="perf-panel" id="perfPanel"></div>
 
           <!-- Session summary overlay (shown on stop) -->
           <div class="summary-overlay" id="summaryOverlay">
             <div class="summary-title">Session Complete</div>
             <div class="summary-duration" id="summaryDuration">0:00</div>
             <div class="summary-grid" id="summaryGrid"></div>
+            <div class="summary-note" id="summaryNote" role="status" hidden></div>
             <div class="summary-stat wide" id="summaryProsodyWrap"
               style="max-width:400px;width:100%;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.06);border-radius:10px;padding:12px 14px">
               <div class="summary-stat-label" style="margin-top:0;margin-bottom:6px">Prosody Score Over Time</div>
@@ -5086,8 +5385,6 @@
               <button class="btn btn-start" id="summaryAgainBtn">🎙 Again</button>
             </div>
           </div>
-
-        </div>
 
       <div class="error-banner" id="errorBanner" role="alert"></div>
       <div id="statusLiveRegion" class="sr-only" aria-live="polite" aria-atomic="true"></div>
@@ -5209,11 +5506,11 @@
         </div>
         <p class="recordings-policy">Clips stay in this tab only: 10 minutes each, up to 20 clips or 256 MB total. Download clips before closing or deleting them.</p>
         <div class="recordings-list" id="recordingsList">
-          <div class="recordings-empty" id="recsEmpty">No recordings yet. Press <b>Rec</b> while a session is running.</div>
+          <div class="recordings-empty" id="recsEmpty">No recordings yet. Press the red <b>● Record</b> button in the top bar while a session is running.</div>
         </div>
       </div>
 
-    </div>
+    </main>
 
     <!-- Practice panel lives outside .game-area: that container clips overflow and
          takes a transform while vibrating, either of which would trap/clip a tall
@@ -5223,6 +5520,10 @@
         <div class="practice-progress" id="practiceProgress">Phrase 1 of 6</div>
         <div class="practice-phrase" id="practicePhrase"></div>
         <div class="practice-hint" id="practiceHint">Press Record, read the phrase aloud, then press Done.</div>
+        <div class="practice-goal" id="practiceGoalChoice" hidden>
+          <button class="btn practice-goal-btn" type="button" data-goal="feminization">Lighter, brighter <span>feminization</span></button>
+          <button class="btn practice-goal-btn" type="button" data-goal="masculinization">Deeper, heavier <span>masculinization</span></button>
+        </div>
         <div class="practice-results" id="practiceResults" hidden></div>
       </div>
       <div class="practice-actions">
@@ -5236,7 +5537,7 @@
       </div>
     </div>
 
-    <div class="meters-panel" id="metersPanel">
+    <div class="meters-panel" id="metersPanel" role="region" aria-label="Live voice meters">
       <button class="meters-expand-toggle" id="metersExpandToggle" aria-label="Expand metrics" aria-expanded="false" aria-controls="metersExpanded">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
           <polyline points="18 15 12 9 6 15"></polyline>
@@ -5246,8 +5547,8 @@
       <div class="meter meter-pitch">
         <div class="meter-label">Pitch
           <div class="info-wrapper">
-            <button class="info-trigger" aria-label="More Info">?</button>
-            <div class="info-popup">How high or low your voice sounds in Hertz (Hz).</div>
+            <button class="info-trigger" aria-label="About the pitch meter" aria-describedby="pitchInfoPopup">?</button>
+            <div class="info-popup" id="pitchInfoPopup" role="tooltip">How high or low your voice sounds in Hertz (Hz).</div>
           </div>
           <select id="pitchDisplaySelect" class="res-method-select" aria-label="Pitch display">
             <option value="hz">A: Hz</option>
@@ -5264,8 +5565,8 @@
         <div class="meter-label">
           Resonance
           <div class="info-wrapper">
-            <button class="info-trigger" aria-label="More Info">?</button>
-            <div class="info-popup">Where you are inside your own resonance range: 'forward' and 'bright' to the right,
+            <button class="info-trigger" aria-label="About the resonance meter" aria-describedby="resonanceInfoPopup">?</button>
+            <div class="info-popup" id="resonanceInfoPopup" role="tooltip">Where you are inside your own resonance range: 'forward' and 'bright' to the right,
               open and 'hollow' to the left. Run Guided resonance setup in Settings to map it to your voice — until then
               it uses a typical adult range. It shows nothing when the mic can't give a clear reading, rather than
               guessing. The estimator dropdown picks how F1/F2 are tracked for the spectrogram; the resonance number
@@ -5375,7 +5676,7 @@
 
   <!-- Metric Focus Popup -->
   <div class="metric-popup-backdrop" id="metricPopupBackdrop">
-    <div class="metric-popup" id="metricPopup">
+    <div class="metric-popup" id="metricPopup" role="dialog" aria-modal="true" aria-labelledby="metricPopupTitle">
       <div class="metric-popup-header">
         <span class="metric-popup-title" id="metricPopupTitle">PITCH</span>
         <button class="metric-popup-close" id="metricPopupClose" aria-label="Close">&#x2715;</button>
@@ -5387,7 +5688,7 @@
     </div>
   </div>
 
-  <div class="camera-modal" id="cameraModal">
+  <div class="camera-modal" id="cameraModal" role="dialog" aria-label="Camera mirror">
     <div class="camera-header" id="cameraHeader">
       <div class="camera-title">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"

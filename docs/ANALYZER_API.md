@@ -7,7 +7,7 @@ This document defines the stable interface between the DSP analyzer and UI/game 
 `VoiceAnalyzer.metrics` emits normalized values in `[0, 1]`:
 
 - `bounce`: pitch-variance expressiveness.
-- `tempo`: transition-rate/tempo variation.
+- `tempo`: not computed (always `0`); kept for compatibility.
 - `vowel`: sustained voiced-vowel continuity.
 - `articulation`: high-frequency consonant clarity (noise-floor normalized).
 - `syllable`: onset impulse for separated syllables.
@@ -30,6 +30,33 @@ Consumers should treat the following analyzer fields as quality indicators:
 Frame reliability is computed with `computeFrameReliability()` in `dsp-utils.js`, which now
 accepts an optional `snrConfidence` (defaults to `1` = no-op for callers without an SNR
 estimate). See `docs/DSP_CONTRACT.md` for the canonical feature-packet definition.
+
+## Pitch fields and the update rate
+
+- `currentPitch`: this frame's pitch in Hz, `0` when the frame has none. Use it for "is the
+  voice pitched right now" and for anything recorded or averaged (clip review, phrase takes,
+  session statistics).
+- `lastPitch`: the most recent detected pitch, **held** through unvoiced frames. Only for
+  analysis that needs a recent F0 when the current frame has none (tilt band placement).
+- `smoothPitchHz`: an EMA for display, also held. Not for statistics.
+- `pitchConfidence` is `0` on every frame without pitch; it no longer carries the last voiced
+  frame's value into the silence after it.
+- The YIN search band is fixed (55–600 Hz). The learned `pitchProfile` range scales the pitch
+  display only; it never limits what can be measured.
+- `update(dt)` is meant to be called at 60 Hz with `dt = 1/60`. The app drives it from
+  `AnalysisClock` (`analysis-clock.js`) rather than once per display frame: every per-frame
+  rate, decay and frame-count window in the analyzer is tuned at 60 updates per second.
+
+## Room check (noise calibration)
+
+- The first ~1 s of `update()` calls after `resetCalibration()` measure the room; then
+  `isCalibrated` turns on and `noiseFloor` is set from those frames (loud outliers such as a
+  cough are dropped first).
+- `noiseCalibrationSpeechSuspected` is `true` when that second looked like someone talking
+  (enough pitched frames and a level that moves; see `roomCheckLooksLikeSpeech` in
+  `dsp-utils.js`). A voice measured as the room becomes the noise floor and hides quieter
+  speech for the whole session, so the wizard offers to listen again and the app says so in
+  its calibration message and on an empty session summary. `resetCalibration()` clears it.
 
 ## UI integration rules
 

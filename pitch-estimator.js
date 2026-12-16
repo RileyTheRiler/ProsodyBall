@@ -57,6 +57,7 @@ export function estimatePitchYin(input, {
   }
 
   bestTau = correctOctaveError(cmnd, bestTau, { maxPeriod });
+  if (isSearchBandEdgeDip(cmnd, bestTau, { minPeriod, maxPeriod })) return { hz: 0, confidence: 0 };
   let period = bestTau;
   if (bestTau > 0 && bestTau < maxPeriod) {
     const a = cmnd[bestTau - 1];
@@ -70,4 +71,4 @@ export function estimatePitchYin(input, {
     confidence: Math.max(0, Math.min(1, 1 - cmnd[bestTau] * confidenceFactor)),
   };
 }
-import { correctOctaveError } from './dsp-utils.js';
+import { correctOctaveError, isSearchBandEdgeDip } from './dsp-utils.js';

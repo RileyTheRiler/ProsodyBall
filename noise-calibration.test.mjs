@@ -99,3 +99,50 @@ test('a real calibration can lower thresholds set by an earlier noisier room', (
   assert.ok(Math.abs(a.syllableThreshold - a.noiseFloor * 1.2) < 1e-9);
   assert.ok(Math.abs(a.sustainedThreshold - a.noiseFloor * 1.5) < 1e-9);
 });
+
+// ---- Accuracy review, finding 5: one loud event during the room check ----------------------
+//
+// A mean + 4·std floor over the one-second room check is dominated by a single word or cough:
+// 10 frames at 0.1 RMS among 50 at 0.003 put the floor at ~0.16, pitch detection then needed
+// ~0.32 RMS, and adaptation took ~19 s to recover.
+function analyzerWithCough({ quiet = 50, loud = 10, quietRms = 0.003, loudRms = 0.1, bins = 16 } = {}) {
+  const a = new VoiceAnalyzer();
+  const rms = [];
+  const mags = [];
+  for (let i = 0; i < quiet + loud; i++) {
+    const isLoud = i >= 20 && i < 20 + loud; // the cough lands mid-check
+    rms.push(isLoud ? loudRms : quietRms);
+    a.hfCalibrationSamples.push(isLoud ? 0.2 : 0.001);
+    mags.push(new Float32Array(bins).fill(isLoud ? 0.5 : 0.02));
+  }
+  a.noiseCalibrationSamples = rms;
+  a.noiseCalibrationMags = mags;
+  a.noiseSpectralProfile = new Float32Array(bins);
+  for (const m of mags) for (let i = 0; i < bins; i++) a.noiseSpectralProfile[i] += m[i];
+  a.micCalibrationTiltSamples = rms.map(() => -20);
+  return a;
+}
+
+test('a cough during the room check does not set the noise floor', () => {
+  const a = analyzerWithCough();
+  a.finalizeNoiseCalibration();
+  assert.ok(a.noiseFloor <= 0.0101, `floor ${a.noiseFloor.toFixed(4)} was set by the cough`);
+  assert.equal(a.noiseCalibrationRejectedFrames, 10);
+  assert.ok(a.hfNoiseFloor < 0.01, `HF floor ${a.hfNoiseFloor.toFixed(4)} was set by the cough`);
+  assert.ok(Math.abs(a.noiseSpectralProfile[0] - 0.02) < 1e-6,
+    `the per-bin profile kept the cough: ${a.noiseSpectralProfile[0]}`);
+});
+
+test('a quiet room keeps every frame and the same mean + 4·std floor as before', () => {
+  const a = new VoiceAnalyzer();
+  // A fluctuating fan: ±20% around 0.02 RMS.
+  const rms = Array.from({ length: 60 }, (_, i) => 0.02 * (1 + 0.2 * Math.sin(i)));
+  a.noiseCalibrationSamples = rms;
+  a.hfCalibrationSamples = rms.map(() => 0.001);
+  a.micCalibrationTiltSamples = rms.map(() => -20);
+  a.finalizeNoiseCalibration();
+  const mean = rms.reduce((x, y) => x + y, 0) / rms.length;
+  const std = Math.sqrt(rms.reduce((x, y) => x + (y - mean) ** 2, 0) / rms.length);
+  assert.equal(a.noiseCalibrationRejectedFrames, 0);
+  assert.ok(Math.abs(a.noiseFloor - Math.max(0.01, mean + 4 * std)) < 1e-9);
+});
