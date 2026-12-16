@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 // Installs the Web Audio mock (serves the real spectrum of the current audio chunk).
 await import('./tools/run-eval-harness.mjs');
 const { VoiceAnalyzer } = await import('./app.js');
-const { summarizeClipMetrics, isSearchBandEdgeDip } = await import('./dsp-utils.js');
+const { summarizeClipMetrics } = await import('./dsp-utils.js');
 const wav = createRequire(import.meta.url)('node-wav');
 
 const SR = 44100;
@@ -18,8 +18,6 @@ async function makeAnalyzer(sampleRate = SR) {
   a.isCalibrated = true;
   a.noiseFloor = 0.01;
   a.hfNoiseFloor = 0.001;
-  a.micTiltBaselineDb = 0;
-  a.pitchWorker = null; // main-thread YIN, deterministic
   return a;
 }
 
@@ -71,18 +69,17 @@ test('a pitch above the learned range is measured, not halved', async () => {
   }
 });
 
-test('a dip at the edge of the search band is not reported as a pitch', () => {
-  // CMND still falling into the short-period edge — lower at tau = minPeriod − 1 than at
-  // minPeriod — so the true minimum is outside the band.
-  const falling = Float32Array.from({ length: 100 }, (_, tau) => 0.01 + tau * 0.001);
-  assert.equal(isSearchBandEdgeDip(falling, 36, { minPeriod: 36, maxPeriod: 99 }), true);
-  // A genuine minimum sitting on the edge (rising on both sides) is kept.
-  const vee = Float32Array.from({ length: 100 }, (_, tau) => Math.abs(tau - 36) * 0.02 + 0.05);
-  assert.equal(isSearchBandEdgeDip(vee, 36, { minPeriod: 36, maxPeriod: 99 }), false);
-  // The long-period edge cannot be confirmed or interpolated.
-  assert.equal(isSearchBandEdgeDip(vee, 99, { minPeriod: 36, maxPeriod: 99 }), true);
-  // Interior dips are untouched.
-  assert.equal(isSearchBandEdgeDip(vee, 60, { minPeriod: 36, maxPeriod: 99 }), false);
+test('YIN measures real band endpoints and rejects tones just outside them', async () => {
+  for (const rate of [22050, 44100, 48000]) {
+    const a = await makeAnalyzer(rate);
+    for (const hz of [49, 50, 600, 601, 620]) {
+      a.timeDomainData = Float32Array.from({ length: 4096 },
+        (_, i) => .3 * Math.sin(2 * Math.PI * i * hz / rate));
+      const measured = a.detectPitch();
+      if (hz < 50 || hz > 600) assert.equal(measured, 0);
+      else assert.ok(Math.abs(measured - hz) < .05);
+    }
+  }
 });
 
 // ---- Finding 2: no pitch state survives into the silence after speech ------------------------
@@ -109,7 +106,8 @@ test('silence after speech carries no pitch, no pitch confidence and no voiced f
   assert.ok(tail.length > 20);
   assert.equal(tail.filter((s) => s.voiced).length, 0, 'room noise was tagged voiced');
   assert.ok(tail.every((s) => s.conf === 0), 'pitch confidence outlived the voicing');
-  assert.ok(a.lastPitch > 0, 'lastPitch still remembers the last detected pitch');
+  assert.ok(a.lastVoicedHz > 0, 'the last voiced pitch remains available for tilt');
+  assert.equal(a.lastPitch, 0);
   assert.equal(a.currentPitch, 0);
 
   // The clip summary over speech + silence matches the speech alone.

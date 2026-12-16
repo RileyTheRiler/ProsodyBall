@@ -36,16 +36,16 @@ estimate). See `docs/DSP_CONTRACT.md` for the canonical feature-packet definitio
 - `currentPitch`: this frame's pitch in Hz, `0` when the frame has none. Use it for "is the
   voice pitched right now" and for anything recorded or averaged (clip review, phrase takes,
   session statistics).
-- `lastPitch`: the most recent detected pitch, **held** through unvoiced frames. Only for
+- `lastPitch` is the legacy alias of `currentPitch`, including zero during silence.
+- `lastVoicedHz` is held through unvoiced frames. Only for
   analysis that needs a recent F0 when the current frame has none (tilt band placement).
 - `smoothPitchHz`: an EMA for display, also held. Not for statistics.
 - `pitchConfidence` is `0` on every frame without pitch; it no longer carries the last voiced
   frame's value into the silence after it.
-- The YIN search band is fixed (55–600 Hz). The learned `pitchProfile` range scales the pitch
+- The YIN search band is fixed (50–600 Hz). The learned `pitchProfile` range scales the pitch
   display only; it never limits what can be measured.
-- `update(dt)` is meant to be called at 60 Hz with `dt = 1/60`. The app drives it from
-  `AnalysisClock` (`analysis-clock.js`) rather than once per display frame: every per-frame
-  rate, decay and frame-count window in the analyzer is tuned at 60 updates per second.
+- Worklet packets drive analysis at 60 windows per second. The legacy polling
+  fallback uses AnalysisClock to limit the update rate without repeating a snapshot.
 
 ## Room check (noise calibration)
 
@@ -84,3 +84,13 @@ Future extractions should continue this split:
 2. `voice-analyzer-engine.js`: WebAudio capture + frame extraction.
 3. `voice-analyzer-state.js`: profile learning and state transitions.
 4. UI/game modes consume only the stable contract above.
+
+## Sample clock and input health
+
+On supported browsers the capture processor emits a 4,096-sample mono window and the aligned final 1,024 samples from the 2 kHz high-pass branch. Both end at the same exclusive AudioContext sample index. Hop n ends at 4096 + round(n × sampleRate / 60) relative to capture start. The first full window takes about 93 ms at 44.1 kHz or 85 ms at 48 kHz. The hop is about 16.7 ms, which differs from end-to-end latency.
+
+The audio thread owns the rolling buffers and a pool of three transferable packets. The main thread computes the spectra and synchronous YIN from the same packet. The two main spectra share a transform and have independent linear-magnitude smoothing histories. VoiceAnalyzer.update is a no-op in this mode. Without AudioWorklet, update reads native AnalyserNodes on the caller's clock. That compatibility path has timing limitations.
+
+VoiceAnalyzer.captureStats describes the last input. The mode is sample-clock or polling. Input and context sample rates can differ. Missing track settings stay unknown. The counters measure windows, so several clipped windows can represent one overloaded interval. A plateau at a digital rail or an over-range value suppresses current confidence. This check cannot detect every form of analog clipping. Three in-flight packets bound the queue. A skipped sequence increments dropped, and a packet over 100 ms late is discarded. The analyzer clears current evidence on suspension. The browser can suspend the audio context independently of rendering.
+
+VoiceAnalyzer.onMeasurement(dt) runs once per completed analysis. Session pitch uses the current pitch when confidence exceeds 0.35. The display animation can interpolate independently. Pitch confidence returns to zero on an unvoiced window. Session prosody integrates eligible voiced time separately from the rolling sparkline. Guided calibration is excluded from these totals. A change of display span resets the control-scale aggregate.

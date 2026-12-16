@@ -1,8 +1,11 @@
-const CACHE_NAME = 'prosodyball-shell-v7';
+const CACHE_NAME = 'prosodyball-shell-v8';
 const APP_SHELL = [
   './',
   './index.html',
   './app.js',
+  './audio-capture.js',
+  './audio-spectrum.js',
+  './capture-worklet.js',
   './recording-lifecycle.js',
   './dsp-utils.js',
   './dsp-constants.generated.js',

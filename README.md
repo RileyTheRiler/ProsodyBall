@@ -15,7 +15,7 @@ A gamified voice training game — train pitch, resonance, articulation, and pro
   256 MiB total. Download a clip before deleting it or closing/reloading the tab.
 - Optional phone relay sends audio peer-to-peer and uses PeerJS signaling; third-party fonts and scripts make normal asset requests
 - Uses Web Audio API for real-time voice analysis
-- Worker-backed YIN pitch detection with a main-thread fallback
+- Sample-clocked YIN pitch detection with a [pitch and voicing benchmark](docs/PITCH_ACCURACY_PHASE_2.md)
 - Spectral analysis for articulation detection
 - Energy envelope tracking for syllable and tempo analysis
 

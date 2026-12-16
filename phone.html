@@ -95,6 +95,7 @@
       try {
         stream = await navigator.mediaDevices.getUserMedia({
           audio: {
+            channelCount: { ideal: 1 },
             echoCancellation: wantEcho,
             noiseSuppression: wantNoise,
             autoGainControl: wantGain,

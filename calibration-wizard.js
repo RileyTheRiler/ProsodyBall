@@ -127,6 +127,14 @@ export class CalibrationWizard {
   async runVowelSetCalibration(analyzer, { onProfile = null } = {}) {
     if (!this.overlay) return { outcome: 'skipped', reason: 'missing-overlay' };
     if (!analyzer || !analyzer.isActive) return { outcome: 'skipped', reason: 'inactive' };
+    const previous = {
+      lpcCeilingHz: analyzer.lpcCeilingHz,
+      lpcCeilingSource: analyzer.lpcCeilingSource,
+      resonanceProfileV2: analyzer.resonanceProfileV2,
+      resonanceSpan: analyzer.resonanceSpan,
+      resonanceSpanId: analyzer.resonanceSpanId,
+    };
+    let committed = false;
     try {
       this.isWizardLoopActive = true;
       this._show();
@@ -224,6 +232,7 @@ export class CalibrationWizard {
       }
 
       if (typeof onProfile === 'function') onProfile(applied.profile);
+      committed = true;
 
       const widthPts = Math.round((applied.span.max - applied.span.min) * 100);
       this._setStep(
@@ -250,6 +259,7 @@ export class CalibrationWizard {
       console.error('Vowel-set calibration failed:', errMsg, err);
       return { outcome: 'incomplete', reason: 'exception', error: errMsg };
     } finally {
+      if (!committed) Object.assign(analyzer, previous);
       this._hide();
       this._clearVisual();
       this._hideBtn(this.nextBtn);
@@ -307,6 +317,8 @@ export class CalibrationWizard {
     if (this.visualEl) this.visualEl.appendChild(vuTrack);
 
     const start = performance.now();
+    // Never reuse a previous prompt or count a stalled capture more than once.
+    let lastSample = analyzer.captureStats?.endSample;
     let last = start;
     this._analysisClock.reset();
     while ((performance.now() - start) / 1000 < holdSecs && this.isWizardLoopActive) {
@@ -317,7 +329,10 @@ export class CalibrationWizard {
       this._stepAnalyzer(analyzer, dt);
       const e = analyzer.metrics?.energy || 0;
       if (vuFill) vuFill.style.width = `${Math.min(100, e * 500)}%`;
-      onFrame();
+      const sample = analyzer.captureStats?.endSample;
+      const fresh = !analyzer.capture || (sample != null && sample !== lastSample);
+      if (fresh && !analyzer.inputClipped) onFrame();
+      lastSample = sample;
       const elapsed = (now - start) / 1000;
       if (this.progressEl) this.progressEl.style.width = `${progressBase + (elapsed / holdSecs) * progressSpan}%`;
       await new Promise((r) => setTimeout(r, 60));
@@ -518,6 +533,8 @@ export class CalibrationWizard {
     vuTrack.appendChild(vuFill);
     if (this.visualEl) this.visualEl.appendChild(vuTrack);
 
+    analyzer.waitingForRoomCheck = false;
+    analyzer.roomCheckStart = analyzer.audioCtx?.currentTime;
     const calDuration = analyzer.noiseCalibrationDuration || 1.0;
     const maxWait = calDuration + 3;
     const roomStart = performance.now();

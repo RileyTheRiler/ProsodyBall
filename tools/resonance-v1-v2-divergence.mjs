@@ -204,7 +204,8 @@ async function check() {
   console.log('SUCCESS: v2 formant yield does not regress against v1 on the Rainbow Passage fixture.');
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+import { pathToFileURL as entryURL } from 'node:url';
+if (process.argv[1] && import.meta.url === entryURL(process.argv[1]).href) {
   if (args.includes('--check')) { await check(); process.exit(0); }
   const methods = methodArg === 'all' ? ['lpc', 'cepstral', 'harmonic', 'centroid'] : [methodArg];
   for (const m of methods) {

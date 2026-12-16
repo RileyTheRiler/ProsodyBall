@@ -56,6 +56,17 @@ jobs:
       - run: npm ci
       - run: npx puppeteer browsers install chrome
       - run: npx puppeteer browsers install firefox
+      # The smoke test runs real Web Audio. The runner has no sound card, and Firefox will not
+      # start an AudioContext without an output device (resume() never settles), so give it a
+      # silent virtual one. Chrome runs without a device.
+      - name: Virtual audio output (Firefox)
+        if: matrix.browser == 'firefox'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q pulseaudio
+          pulseaudio -D --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=ci_null
+          pactl set-default-sink ci_null
       - run: npm run test:browser-smoke
         env:
           BROWSER: ${{ matrix.browser }}

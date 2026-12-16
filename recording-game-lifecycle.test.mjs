@@ -122,3 +122,24 @@ test('MediaRecorder start failure clears intervals, timeouts, callbacks and buff
   assert.equal(snapshot.recordingTimers, 0);
   assert.equal(game._mediaRecorder, null);
 });
+
+test('worklet WAV contains each sample once and releases its listener', async () => {
+  const game = makeGame();
+  const a = game.analyzer;
+  a.stream = null;
+  a.audioCtx.currentTime = 0;
+  const capture = a.capture = {};
+  assert.equal(game.startRecording(), true);
+  const raw = Float32Array.from({ length: 4896 }, (_, i) => i / 5000);
+  capture.onFrame(raw.subarray(0, 4096), 4096);
+  capture.onFrame(raw.subarray(800), 4896);
+  await game.stopRecording();
+  assert.equal(capture.onFrame, null);
+  assert.equal(capture.onGap, null);
+  const { blob, duration } = game.recordings[0];
+  assert.equal(duration, raw.length / 48000);
+  const bytes = await blob.arrayBuffer();
+  assert.equal(bytes.byteLength, 44 + raw.length * 2);
+  const pcm = new Int16Array(bytes, 44);
+  for (let i = 0; i < raw.length; i++) assert.equal(pcm[i], Math.trunc(raw[i] * 32767));
+});

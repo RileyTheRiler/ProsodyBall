@@ -410,7 +410,8 @@ function fmtRow(cells, widths) {
   return cells.map((c, i) => String(c).padStart(widths[i])).join('  ');
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+import { pathToFileURL as entryURL } from 'node:url';
+if (process.argv[1] && import.meta.url === entryURL(process.argv[1]).href) {
   const W = [6, 8, 8, 9, 8, 8];
   console.log('\n=== Peterson & Barney (1952) d′ benchmark — ground-truth means, no estimator ===\n');
 
