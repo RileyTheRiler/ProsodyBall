@@ -7773,18 +7773,29 @@ export class VoxBallGame {
     }
   }
 
+  // Display-timed analysis, used only when the capture worklet is unavailable (no AudioWorklet,
+  // or the processor failed). The analyzer is tuned at a fixed 60 Hz step (analysis-clock.js), so
+  // this runs whole 1/60 s steps from wall time. One update per display frame with the frame's own
+  // duration would make every per-frame rate depend on the refresh rate again: on a 120 Hz screen
+  // each update was told 8.3 ms had passed and every timer ran at half speed.
+  // While the calibration wizard is active it drives analyzer.update() from its own loops, and the
+  // worklet drives it when present; then this does nothing, so time is never counted twice.
+  _stepFallbackAnalysis(elapsedSec) {
+    if (this.calibrationWizard?.isWizardLoopActive || this.analyzer.capture) {
+      this.analysisClock.reset();
+      return 0;
+    }
+    return this.analysisClock.run(elapsedSec, (stepSec) => this.analyzer.update(stepSec));
+  }
+
   loop() {
     if (!this.isRunning) return;
     const now = performance.now();
-    const dt = Math.min(0.05, (now - this.lastTime) / 1000);
+    const elapsed = (now - this.lastTime) / 1000;
+    const dt = Math.min(0.05, elapsed);
     this.lastTime = now;
 
-    // While the calibration wizard is active it drives analyzer.update() from its
-    // own loops — skip the main-loop update so frame time isn't counted twice
-    // (double-driving corrupts calibration timers and every EMA-smoothed metric).
-    if (!this.calibrationWizard?.isWizardLoopActive && !this.analyzer.capture) {
-      if (this.analysisClock.advance(dt)) this.analyzer.update(dt);
-    }
+    this._stepFallbackAnalysis(elapsed);
 
     // The worklet owns capture independently of the visibility of the canvas.
     if (document.hidden) {

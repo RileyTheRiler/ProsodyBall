@@ -6,7 +6,7 @@ import { AnalysisClock, ANALYSIS_STEP_SEC } from './analysis-clock.js';
 
 // Installs the Web Audio mock (serves the real spectrum of the current audio chunk).
 await import('./tools/run-eval-harness.mjs');
-const { VoiceAnalyzer } = await import('./app.js');
+const { VoiceAnalyzer, VoxBallGame } = await import('./app.js');
 const { computeRawProsody } = await import('./dsp-utils.js');
 const wav = createRequire(import.meta.url)('node-wav');
 
@@ -37,6 +37,34 @@ test('run() calls update with the fixed step', () => {
   const seen = [];
   clock.run(3 / 60, (dt) => seen.push(dt));
   assert.deepEqual(seen, [ANALYSIS_STEP_SEC, ANALYSIS_STEP_SEC, ANALYSIS_STEP_SEC]);
+});
+
+// Without the capture worklet the game loop drives the analyzer from display frames. Every update
+// must still be one fixed 1/60 s step, at any refresh rate, and nothing may run while the worklet
+// or the calibration wizard is driving it.
+test('the display-timed fallback runs fixed 60 Hz steps at any refresh rate', () => {
+  const fallback = (capture = null, wizardActive = false) => {
+    const updates = [];
+    const game = {
+      analysisClock: new AnalysisClock(),
+      analyzer: { capture, update: (dt) => updates.push(dt) },
+      calibrationWizard: { isWizardLoopActive: wizardActive },
+    };
+    const step = (elapsed) => VoxBallGame.prototype._stepFallbackAnalysis.call(game, elapsed);
+    return { updates, step };
+  };
+  for (const fps of [30, 60, 120, 144]) {
+    const { updates, step } = fallback();
+    for (let i = 0; i < fps; i++) step(1 / fps);
+    assert.ok(Math.abs(updates.length - 60) <= 1, `${fps} fps gave ${updates.length} updates in 1 s`);
+    assert.ok(updates.every((dt) => dt === ANALYSIS_STEP_SEC), `${fps} fps passed a non-fixed dt`);
+  }
+  const withWorklet = fallback({});
+  for (let i = 0; i < 60; i++) withWorklet.step(1 / 60);
+  assert.equal(withWorklet.updates.length, 0);
+  const inWizard = fallback(null, true);
+  for (let i = 0; i < 60; i++) inWizard.step(1 / 60);
+  assert.equal(inWizard.updates.length, 0);
 });
 
 // The regression this exists for: the analyzer was driven once per display frame, and every
