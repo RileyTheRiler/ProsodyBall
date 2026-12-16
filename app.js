@@ -27,6 +27,7 @@ import {
 import { ModalFocusManager } from './ui-dialog-manager.js';
 import { exportPortableSettings, importPortableSettings, resetPortableSettings } from './settings-transfer.js';
 import { SessionWakeLock, registerPwa } from './pwa.js';
+import { attachScrollCue } from './scroll-cue.js';
 import {
   RECORDING_LIMITS,
   RecordingAttempt,
@@ -6198,6 +6199,7 @@ export class VoxBallGame {
 
     // Audio file upload handling
     const audioUploadInput = document.getElementById('audioUploadInput');
+    document.getElementById('audioUploadBtn')?.addEventListener('click', () => audioUploadInput?.click());
     let selectedAudioFile = null;
 
     audioUploadInput?.addEventListener('change', (e) => {
@@ -6212,6 +6214,8 @@ export class VoxBallGame {
         }
       }
     });
+
+    attachScrollCue(document.querySelector('.hud-secondary'));
 
     // Show/hide HUD secondary controls (hidden on main menu, visible during play)
     const setHudSettingsVisible = (visible) => {
@@ -6740,7 +6744,9 @@ export class VoxBallGame {
       }
       if (e.code === 'KeyR' && this.isRunning) {
         e.preventDefault();
-        recBtn.click();
+        // The visible top-bar Record button. (This used to click the legacy #recBtn,
+        // which rendered at opacity 0 — see the note on it in index.html.)
+        document.getElementById('voiceRecBtn')?.click();
       }
       if (e.code === 'Escape') {
         // Close metric popup first if open
@@ -7124,18 +7130,15 @@ export class VoxBallGame {
         calibrationReadiness.classList.toggle('ready', ready);
       }
       if (recalibrateBtn) {
+        // The visible text is the accessible name (a different aria-label failed WCAG 2.5.3).
         recalibrateBtn.textContent = ready ? 'Recalibrate microphone' : 'Start session to recalibrate';
-        recalibrateBtn.setAttribute('aria-label', ready
-          ? 'Run microphone calibration again'
-          : 'Start a session before running microphone calibration');
+        recalibrateBtn.removeAttribute('aria-label');
       }
       if (guidedResonanceBtn) {
         guidedResonanceBtn.textContent = ready
           ? '🎚 Guided resonance setup'
           : '🎚 Start session to calibrate resonance';
-        guidedResonanceBtn.setAttribute('aria-label', ready
-          ? 'Run guided resonance setup'
-          : 'Start a session before running guided resonance setup');
+        guidedResonanceBtn.removeAttribute('aria-label');
       }
     };
 
@@ -8028,10 +8031,20 @@ export class VoxBallGame {
       this.guidedChecklist.roomReady = this.guidedChecklist.roomReady || this.analyzer.isCalibrated;
 
       const ctx = this.ctx;
+      const secsLeft = Math.max(0, Math.ceil(this.guidedDurationSec - guidedElapsed));
+      const rows = [
+        ['Room calibrated', 'Room', this.guidedChecklist.roomReady],
+        ['Voice detected', 'Voice', this.guidedChecklist.voiceDetected],
+        ['Pitch lock stable', 'Pitch lock', this.guidedChecklist.pitchLocked],
+      ];
+      const allDone = rows.every((row) => row[2]);
+      // A short canvas (a phone held sideways: ~240 px of game area) gets a one-line strip
+      // at the top instead of the 120 px card, which covered half the view and the ball.
+      const compact = this.height < 320;
       const x = 16;
-      const y = 68;
-      const w = Math.min(360, this.width - 32);
-      const h = 120;
+      const y = compact ? 8 : 68;
+      const w = Math.min(compact ? 420 : 360, this.width - 32);
+      const h = compact ? 32 : 120;
       const left = Math.max(8, Math.min(x, this.width - w - 8));
       ctx.save();
       ctx.fillStyle = 'rgba(9, 12, 22, 0.72)';
@@ -8044,8 +8057,10 @@ export class VoxBallGame {
 
       const closeSize = 18;
       const closeX = left + w - closeSize - 8;
-      const closeY = y + 8;
-      this.guidedCloseHitbox = { x: closeX, y: closeY, w: closeSize, h: closeSize };
+      const closeY = y + (compact ? (h - closeSize) / 2 : 8);
+      // The drawn box stays 18 px; the tap target around it is 34 px (WCAG 2.5.8 asks 24).
+      const pad = 8;
+      this.guidedCloseHitbox = { x: closeX - pad, y: closeY - pad, w: closeSize + pad * 2, h: closeSize + pad * 2 };
 
       ctx.fillStyle = 'rgba(255,255,255,0.14)';
       ctx.beginPath();
@@ -8056,24 +8071,38 @@ export class VoxBallGame {
       ctx.textAlign = 'center';
       ctx.fillText('✕', closeX + closeSize * 0.5, closeY + 13);
 
-      const secsLeft = Math.max(0, Math.ceil(this.guidedDurationSec - guidedElapsed));
       ctx.textAlign = 'left';
-      ctx.fillStyle = '#e8e6f0';
-      ctx.font = '600 14px "Outfit", sans-serif';
-      ctx.fillText(`Quick setup guide · ${secsLeft}s`, left + 12, y + 22);
-      ctx.font = '500 12px "Outfit", sans-serif';
-      const rows = [
-        ['Room calibrated', this.guidedChecklist.roomReady],
-        ['Voice detected', this.guidedChecklist.voiceDetected],
-        ['Pitch lock stable', this.guidedChecklist.pitchLocked],
-      ];
-      rows.forEach((row, i) => {
-        ctx.fillStyle = row[1] ? '#6bcb77' : 'rgba(255,255,255,0.55)';
-        ctx.fillText(`${row[1] ? '✅' : '⬜'} ${row[0]}`, left + 14, y + 48 + i * 22);
-      });
-      if (this.guidedChecklist.roomReady && this.guidedChecklist.voiceDetected && this.guidedChecklist.pitchLocked) {
-        ctx.fillStyle = this.colorblindMode ? '#56B4E9' : '#4d96ff';
-        ctx.fillText('Great! You are fully tracked.', left + 14, y + 112);
+      if (compact) {
+        ctx.font = '600 12px "Outfit", sans-serif';
+        ctx.fillStyle = '#e8e6f0';
+        const head = `Setup · ${secsLeft}s`;
+        ctx.fillText(head, left + 12, y + 20);
+        let cx = left + 12 + ctx.measureText(head).width + 12;
+        ctx.font = '500 12px "Outfit", sans-serif';
+        if (allDone) {
+          ctx.fillStyle = this.colorblindMode ? '#56B4E9' : '#4d96ff';
+          ctx.fillText('Great! You are fully tracked.', cx, y + 20);
+        } else {
+          for (const [, short, done] of rows) {
+            const label = `${done ? '✅' : '⬜'} ${short}`;
+            ctx.fillStyle = done ? '#6bcb77' : 'rgba(255,255,255,0.55)';
+            ctx.fillText(label, cx, y + 20);
+            cx += ctx.measureText(label).width + 10;
+          }
+        }
+      } else {
+        ctx.fillStyle = '#e8e6f0';
+        ctx.font = '600 14px "Outfit", sans-serif';
+        ctx.fillText(`Quick setup guide · ${secsLeft}s`, left + 12, y + 22);
+        ctx.font = '500 12px "Outfit", sans-serif';
+        rows.forEach(([label, , done], i) => {
+          ctx.fillStyle = done ? '#6bcb77' : 'rgba(255,255,255,0.55)';
+          ctx.fillText(`${done ? '✅' : '⬜'} ${label}`, left + 14, y + 48 + i * 22);
+        });
+        if (allDone) {
+          ctx.fillStyle = this.colorblindMode ? '#56B4E9' : '#4d96ff';
+          ctx.fillText('Great! You are fully tracked.', left + 14, y + 112);
+        }
       }
       ctx.restore();
     } else {
