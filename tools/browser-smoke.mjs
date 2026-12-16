@@ -201,6 +201,31 @@ try {
 
   page.on('console', msg => console.log('PAGE LOG:', msg.text()));
   page.on('pageerror', error => console.error('PAGE ERROR:', error.message));
+  // Log every navigation with how long it took and which step asked for it. A navigation that
+  // times out in CI only says "Navigation timeout of 30000 ms exceeded", with no hint of where.
+  for (const method of ['goto', 'reload']) {
+    const original = page[method].bind(page);
+    page[method] = async (...args) => {
+      const caller = (new Error().stack.split('\n')[2] || '').trim();
+      const started = Date.now();
+      let outcome = 'ok';
+      try {
+        return await original(...args);
+      } catch (err) {
+        outcome = `failed: ${err.message}`;
+        const state = await page.evaluate(() => ({
+          readyState: document.readyState,
+          resources: performance.getEntriesByType('resource')
+            .filter((r) => !r.responseEnd)
+            .map((r) => r.name),
+        })).catch((e) => `unavailable (${e.message})`);
+        console.error(`[smoke:${browserName}] page state after failed ${method}: ${JSON.stringify(state)}`);
+        throw err;
+      } finally {
+        console.log(`[smoke:${browserName}] ${method} ${outcome} in ${Date.now() - started} ms ${caller}`);
+      }
+    };
+  }
 
   await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
 
