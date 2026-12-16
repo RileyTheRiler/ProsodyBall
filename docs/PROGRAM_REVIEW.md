@@ -1,0 +1,98 @@
+# ProsodyBall engineering review
+
+Reviewed main at be7f6cc on December 15, 2026. Scope is accuracy during a single practice session. Saved profiles, longitudinal progress and migration are deferred. This is a review and proposed design. No application changes were made.
+
+## Decision
+
+Reconstruct the audio timing and session layers in stages. Keep the current web app as the comparison implementation. The first milestone is a trustworthy answer to “Did my voice change, or did the measurement change?” A UI rewrite by itself leaves the largest measured errors intact.
+
+## 1. Live resonance and vowel identification — highest priority
+
+I ran the strict frame-validity check. It uses synthetic vowels with known formant spacing (ΔF), a 5% error tolerance, five vowels, three tract scales and four pitch settings. Each condition has 4,020 target frames. Precision measures correct readings among emitted readings. The other columns use all target frames. Rounding is independent.
+
+| Condition | Precision | Correct | Wrong | No reading |
+|---|---:|---:|---:|---:|
+| Clean | 91.7% | 79.3% | 7.1% | 13.6% |
+| 20 dB SNR | 37.4% | 29.1% | 48.7% | 22.3% |
+| 12 dB SNR | 44.6% | 20.5% | 25.5% | 54.0% |
+| 6 dB SNR | Undefined | 0% | 0% | 100% |
+
+At 20 dB the live path gives a wrong answer more often than a correct one. At 12 dB it gives no correct answers for /i/ or /u/. The higher precision at 12 dB coincides with much lower coverage. Track all three outcomes together. Even clean /u/ is wrong on 21% of target frames. These figures describe this synthetic benchmark only.
+
+The strict rhotic test also failed. The live classifier got zero /ɝ/ frames right at 110, 130 and 180 Hz. At 180 Hz /ɛ/ and /ɑ/ also had no correct frames. The intermediate rhotic detector and final assigned vowel have separate results. Log both so an improvement at one stage cannot hide a failure downstream.
+
+The real-speaker benchmark passed its regression checks. On 1,668 vowel tokens from 139 speakers the shipped templates classified 50.9% correctly and the alternative templates reached 69.6%. That benchmark works from measured formants. It does not establish microphone-to-screen accuracy. The 95% result on two population means is a poor guide to individual performance.
+
+**Work sequence**
+
+1. Save diagnostic output per frame in a test run only. Include input timestamp, reference F0 and formants where available, estimated peaks, assignment, rejection reason, pooled value and displayed result. Find the first stage at which clean and noisy versions diverge.
+2. Evaluate assignment and templates independently with reference formants. Then repeat through the actual estimator. Test the F3 lower bound with and without rhotic evidence. The real-speaker benchmark places 64.5% of /ɝ/ F3 values below 2 kHz. A global threshold change needs checks for competing peaks in live audio.
+3. Split training and evaluation by speaker. Hold out speakers, microphones and noise types. Add connected speech with independently checked segments, including transitions, breath and unvoiced consonants. Measure false feedback during silence separately.
+4. Require the existing strict checks to pass without quarantine. At 20 and 12 dB the current checks require at least 80% precision and at most 20% wrong output, alongside coverage checks. Retain clean baselines. Report uncertainty and time to recover after an invalid segment. Treat these gates as a minimum for engineering, not a claim about real-world users.
+
+Sources include tools/frame-validity.mjs, tools/rho-rhotic.mjs, tools/real-speaker-benchmark.mjs, resonance-metric.js and .github/workflows/ci.yml.
+
+## 2. Capture, pitch and timing
+
+The analyzer has a pitch worker and a fallback. The game still calls analyzer.update from requestAnimationFrame, caps elapsed time at 50 ms and derives session duration from wall time (app.js 7739–7804). A hidden tab can suspend animation callbacks. The hidden branch cannot guarantee continuous analysis. A stalled display also underreports elapsed time to the FPS monitor.
+
+Use audio sample indices as the measurement clock. A small AudioWorklet should collect fixed hops into a bounded queue. Run expensive analysis in a worker and timestamp every result. Mark dropped intervals explicitly. Let the canvas draw the latest result independently. Keep rendering interpolation separate from scoring.
+
+Test pitch first with clean tones, missing fundamentals, octave leaps, glides, soft speech and room noise. Compare worker and fallback on identical samples at 44.1 and 48 kHz. Report cents error, octave errors, false voicing, dropout and latency. Replay the same input under 30, 60 and 120 Hz displays plus deliberate stalls. Require equivalent measured events for the same audio and report any dropped samples. The existing two-rate aggregate check passes but can hide short errors.
+
+## 3. Calibration, scoring and game behavior
+
+- Guided resonance setup requires an active session. While the wizard runs, the main loop skips one analyzer call but continues gameplay, alerts and statistics. A successful calibration changes span. The existing sum continues and takes the latest span ID (app.js 7540–7579, 7745–7752, 7796–7841). This can count exercises as practice and combine incompatible scales within one session. Pause scoring, recording and alerts during setup. On success start a new score segment. On cancellation restore the prior segment. Test both paths.
+- “Avg Prosody” averages the final 240 half-second samples kept for the graph (app.js 7835–7841, 8859–8866). A four-minute session with a strong first half can display only the weaker half. Maintain separate time-weighted totals for eligible speech and a bounded chart. Test a four-minute trace with equal durations at 100% and 0%. The overall mean should be 50% even when the chart shows 0%.
+- The README describes five training dimensions. The composite directly weights bounce 50%, vowel 30% and articulation 20% (dsp-utils.js 7–19). Tempo and separation have no explicit terms. Explain the score and show one actionable cue at a time. Validate each cue against labeled examples before changing weights.
+- The score smoothing factor is per draw and has a nonzero floor even at zero confidence (app.js 8001–8002). For full confidence a constant step reaches roughly 90% after 19 frames, about 633 ms at 30 Hz versus 158 ms at 120 Hz. Use a time constant and skip ineligible observations. Test that changing refresh rate cannot change a goal outcome.
+- Phrase coaching uses pitch range and duration heuristics (phrase-coach.js). Test identical pitch spans with opposite contours, pauses inside words and one octave outlier. Show “insufficient speech” when evidence is sparse. Keep game rewards separate from judgments about a person's voice.
+
+## 4. Recording, playback, phone and delayed feedback
+
+**Reproduced in Chrome.** Serving the repository CSP from _headers blocked blob audio with a media-src violation. Imported audio and clip playback use object URLs (app.js 634, 4948–4997). Add an explicit media-src 'self' blob: directive. Exercise a valid audio file and recorded clip under the deployed headers. Local static smoke alone misses this.
+
+File audio begins playing before the first calibration wizard runs. The input track ended handler only displays a message and the analyzed file lacks a corresponding end-of-file transition (app.js 698–708, 6310–6336). A short file can finish before practice starts. Use a separate file analysis path, begin at sample zero and finalize exactly once at EOF. Handle track loss by ending or pausing capture and offering a working retry.
+
+The recorder already bounds memory and duration. MediaRecorder receives the stream while the fallback writes timer-sampled windows with a local speech decision (app.js 4478–4538). Clip metrics use a local RMS/pitch rule distinct from the analyzer gate. Compare waveform duration and voiced intervals under load. Derive review metrics from the same timestamped events as live coaching. Clearly distinguish raw recording from voice-only measurement.
+
+Phone pairing has a 120-second timeout. The cleanup callback becomes available only after the stream arrives (app.js 6091–6149, 6220–6240). Give pending pairing an immediate cancel action. Reject late connections after cancellation. Test disconnect during recording. Include camera, phone, mic, wake lock and delayed feedback in explicit teardown testing. For delayed feedback, measure actual input-to-output delay separately from the selected delay on wired and wireless equipment.
+
+## 5. Interface, accessibility and offline behavior
+
+At 390 × 844 the initial view shows two Start controls, recording, playback, DAF and teleprompter controls above a mostly empty playfield. “Speak to control the ball, then press Start” reverses the interaction. Use one primary Start action, a short explanation of what to watch, and a visible listening or unavailable state. Introduce advanced controls after the first useful reading. Settings contains 52 inputs, selects and buttons including conditionally hidden controls. Group by practice task and keep measurement diagnostics accessible.
+
+Preserve the dialog manager and existing live regions. Verify keyboard focus after calibration, accessible names at mobile widths, reduced motion and non-color distinctions for silence, uncertainty and target attainment. Test screen readers on a device before calling accessibility complete.
+
+Blocking storage access prevented window.voxGame initialization in Chrome. Start with in-memory defaults so measurement works even if storage is inaccessible. Service worker activation deletes every other cache on the origin (service-worker.js 33–39). Restrict cleanup to owned cache names. Smoke also logged a manifest icon error. Verify installation and offline restart separately.
+
+## 6. Bulbs, necklace, watch and native code
+
+The necklace and orb firmware declare PROPERTY_WRITE. The browser chooses writeValueWithoutResponse by method presence (necklace-controller.js 124, bulb-controller.js 462, both firmware characteristic declarations). Method availability does not establish device support. Select using characteristic properties, prefer acknowledged writes for calibration, and verify the resulting device state. The necklace test button currently checks connection only. This mismatch needs physical verification.
+
+Wear OS sets listening immediately after engine.start while MicEngine can fail initialization and clear running independently (MainActivity.kt 135, 288 and MicEngine.kt 113–137). Publish engine state and errors to the UI. Compare shared pitch and gate behavior on identical fixtures across web, Kotlin and ESP32. Treat spectral brightness and formant-based resonance as distinct measurements. Check haptic timing, battery and disconnect behavior on hardware. No physical device results are implied.
+
+## 7. Engineering and verification
+
+The first Node run passed 379 tests and failed to load four suites before node-wav was installed. After npm installation those four suites passed all 61 tests. Three audio fixture frames passed. Chrome smoke passed with the icon warning. Strict validity and rhotic checks failed as detailed above. The real-speaker regression check passed. This was targeted verification, not a complete release matrix.
+
+Windows-specific problems reproduced here
+
+- pnpm frozen install rejected the missing node-wav entry. Pick one package manager or keep both locks checked.
+- The constants check reported three files drifting. Normalizing CRLF to LF in memory made all three pass. Pin generated text to LF.
+- tools/run-eval-harness.mjs 272 returned success without running because its file URL comparison fails on this Windows path. Correcting the entry URL in memory ran both passes successfully. Use pathToFileURL and require a nonzero case count. Four related scripts use the same comparison.
+- The typecheck script aliases syntax checking. Add actual type checking at measurement boundaries. Replace wall-clock wizard waits in unit tests with controlled time while keeping one real browser timing test.
+
+## 8. How the system should fit together
+
+One session controller should own acquiring, calibrating, practicing, paused, finishing and error states. Each audio source supplies samples on the same timeline. Each analysis event carries sample interval, validity, confidence, scale and calibration segment. Only eligible events reach the score, clip review and alerts. A display may ease a transition, but a held value never counts as fresh evidence. Simulate silence, lost inputs and device reconnects in a single end-to-end test.
+
+| Option | Benefit | Cost and decision |
+|---|---|---|
+| Repair current JavaScript in place | Fastest for specific defects | Do now for playback, scoring and test execution. Shared ownership in the 10,060-line app.js remains. |
+| Staged TypeScript reconstruction | Independent measurement engine, testable session logic, reusable UI | Recommended. Keep working DSP and fixtures as comparisons. Migrate one complete practice flow first. |
+| Full native or Rust/WASM rewrite | Potentially useful for device integration or measured CPU limits | Defer until profiling or platform tests show a blocker. A language change preserves incorrect assumptions and loses the current comparison path if replaced all at once. |
+
+Use Vite and TypeScript for the proposed web build. Svelte is a reasonable choice for declarative controls and dialogs once the engine boundary exists. Keep per-frame canvas work outside component updates. No framework dependency is needed for measurement.
+
+**Order of work** — Make the checks trustworthy, establish single-session reference traces, correct noise and vowel errors, separate capture from rendering, then rebuild one practice flow from Start through summary. Compare the old and new paths on identical inputs. Extend to phrase coaching, recording, devices and the wider interface only after those comparisons pass. Defer all cross-session work.

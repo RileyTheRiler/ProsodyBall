@@ -92,7 +92,7 @@ class PitchDetector(
         val cmndAtBest = cm[bestTau]
         if (bestTau in 1 until maxPeriod) {
             val a = cm[bestTau - 1]; val b = cm[bestTau]; val c = cm[bestTau + 1]
-            val denom = 2 * (2 * b - a - c)
+            val denom = 2 * (a - 2 * b + c)
             if (abs(denom) > 1e-10f) period = bestTau + (a - c) / denom
         }
         if (period <= 0f) return 0f

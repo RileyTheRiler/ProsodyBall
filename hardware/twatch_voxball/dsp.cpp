@@ -529,7 +529,7 @@ float VoxDsp::detectPitch(const float* buf, size_t n, float rms) {
     float a = cmnd[bestTau - 1];
     float b = cmnd[bestTau];
     float c = cmnd[bestTau + 1];
-    float denom = 2.0f * (2.0f * b - a - c);
+    float denom = 2.0f * (a - 2.0f * b + c);
     if (fabsf(denom) > 1e-10f) period = bestTau + (a - c) / denom;
   }
 

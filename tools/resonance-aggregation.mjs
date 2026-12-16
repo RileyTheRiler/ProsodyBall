@@ -184,7 +184,8 @@ export async function measure({ method = 'lpc' } = {}) {
 const MIN_MODE_DIFFERENCE_PCT = 2.0;
 const MIN_WEIGHT_TO_NUCLEUS_RATIO = 5.0;
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+import { pathToFileURL as entryURL } from 'node:url';
+if (process.argv[1] && import.meta.url === entryURL(process.argv[1]).href) {
   const r = await measure();
   const check = process.argv.includes('--check');
   if (!check) {

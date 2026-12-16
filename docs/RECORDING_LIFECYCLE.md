@@ -45,3 +45,7 @@ or garbage-collector timing.
 The browser stress test runs 40 record/stop/play/delete cycles, an export followed immediately by
 deletion, and a cancelled take. Unit tests simulate the full ten-minute metric timeline, PCM byte
 limits, stale callbacks, URL grace periods, and 200 start/cancel cycles.
+
+## Audio clock
+
+A live MediaStream uses the browser encoder. With sample-clock capture, review metrics take their timestamps from the context sample index. For WAV capture, the recording receives only the previously unseen suffix of each window, starting at the recording request's context time. Its duration reflects the actual sample count through the last delivered window. Stopping between hops can omit the pending tail. Speech gating affects review eligibility and does not mute the recorded waveform. An interruption or a gap larger than one retained window stops the take and attempts to save the usable prefix. Check Clips for the result. Browsers without worklet support retain the polling fallback, which cannot guarantee sample continuity.

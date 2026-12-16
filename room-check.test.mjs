@@ -39,7 +39,6 @@ async function roomCheck(audio) {
   const a = new VoiceAnalyzer();
   await a.start(null, { deviceId: 'mock' });
   a.audioCtx.sampleRate = SR;
-  a.pitchWorker = null;
   a.resetCalibration();
   const hop = Math.round(SR / 60);
   for (let i = 0; i + 4096 <= audio.length && !a.isCalibrated; i += hop) {

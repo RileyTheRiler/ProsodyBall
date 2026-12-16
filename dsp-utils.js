@@ -50,22 +50,6 @@ export function correctOctaveError(cmnd, bestTau, { maxPeriod, relaxedThreshold 
   return bestTau;
 }
 
-// A YIN dip at the very edge of the search band is not a pitch. At the short-period edge the
-// CMND is usually still FALLING into the edge (the true minimum lies outside the band): a
-// fricative's high-frequency energy dips the CMND at small lags, and with the band reaching
-// 600 Hz a /s/ read as ~620 Hz at confidence > 0.4 — six times a 104 Hz speaker's pitch. At the
-// long-period edge there is no neighbour to confirm a minimum or interpolate against. Both are
-// rejected (no pitch) rather than reported.
-export function isSearchBandEdgeDip(cmnd, bestTau, { minPeriod, maxPeriod }) {
-  if (!cmnd || !(bestTau > 0)) return false;
-  if (bestTau >= maxPeriod) return true;
-  if (bestTau <= minPeriod) {
-    const below = cmnd[minPeriod - 1];
-    return !(Number.isFinite(below) && cmnd[minPeriod] < below);
-  }
-  return false;
-}
-
 export async function ensureAudioContextRunning(ctx) {
   if (!ctx) return { ok: false };
   if (ctx.state === 'suspended') {

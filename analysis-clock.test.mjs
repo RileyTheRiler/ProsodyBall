@@ -54,8 +54,6 @@ async function runAtDisplayRate(fps) {
   a.isCalibrated = true;
   a.noiseFloor = 0.01;
   a.hfNoiseFloor = 0.001;
-  a.micTiltBaselineDb = 0;
-  a.pitchWorker = null;
   const clock = new AnalysisClock();
   const frameSec = 1 / fps;
   const sums = { vowel: 0, bounce: 0, prosody: 0 };
