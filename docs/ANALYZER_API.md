@@ -57,3 +57,13 @@ Future extractions should continue this split:
 2. `voice-analyzer-engine.js`: WebAudio capture + frame extraction.
 3. `voice-analyzer-state.js`: profile learning and state transitions.
 4. UI/game modes consume only the stable contract above.
+
+## Sample clock and input health
+
+On supported browsers the capture processor emits a 4,096-sample mono window and the aligned final 1,024 samples from the 2 kHz high-pass branch. Both end at the same exclusive AudioContext sample index. Hop n ends at 4096 + round(n × sampleRate / 60) relative to capture start. The first full window takes about 93 ms at 44.1 kHz or 85 ms at 48 kHz. The hop is about 16.7 ms, which differs from end-to-end latency.
+
+The audio thread owns the rolling buffers and a pool of three transferable packets. The main thread computes the spectra and synchronous YIN from the same packet. The two main spectra share a transform and have independent linear-magnitude smoothing histories. VoiceAnalyzer.update is a no-op in this mode. Without AudioWorklet, update reads native AnalyserNodes on the caller's clock. That compatibility path has timing limitations.
+
+VoiceAnalyzer.captureStats describes the last input. The mode is sample-clock or polling. Input and context sample rates can differ. Missing track settings stay unknown. The counters measure windows, so several clipped windows can represent one overloaded interval. A plateau at a digital rail or an over-range value suppresses current confidence. This check cannot detect every form of analog clipping. Three in-flight packets bound the queue. A skipped sequence increments dropped, and a packet over 100 ms late is discarded. The analyzer clears current evidence on suspension. The browser can suspend the audio context independently of rendering.
+
+VoiceAnalyzer.onMeasurement(dt) runs once per completed analysis. Session pitch uses the current median-filtered pitch when confidence exceeds 0.35. The display animation can interpolate independently. Pitch confidence returns to zero on an unvoiced window. Session prosody integrates eligible voiced time separately from the rolling sparkline. Guided calibration is excluded from these totals. A change of display span resets the control-scale aggregate.

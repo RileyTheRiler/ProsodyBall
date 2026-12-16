@@ -17,3 +17,38 @@ for (const frequency of [90, 160, 260, 420]) {
 test('rejects invalid input', () => {
   assert.deepEqual(estimatePitchYin(null, { sampleRate: 48000 }), { hz: 0, confidence: 0 });
 });
+
+test('rejects silence, offsets, invalid samples and energy outside the F0 range', () => {
+  for (const rate of [22050, 44100, 48000]) {
+    for (const x of [new Float32Array(4096), new Float32Array(4096).fill(.3),
+      new Float32Array(4096).fill(NaN), sine(30, rate), sine(900, rate), sine(2000, rate)]) {
+      assert.deepEqual(estimatePitchYin(x, { sampleRate: rate }), { hz: 0, confidence: 0 });
+    }
+  }
+});
+
+test('weak and missing fundamentals do not become the loudest harmonic', () => {
+  for (const rate of [22050, 44100, 48000]) {
+    for (const f0 of [90, 110, 155, 218, 270]) {
+      for (const partials of [[.1, 1], [0, 1, .55, .25], [1, .5, .25]]) {
+        const x = Float32Array.from({ length: 4096 }, (_, i) => partials.reduce(
+          (sum, amp, j) => sum + .3 * amp * Math.sin(2 * Math.PI * (j + 1) * f0 * i / rate), 0));
+        const { hz } = estimatePitchYin(x, { sampleRate: rate });
+        assert.ok(Math.abs(hz - f0) < 1, JSON.stringify({ rate, f0, partials, hz }));
+      }
+    }
+  }
+});
+
+test('old samples cannot keep silence voiced or override a new note', () => {
+  const sampleRate = 22050;
+  const x = sine(130, sampleRate);
+  x.fill(0, 3000);
+  assert.equal(estimatePitchYin(x, { sampleRate }).hz, 0);
+  x.set(sine(310, sampleRate, 1096), 3000);
+  assert.ok(Math.abs(estimatePitchYin(x, { sampleRate }).hz - 310) < .5);
+});
+
+test('a narrower search range cannot force an upper harmonic into a lower octave', () => {
+  assert.equal(estimatePitchYin(sine(330), { sampleRate: 48000, maxHz: 250 }).hz, 0);
+});

@@ -224,7 +224,8 @@ async function fetchSource() {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+import { pathToFileURL as entryURL } from 'node:url';
+if (process.argv[1] && import.meta.url === entryURL(process.argv[1]).href) {
   const args = process.argv.slice(2);
   const check = args.includes('--check');
   const fromArg = args.find((a) => a.startsWith('--from='));

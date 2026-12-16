@@ -92,7 +92,7 @@ for (const t of targets) {
   const content = t.gen();
   const abs = path.join(ROOT, t.file);
   if (check) {
-    const current = fs.existsSync(abs) ? fs.readFileSync(abs, 'utf8') : '';
+    const current = fs.existsSync(abs) ? fs.readFileSync(abs, 'utf8').replace(/\r\n/g, '\n') : '';
     if (current !== content) {
       drift += 1;
       console.error(`DRIFT: ${t.file} is out of sync with dsp-constants.json`);

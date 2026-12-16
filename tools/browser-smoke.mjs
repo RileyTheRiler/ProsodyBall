@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer';
@@ -203,6 +204,57 @@ try {
   page.on('pageerror', error => console.error('PAGE ERROR:', error.message));
 
   await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+
+  // Use a real browser audio graph, without microphone privileges. No game loop
+  // calls update() on this analyzer, so a polling fallback cannot pass by accident.
+  await page.click('body', { offset: { x: 1, y: 1 } });
+  const capture = await page.evaluate(async () => {
+    const { VoiceAnalyzer } = await import('./app.js');
+    const gen = new AudioContext();
+    const tone = gen.createOscillator();
+    const output = gen.createMediaStreamDestination();
+    tone.frequency.value = 180;
+    tone.connect(output);
+    tone.start();
+    const a = new VoiceAnalyzer();
+    const waitFor = async condition => {
+      const deadline = performance.now() + 4000;
+      while (!condition()) {
+        if (performance.now() > deadline) throw new Error('Capture timeout ' + JSON.stringify(a.captureStats));
+        await new Promise(resolve => setTimeout(resolve, 15));
+      }
+    };
+    try {
+      await gen.resume();
+      const result = await a.start(null, { stream: output.stream, waitForRoomCheck: true });
+      if (!result.ok || !a.capture) throw new Error('No worklet: ' + result.message);
+      await a.audioCtx.resume();
+      await new Promise(resolve => setTimeout(resolve, 200));
+      if (a.noiseCalibrationSamples.length || a.captureStats.frames) throw new Error('Prompt entered calibration');
+      a.finalizeNoiseCalibration();
+      await waitFor(() => a.captureStats.frames >= 12 && Math.abs(a.lastPitch - 180) < 0.2);
+      const hz = a.lastPitch;
+      const first = { ...a.captureStats };
+      for (let i = 0; i < 120; i++) a.update(1 / 120);
+      if (a.captureStats.frames !== first.frames) throw new Error('UI double-counted audio');
+      await waitFor(() => a.captureStats.frames >= first.frames + 12);
+      const last = { ...a.captureStats };
+      const hops = last.frames - first.frames + last.dropped - first.dropped;
+      const err = last.endSample - first.endSample - hops * last.sampleRate / 60;
+      if (Math.abs(err) > 1) throw new Error('Sample clock drift: ' + err);
+      await a.audioCtx.suspend();
+      await waitFor(() => a.captureStats.interruptions > 0 && a.lastPitch === 0);
+      await a.audioCtx.resume();
+      await waitFor(() => Math.abs(a.lastPitch - 180) < 0.2);
+      tone.stop();
+      await waitFor(() => a.pitchConfidence === 0 && a.lastPitch === 0);
+      return { hz, hops, err, ...last };
+    } finally {
+      a.stop();
+      await gen.close();
+    }
+  });
+  console.log('Audio capture:', capture);
 
   // Basic smoke tests
   const modeCardCount = await page.$$eval('.mode-card', cards => cards.length);
@@ -424,6 +476,42 @@ try {
     await page.evaluate(() => document.getElementById('calSkipBtn').click());
     await page.waitForFunction(() => !document.getElementById('calibrationOverlay').classList.contains('show'));
   }
+
+  // Reproduce the deployment policy on a fresh page and exercise file input
+  // all the way to automatic EOF. Use a generated file so no microphone is needed.
+  const filePage = await browser.newPage();
+  filePage.on('pageerror', error => console.error('FILE PAGE ERROR:', error.message));
+  await filePage.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+  const policy = readFileSync(new URL('../_headers', import.meta.url), 'utf8')
+    .match(/Content-Security-Policy: (.*)/)[1];
+  await filePage.click('body', { offset: { x: 1, y: 1 } });
+  await filePage.evaluate(policy => {
+    const meta = document.createElement('meta');
+    meta.httpEquiv = 'Content-Security-Policy';
+    meta.content = policy;
+    document.head.appendChild(meta);
+    const rate = 44100;
+    const x = Int16Array.from({ length: rate * 2 }, (_, i) => 5000 * Math.sin(2 * Math.PI * 220 * i / rate));
+    const file = new File([window.voxGame._encodeWAV([x], rate)], 'tone.wav', { type: 'audio/wav' });
+    const files = new DataTransfer();
+    files.items.add(file);
+    const input = document.getElementById('audioUploadInput');
+    input.files = files.files;
+    input.dispatchEvent(new Event('change'));
+  }, policy);
+  await filePage.waitForFunction(() => window.voxGame.isRunning && window.voxGame.session.pitchCount > 0,
+    { timeout: 8000 });
+  await filePage.waitForFunction(() => !window.voxGame.isRunning, { timeout: 8000 });
+  const fileStats = await filePage.evaluate(() => {
+    const { session, analyzer } = window.voxGame;
+    return { hz: session.pitchSum / session.pitchCount, frames: session.pitchCount,
+      released: !analyzer.audioCtx && !analyzer.audioElement };
+  });
+  if (!fileStats.released || !Number.isFinite(fileStats.hz) || Math.abs(fileStats.hz - 220) > 0.5 || fileStats.frames < 80) {
+    throw new Error('File analysis failed: ' + JSON.stringify(fileStats));
+  }
+  console.log('File analysis:', fileStats);
+  await filePage.close();
 
   console.log(`[smoke:${browserName}] PASS`);
 } catch (err) {

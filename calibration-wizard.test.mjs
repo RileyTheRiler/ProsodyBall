@@ -348,3 +348,35 @@ test('an analyzer without the excursion method still calibrates, and takes the p
   assert.equal(result.outcome, 'completed', 'a missing method must degrade, not abort');
   assert.equal(analyzer.events.find((e) => e.kind === 'apply').args.vowelExcursion, null);
 });
+
+test('late cancellation rolls back the provisional LPC ceiling', async () => {
+  const { wizard, els } = buildWizard();
+  const analyzer = scriptedAnalyzer();
+  analyzer.lpcCeilingHz = 5500;
+  analyzer.lpcCeilingSource = 'background';
+  wizard._captureAudioSegment = async () => Array(80).fill(new Float32Array(8));
+  wizard._capturePostureReadings = async () => {
+    assert.equal(analyzer.lpcCeilingHz, 5000);
+    wizard.isWizardLoopActive = false;
+    return [];
+  };
+  const run = wizard.runVowelSetCalibration(analyzer);
+  els.calNextBtn.click();
+  assert.equal((await run).outcome, 'cancelled');
+  assert.equal(analyzer.lpcCeilingHz, 5500);
+  assert.equal(analyzer.lpcCeilingSource, 'background');
+});
+
+test('a stalled worklet cannot supply duplicate calibration observations', async () => {
+  const { wizard } = buildWizard();
+  const analyzer = scriptedAnalyzer();
+  analyzer.capture = {};
+  analyzer.captureStats = { endSample: 4096 };
+  analyzer.update = () => { analyzer.captureStats.endSample = 4896; };
+  wizard.isWizardLoopActive = true;
+  wizard._show();
+  const windows = await wizard._captureAudioSegment(analyzer, {
+    title: 'Test', instruction: 'Hold', progressBase: 0, progressSpan: 10, holdSecs: 0.2,
+  });
+  assert.equal(windows.length, 1);
+});

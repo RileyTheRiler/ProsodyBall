@@ -1,73 +1,132 @@
-export function estimatePitchYin(input, {
-  sampleRate,
-  minHz = 40,
-  maxHz = 600,
-  threshold = 0.12,
-  confidenceFactor = 3,
-} = {}) {
-  if (!input?.length || !Number.isFinite(sampleRate)) return { hz: 0, confidence: 0 };
-  const length = Math.floor(input.length / 2);
-  const samples = new Float32Array(length);
-  for (let i = 0; i < length; i++) samples[i] = (input[i * 2] + input[i * 2 + 1]) * 0.5;
-  const rate = sampleRate / 2;
-  const minPeriod = Math.max(2, Math.floor(rate / maxHz));
-  const maxPeriod = Math.min(Math.floor(rate / minHz), Math.floor(length / 2));
-  if (maxPeriod <= minPeriod) return { hz: 0, confidence: 0 };
+import { YIN_THRESHOLD, PITCH_CONFIDENCE_FACTOR } from './dsp-constants.generated.js';
 
-  const cmnd = new Float32Array(maxPeriod + 1);
-  cmnd[0] = 1;
-  let runningSum = 0;
-  const windowSize = maxPeriod;
-  let sumSq0 = 0;
-  let sumSqTau = 0;
-  for (let i = 0; i < windowSize; i++) {
-    sumSq0 += samples[i] * samples[i];
-    sumSqTau += samples[i + 1] * samples[i + 1];
+const silence = Object.freeze({ hz: 0, confidence: 0 });
+
+// Use a recent, constant-duration integration window. For every candidate
+// lag the right-hand window ends at the newest sample, including at 22.05 kHz.
+export function estimatePitchYin(input, {
+  sampleRate, minHz = 50, maxHz = 600, minRms = 1e-5,
+  threshold = YIN_THRESHOLD, confidenceFactor = PITCH_CONFIDENCE_FACTOR,
+  workspace = {},
+} = {}) {
+  if (!input?.length || !Number.isFinite(sampleRate) || sampleRate <= 0 ||
+      !(minHz > 0 && maxHz > minHz && maxHz < sampleRate / 2)) return silence;
+  const stride = Math.max(1, Math.floor(sampleRate / 20000));
+  const rate = sampleRate / stride;
+  const length = Math.floor(input.length / stride);
+  const low = Math.max(2, Math.floor(rate / maxHz));
+  const high = Math.min(Math.ceil(rate / minHz), Math.floor(length / 2) - 1);
+  if (high <= low) return silence;
+  const size = Math.min(Math.round(.020 * rate), length - high - 1);
+  const n = Math.min(length, size + high + 1 + Math.ceil(.003 * rate));
+  if (!workspace.samples || workspace.samples.length < n) workspace.samples = new Float32Array(n);
+  if (!workspace.cmnd || workspace.cmnd.length < high + 2) workspace.cmnd = new Float32Array(high + 2);
+  if (!workspace.diff || workspace.diff.length < high + 2) workspace.diff = new Float64Array(high + 2);
+  const { samples, cmnd, diff } = workspace;
+  let sourcePower = 0, sourceMean = 0;
+  for (let i = 0; i < n; i++) {
+    let sum = 0;
+    const start = input.length - stride * (i + 1);
+    for (let j = 0; j < stride; j++) {
+      const v = input[start + j];
+      if (i < size) { sourcePower += v * v; sourceMean += v; }
+      sum += v;
+    }
+    samples[i] = sum / stride;
   }
-  for (let tau = 1; tau <= maxPeriod; tau++) {
-    let correlation = 0;
-    for (let i = 0; i < windowSize; i++) correlation += samples[i] * samples[i + tau];
-    const difference = Math.max(0, sumSq0 + sumSqTau - 2 * correlation);
-    runningSum += difference;
-    cmnd[tau] = difference * tau / (runningSum || 1);
-    if (tau < maxPeriod) {
-      const removed = samples[tau];
-      const added = samples[tau + windowSize];
-      sumSqTau += added * added - removed * removed;
+
+  // Smooth the pitch channel only. The formant branch keeps the full bandwidth.
+  const alpha = 1 - Math.exp(-2 * Math.PI * 1400 / rate);
+  for (let pass = 0; pass < 2; pass++) {
+    let y = samples[n - 1];
+    for (let i = n - 2; i >= 0; i--) {
+      y += alpha * (samples[i] - y);
+      samples[i] = y;
     }
   }
+  let sum = 0, power = 0;
+  for (let i = 0; i < size; i++) {
+    sum += samples[i];
+    power += samples[i] * samples[i];
+  }
+  // Reject near-DC input and high-frequency signals whose small alias after
+  // decimation might otherwise look perfectly periodic.
+  const count = size * stride;
+  const inputVariance = sourcePower / count - (sourceMean / count) ** 2;
+  const variance = power / size - (sum / size) ** 2;
+  if (!(variance > Math.max(1e-12, minRms ** 2, 0.005 * inputVariance))) return silence;
+  cmnd[0] = 1;
+  let cumulative = 0;
+  for (let lag = 1; lag <= high + 1; lag++) {
+    let difference = 0;
+    for (let i = 0; i < size; i++) {
+      const delta = samples[i] - samples[i + lag];
+      difference += delta * delta;
+    }
+    diff[lag] = difference;
+    cumulative += difference;
+    cmnd[lag] = cumulative > 0 ? difference * lag / cumulative : 1;
+  }
 
-  let bestTau = -1;
-  for (let tau = minPeriod; tau <= maxPeriod; tau++) {
-    if (cmnd[tau] < threshold) {
-      while (tau + 1 <= maxPeriod && cmnd[tau + 1] < cmnd[tau]) tau++;
-      bestTau = tau;
+  // A pure out-of-band tone also has a deep dip at every multiple of
+  // its period. Reject it before looking for an in-band subharmonic.
+  for (let lag = 2; lag < low; lag++) {
+    if (cmnd[lag] < 0.02 && cmnd[lag] <= cmnd[lag - 1] && cmnd[lag] < cmnd[lag + 1]) return silence;
+  }
+  let best = 0;
+  for (let lag = low; lag <= high; lag++) {
+    const v = cmnd[lag];
+    if (!(v <= cmnd[lag - 1] && v < cmnd[lag + 1])) continue;
+    if (!best || v < cmnd[best]) best = lag;
+    if (v < threshold) break;
+  }
+  if (!best || cmnd[best] >= 0.3) return silence;
+
+  // Compare interpolated troughs. Comparing only integer lags favors an
+  // octave-down result whenever the true period falls between two samples.
+  function trough(lag) {
+    const shift = refinePeriod(diff, lag, high + 1) - lag;
+    const reduction = 0.25 * shift * (diff[lag - 1] - diff[lag + 1]);
+    return diff[lag] > 0 ? cmnd[lag] * Math.max(0, 1 - reduction / diff[lag]) : 0;
+  }
+  // Require coherent energy at a weak fundamental before accepting a
+  // marginal improvement. A periodic Hann window limits leakage from H2.
+  function fundamentalPresent(lag) {
+    const period = refinePeriod(diff, lag, high + 1);
+    const cycles = Math.floor(n / period);
+    if (cycles < 2) return false;
+    const length = Math.round(cycles * period);
+    let re = 0, im = 0;
+    for (let i = 0; i < length; i++) {
+      const x = 2 * Math.PI * i / length;
+      const y = samples[i] * (1 - Math.cos(x));
+      re += y * Math.cos(cycles * x);
+      im += y * Math.sin(cycles * x);
+    }
+    return 2 * (re * re + im * im) > 0.004 * length * length * variance;
+  }
+  // Only move to a longer period with substantial extra evidence. Near-ties
+  // occur routinely between a pure tone and its integer multiples.
+  for (let lag = best * 2 - 2; lag <= Math.min(high, best * 2 + 2); lag++) {
+    if (cmnd[lag] <= cmnd[lag - 1] && cmnd[lag] < cmnd[lag + 1] &&
+        trough(lag) < trough(best) * 0.5 && trough(best) - trough(lag) > 0.012 &&
+        (trough(best) - trough(lag) > 0.05 || fundamentalPresent(lag))) {
+      best = lag;
       break;
     }
   }
-  if (bestTau < 0) {
-    let minimum = Infinity;
-    for (let tau = minPeriod; tau <= maxPeriod; tau++) {
-      if (cmnd[tau] < minimum) {
-        minimum = cmnd[tau];
-        bestTau = tau;
-      }
-    }
-    if (minimum > 0.4) return { hz: 0, confidence: 0 };
-  }
-
-  bestTau = correctOctaveError(cmnd, bestTau, { maxPeriod });
-  let period = bestTau;
-  if (bestTau > 0 && bestTau < maxPeriod) {
-    const a = cmnd[bestTau - 1];
-    const b = cmnd[bestTau];
-    const c = cmnd[bestTau + 1];
-    const denominator = 2 * (2 * b - a - c);
-    if (Math.abs(denominator) > 1e-10) period += (a - c) / denominator;
-  }
-  return {
-    hz: rate / period,
-    confidence: Math.max(0, Math.min(1, 1 - cmnd[bestTau] * confidenceFactor)),
-  };
+  const hz = rate / refinePeriod(diff, best, high + 1);
+  const confidence = Math.max(0, Math.min(1, 1 - cmnd[best] * confidenceFactor));
+  if (hz < minHz * .999 || hz > maxHz * 1.001 || !(confidence > 0.35)) return silence;
+  return { hz: Math.max(minHz, Math.min(maxHz, hz)), confidence };
 }
-import { correctOctaveError } from './dsp-utils.js';
+
+// Vertex of the parabola through the left, center and right CMND samples.
+// The curvature at a minimum is positive. Reversing it moves away from the dip.
+export function refinePeriod(cmnd, tau, maxPeriod) {
+  if (tau <= 0 || tau >= maxPeriod) return tau;
+  const a = cmnd[tau - 1], b = cmnd[tau], c = cmnd[tau + 1];
+  const curvature = a - 2 * b + c;
+  if (curvature <= 1e-16) return tau;
+  return tau + Math.max(-1, Math.min(1, (a - c) / (2 * curvature)));
+}
