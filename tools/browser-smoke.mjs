@@ -333,11 +333,19 @@ try {
         await new Promise(resolve => setTimeout(resolve, 15));
       }
     };
+    // Without an audio output device Firefox never settles resume(), and the whole evaluate
+    // would sit until the 180 s protocol timeout with no hint why. Fail fast and say so.
+    const started = (ctx, name) => Promise.race([
+      ctx.resume(),
+      new Promise((_, reject) => setTimeout(() => reject(new Error(
+        `${name} AudioContext did not start within 5 s (state ${ctx.state}). `
+        + 'This browser may have no audio output device: CI provides a PulseAudio null sink.')), 5000)),
+    ]);
     try {
-      await gen.resume();
+      await started(gen, 'Tone');
       const result = await a.start(null, { stream: output.stream, waitForRoomCheck: true });
       if (!result.ok || !a.capture) throw new Error('No worklet: ' + result.message);
-      await a.audioCtx.resume();
+      await started(a.audioCtx, 'Analyzer');
       await new Promise(resolve => setTimeout(resolve, 200));
       if (a.noiseCalibrationSamples.length || a.captureStats.frames) throw new Error('Prompt entered calibration');
       a.finalizeNoiseCalibration();
