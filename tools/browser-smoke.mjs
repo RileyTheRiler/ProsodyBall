@@ -201,8 +201,14 @@ try {
 
   page.on('console', msg => console.log('PAGE LOG:', msg.text()));
   page.on('pageerror', error => console.error('PAGE ERROR:', error.message));
-  // Log every navigation with how long it took and which step asked for it. A navigation that
-  // times out in CI only says "Navigation timeout of 30000 ms exceeded", with no hint of where.
+  // Log every navigation with how long it took and which step asked for it, and on a timeout
+  // list the requests still open. A navigation that times out in CI otherwise says only
+  // "Navigation timeout of 30000 ms exceeded", and networkidle counts requests (other origins,
+  // the service worker) that the page's own Performance API does not show.
+  const inFlight = new Map();
+  page.on('request', (req) => inFlight.set(req, Date.now()));
+  page.on('requestfinished', (req) => inFlight.delete(req));
+  page.on('requestfailed', (req) => inFlight.delete(req));
   for (const method of ['goto', 'reload']) {
     const original = page[method].bind(page);
     page[method] = async (...args) => {
@@ -213,13 +219,9 @@ try {
         return await original(...args);
       } catch (err) {
         outcome = `failed: ${err.message}`;
-        const state = await page.evaluate(() => ({
-          readyState: document.readyState,
-          resources: performance.getEntriesByType('resource')
-            .filter((r) => !r.responseEnd)
-            .map((r) => r.name),
-        })).catch((e) => `unavailable (${e.message})`);
-        console.error(`[smoke:${browserName}] page state after failed ${method}: ${JSON.stringify(state)}`);
+        const readyState = await page.evaluate(() => document.readyState).catch((e) => `unavailable (${e.message})`);
+        const open = [...inFlight].map(([req, t]) => `${req.method()} ${req.url()} (open ${Date.now() - t} ms)`);
+        console.error(`[smoke:${browserName}] after failed ${method}: readyState=${readyState}; ${open.length} request(s) still open:\n  ${open.join('\n  ')}`);
         throw err;
       } finally {
         console.log(`[smoke:${browserName}] ${method} ${outcome} in ${Date.now() - started} ms ${caller}`);
