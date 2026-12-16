@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Spectrum } from './audio-spectrum.js';
-import { ambientEstimate, captureSuffix, clippedWindow } from './audio-capture.js';
+import { captureSuffix, clippedWindow } from './audio-capture.js';
 import { estimatePitchYin } from './pitch-estimator.js';
 
 globalThis.document = { getElementById: () => null };
@@ -85,12 +85,15 @@ test('Blackman FFT amplitude, two independent smoothing histories and silence', 
 test('a room transient cannot bury speech or poison the stored spectrum', () => {
   const quiet = Array(12).fill(0.003);
   const noisy = [...quiet, 0.1];
-  assert.equal(ambientEstimate(quiet, 4).floor, ambientEstimate(noisy, 4).floor);
+  const baseline = new VoiceAnalyzer();
+  baseline.noiseCalibrationSamples = quiet;
+  baseline.finalizeNoiseCalibration();
   const a = new VoiceAnalyzer();
   a.noiseCalibrationSamples = noisy;
   a.noiseSpectralProfile = new Float32Array(2048).fill(1);
   a.finalizeNoiseCalibration();
   assert.equal(a.noiseFloor, 0.01);
+  assert.ok(Math.abs(a.pitchRoomFloor - baseline.pitchRoomFloor) < 1e-8);
   assert.equal(a.roomContaminated, true);
   assert.equal(a.noiseSpectralProfile, null);
 });
@@ -265,4 +268,15 @@ test('speech gate rejection precedes learning, summary and clip pitch', async ()
   assert.equal(a.pitchProfile.samples.length, 1);
   assert.equal(a.pitchHistory.length, 1);
   assert.equal(a.modalF0Buf.length, 1);
+});
+
+test('restarting room measurement clears voiced readings immediately', () => {
+  const a = new VoiceAnalyzer();
+  a.lastPitch = a.pitchBeforeSpeechGate = 165;
+  a.pitchConfidence = a.confidenceBeforeSpeechGate = 1;
+  a.resetCalibration();
+  assert.equal(a.currentPitch, 0);
+  assert.equal(a.pitchConfidence, 0);
+  assert.equal(a.pitchBeforeSpeechGate, 0);
+  assert.equal(a.confidenceBeforeSpeechGate, 0);
 });

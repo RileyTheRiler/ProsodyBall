@@ -106,6 +106,54 @@ async function checkResonanceSpanNotice(page) {
   await page.evaluate(() => localStorage.clear());
 }
 
+// The session top bar at a given size: no two visible controls overlap, and every control
+// can actually be clicked once scrolled into view. It used to fail both ways — the groups
+// shrank below their content and painted over each other (DAF under the gear, the title
+// under Stop), and the toolbar's end-aligned overflow pushed Settings off the left edge,
+// where no scroll reaches (at 768 and 740 px a click on it simply timed out).
+async function checkHudLayout(page, width, height, mobile) {
+  await page.setViewport({ width, height, deviceScaleFactor: 1, isMobile: mobile, hasTouch: mobile });
+  const result = await page.evaluate(() => {
+    const visible = (el) => {
+      const r = el.getBoundingClientRect();
+      const cs = getComputedStyle(el);
+      return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none' && Number(cs.opacity) > 0;
+    };
+    const name = (el) => el.id || el.className;
+    const controls = [...document.querySelectorAll('.hud .hud-title, .hud .session-timer, .hud button, .hud select')]
+      .filter(visible);
+    const overlaps = [];
+    for (let i = 0; i < controls.length; i++) {
+      for (let j = i + 1; j < controls.length; j++) {
+        const a = controls[i].getBoundingClientRect();
+        const b = controls[j].getBoundingClientRect();
+        const w = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+        const h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+        if (w > 2 && h > 2) overlaps.push(`${name(controls[i])} x ${name(controls[j])}`);
+      }
+    }
+    const unreachable = [];
+    for (const el of controls.filter((c) => c.matches('button, select'))) {
+      el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      const r = el.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      if (!hit || !(el === hit || el.contains(hit))) unreachable.push(`${name(el)} (hit ${hit ? name(hit) : 'nothing'})`);
+    }
+    document.querySelector('.hud-secondary').scrollLeft = 0;
+    const legacyRec = document.getElementById('recBtn');
+    return {
+      overlaps,
+      unreachable,
+      legacyRecRendered: legacyRec ? legacyRec.getBoundingClientRect().width > 0 : false,
+      // One line (it used to wrap to "0" over "3" on phones).
+      timerHeight: document.getElementById('sessionTimer').getBoundingClientRect().height,
+    };
+  });
+  if (result.overlaps.length || result.unreachable.length || result.legacyRecRendered || result.timerHeight > 28) {
+    throw new Error(`top bar broken at ${width}x${height}: ${JSON.stringify(result)}`);
+  }
+}
+
 async function checkMobileLayout(page, width, height) {
   await page.setViewport({ width, height, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
   await page.evaluate(() => {
@@ -125,6 +173,13 @@ async function checkMobileLayout(page, width, height) {
       rect: { top: rect.top, right: rect.right, bottom: rect.bottom, left: rect.left },
       closeRect: { top: closeRect.top, right: closeRect.right, bottom: closeRect.bottom, left: closeRect.left },
       sectionCount: panel.querySelectorAll('.settings-section-toggle:not([hidden])').length,
+      // Rendered, not just present: the phone rules once lost to the base rules in the
+      // cascade, so the toggles stayed display:none and each section was an 18 px strip.
+      renderedToggles: [...panel.querySelectorAll('.settings-section-toggle')]
+        .filter((t) => t.getBoundingClientRect().height >= 40).length,
+      // (groups switched off with display:none, e.g. phone-mic pairing, are not "squashed")
+      squashedGroups: [...panel.querySelectorAll('.settings-group')]
+        .filter((g) => getComputedStyle(g).display !== 'none' && g.getBoundingClientRect().height < 40).length,
       readiness: document.getElementById('calibrationReadiness').textContent,
     };
   });
@@ -132,6 +187,21 @@ async function checkMobileLayout(page, width, height) {
   assertRectInsideViewport('Settings close button', settings.closeRect, width, height);
   if (width <= 600 && settings.sectionCount < 8) {
     throw new Error(`expected mobile settings accordions, found ${settings.sectionCount}`);
+  }
+  if (width <= 600 && (settings.renderedToggles < 8 || settings.squashedGroups > 0)) {
+    throw new Error(`mobile settings sections are not usable: ${JSON.stringify(settings)}`);
+  }
+  if (width <= 600) {
+    const opened = await page.evaluate(() => {
+      const toggle = [...document.querySelectorAll('#settingsPanel .settings-section-toggle')]
+        .find((t) => t.getAttribute('aria-expanded') === 'false');
+      toggle.click();
+      const content = document.getElementById(toggle.getAttribute('aria-controls'));
+      const shown = content.getBoundingClientRect().height > 20;
+      toggle.click();
+      return shown;
+    });
+    if (!opened) throw new Error(`a mobile settings section did not open at ${width}x${height}`);
   }
   if (!settings.readiness.includes('Start a session')) {
     throw new Error(`expected calibration prerequisite guidance, got "${settings.readiness}"`);
@@ -202,6 +272,45 @@ try {
 
   page.on('console', msg => console.log('PAGE LOG:', msg.text()));
   page.on('pageerror', error => console.error('PAGE ERROR:', error.message));
+  // Log every navigation with how long it took and which step asked for it, and on a timeout
+  // list the requests still open. A navigation that times out in CI otherwise says only
+  // "Navigation timeout of 30000 ms exceeded", and networkidle counts requests (other origins,
+  // the service worker) that the page's own Performance API does not show.
+  const inFlight = new Map();
+  // Keep the smoke test hermetic: requests to other origins (Google Fonts) are aborted, and the
+  // app falls back to system fonts. Firefox's WebDriver BiDi never reported the Outfit .woff2
+  // requests as finished, so with three of them open every networkidle2 reload timed out in CI
+  // (3 open > the 2 that networkidle2 allows) — and whether it hung depended on how much text in
+  // that font happened to be on screen, not on anything this test checks.
+  const appOrigin = new URL(baseUrl).origin;
+  await page.setRequestInterception(true);
+  page.on('request', (req) => {
+    const url = req.url();
+    if (/^https?:/.test(url) && new URL(url).origin !== appOrigin) req.abort().catch(() => {});
+    else req.continue().catch(() => {});
+  });
+  page.on('request', (req) => inFlight.set(req, Date.now()));
+  page.on('requestfinished', (req) => inFlight.delete(req));
+  page.on('requestfailed', (req) => inFlight.delete(req));
+  for (const method of ['goto', 'reload']) {
+    const original = page[method].bind(page);
+    page[method] = async (...args) => {
+      const caller = (new Error().stack.split('\n')[2] || '').trim();
+      const started = Date.now();
+      let outcome = 'ok';
+      try {
+        return await original(...args);
+      } catch (err) {
+        outcome = `failed: ${err.message}`;
+        const readyState = await page.evaluate(() => document.readyState).catch((e) => `unavailable (${e.message})`);
+        const open = [...inFlight].map(([req, t]) => `${req.method()} ${req.url()} (open ${Date.now() - t} ms)`);
+        console.error(`[smoke:${browserName}] after failed ${method}: readyState=${readyState}; ${open.length} request(s) still open:\n  ${open.join('\n  ')}`);
+        throw err;
+      } finally {
+        console.log(`[smoke:${browserName}] ${method} ${outcome} in ${Date.now() - started} ms ${caller}`);
+      }
+    };
+  }
 
   await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
 
@@ -290,6 +399,19 @@ try {
   if (await page.$eval('#recordingsDrawer', (el) => el.classList.contains('show'))) {
     throw new Error('Recordings drawer did not close on the second click');
   }
+
+  await page.evaluate(() => {
+    for (const el of document.querySelectorAll('.hud-setting')) { el.removeAttribute('hidden'); el.style.display = ''; }
+    document.getElementById('sessionTimer').classList.add('active');
+  });
+  for (const [width, height, mobile] of [[1440, 900, false], [1366, 768, false], [1024, 768, false], [768, 1024, true], [740, 360, true], [390, 844, true], [360, 640, true]]) {
+    await checkHudLayout(page, width, height, mobile);
+  }
+  await page.evaluate(() => {
+    for (const el of document.querySelectorAll('.hud-setting:not(#helpBtn)')) { el.setAttribute('hidden', ''); el.style.display = 'none'; }
+    document.getElementById('sessionTimer').classList.remove('active');
+  });
+  await page.setViewport({ width: 1024, height: 768, deviceScaleFactor: 1 });
 
   // ---- §3.5's span re-prompt (docs/RESONANCE_REDESIGN.md) --------------------------------
   // A user reported resonance reading dark after updating. The measurement was correct; they
@@ -441,6 +563,35 @@ try {
     });
     if (!notificationState.visible || notificationState.insideWelcome) {
       throw new Error(`global notification is not session-visible: ${JSON.stringify(notificationState)}`);
+    }
+
+    // The end-of-session summary and the perf panel are shown while #welcomeOverlay is faded out
+    // (opacity 0, pointer-events none). Nested inside it they were invisible and unclickable:
+    // every session ended on a summary nobody could see. Check they are hit-testable.
+    const overlayState = await page.evaluate(() => {
+      document.getElementById('welcomeOverlay').classList.add('hidden');
+      const out = {};
+      for (const id of ['summaryOverlay', 'perfPanel']) {
+        const el = document.getElementById(id);
+        el.classList.add('show');
+        if (id === 'perfPanel') el.textContent = 'fps 60';
+        const r = el.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + Math.min(r.height / 2, 10));
+        out[id] = { insideWelcome: Boolean(el.closest('#welcomeOverlay')), hit: Boolean(hit && el.contains(hit)), opacity: getComputedStyle(el.parentElement).opacity };
+        el.classList.remove('show');
+      }
+      document.getElementById('welcomeOverlay').classList.remove('hidden');
+      const rules = document.getElementById('ballDetails');
+      out.rulesVisible = rules.getBoundingClientRect().height > 0;
+      return out;
+    });
+    for (const id of ['summaryOverlay', 'perfPanel']) {
+      if (overlayState[id].insideWelcome || !overlayState[id].hit) {
+        throw new Error(`${id} is not visible during/after a session: ${JSON.stringify(overlayState)}`);
+      }
+    }
+    if (!overlayState.rulesVisible) {
+      throw new Error('the welcome card does not show how the ball works (#ballDetails is hidden)');
     }
 
     await page.click('#settingsBtn');

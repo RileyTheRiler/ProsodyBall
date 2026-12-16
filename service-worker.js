@@ -1,4 +1,4 @@
-const CACHE_NAME = 'prosodyball-shell-v6';
+const CACHE_NAME = 'prosodyball-shell-v8';
 const APP_SHELL = [
   './',
   './index.html',
@@ -15,6 +15,7 @@ const APP_SHELL = [
   './performance-monitor.js',
   './calibration-wizard.js',
   './calibration-runner.js',
+  './analysis-clock.js',
   './bulb-controller.js',
   './necklace-controller.js',
   './vibration-preferences.js',
@@ -25,8 +26,13 @@ const APP_SHELL = [
   './pitch-estimator.js',
   './pitch-analysis-worker.js',
   './pwa.js',
+  './scroll-cue.js',
   './manifest.webmanifest',
-  './icons/app-icon.svg'
+  './icons/app-icon.svg',
+  './icons/icon-192.png',
+  './icons/icon-512.png',
+  './icons/icon-maskable-512.png',
+  './icons/apple-touch-icon.png'
 ];
 
 self.addEventListener('install', (event) => {

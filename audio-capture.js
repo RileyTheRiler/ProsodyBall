@@ -31,6 +31,7 @@ export async function attachCapture(analyzer, highPass) {
   };
   node.onprocessorerror = () => {
     if (analyzer.capture !== handle) return;
+    analyzer._invalidateInput('processor-error');
     handle.onGap?.();
     close();
     analyzer.capture = null;
@@ -82,20 +83,6 @@ export async function attachCapture(analyzer, highPass) {
     close();
     throw error;
   }
-}
-
-// Median absolute deviation limits the influence of short bursts during a
-// room check. Keep low-level background variation, including quantization.
-export function ambientEstimate(samples, multiplier) {
-  if (!samples.length) return { floor: 0, contaminated: false };
-  const median = xs => {
-    xs.sort((a, b) => a - b);
-    return (xs[(xs.length - 1) >> 1] + xs[xs.length >> 1]) / 2;
-  };
-  const center = median([...samples]);
-  const sigma = 1.4826 * median(samples.map(x => Math.abs(x - center)));
-  const limit = center + Math.max(6 * sigma, center, 0.002);
-  return { floor: center + multiplier * sigma, contaminated: samples.some(x => x > limit) };
 }
 
 // A full-scale peak alone is not evidence of clipping. Look for a plateau

@@ -380,3 +380,79 @@ test('a stalled worklet cannot supply duplicate calibration observations', async
   });
   assert.equal(windows.length, 1);
 });
+
+// ===== The quick room check: talking during it is never accepted silently =====================
+
+const waitFor = async (cond, ms = 8000) => {
+  const t0 = Date.now();
+  while (!cond()) {
+    if (Date.now() - t0 > ms) throw new Error('timed out waiting for the wizard');
+    await new Promise((r) => setTimeout(r, 20));
+  }
+};
+
+// An analyzer whose room checks report "talking" for the first `talkingChecks` attempts.
+function roomAnalyzer(talkingChecks) {
+  return {
+    noiseCalibrationDuration: 0.01,
+    isCalibrated: false,
+    noiseCalibrationSpeechSuspected: false,
+    checks: 0,
+    resets: 0,
+    metrics: { vowel: 0.5, energy: 0.2 },
+    update() {
+      if (this.isCalibrated) return;
+      this.isCalibrated = true;
+      this.checks++;
+      this.noiseCalibrationSpeechSuspected = this.checks <= talkingChecks;
+    },
+    resetCalibration() { this.resets++; this.isCalibrated = false; this.noiseCalibrationSpeechSuspected = false; },
+  };
+}
+
+test('a room check that heard talking asks to listen again, and a quiet retry carries on', async () => {
+  const { wizard, els } = buildWizard();
+  const analyzer = roomAnalyzer(1);
+  const run = wizard.run(analyzer);
+  els.calNextBtn.click(); // Calibrate
+  await waitFor(() => els.calStepTitle.textContent.includes('talking'));
+  assert.equal(els.calNextBtn.textContent, 'Listen again');
+  els.calNextBtn.click();
+  await waitFor(() => els.calStepTitle.textContent.includes('Room Check ✓'));
+  assert.equal(analyzer.resets, 1, 'a retry must start a fresh calibration');
+  assert.equal(analyzer.checks, 2);
+  assert.match(els.calStepDesc.textContent, /Room calibrated/);
+  wizard.cancel();
+  await run;
+});
+
+test('"Use it anyway" keeps the measurement but the wizard says it may include talking', async () => {
+  const { wizard, els } = buildWizard();
+  const analyzer = roomAnalyzer(5);
+  const run = wizard.run(analyzer);
+  els.calNextBtn.click();
+  await waitFor(() => els.calStepTitle.textContent.includes('talking'));
+  els.calSkipBtn.click(); // Use it anyway
+  await waitFor(() => els.calStepTitle.textContent.includes('Room Check ✓'));
+  assert.equal(analyzer.resets, 0);
+  assert.match(els.calStepDesc.textContent, /may include talking/);
+  wizard.cancel();
+  await run;
+});
+
+test('the vowel step says when it cannot hear anyone, and does not report success', async () => {
+  const { wizard, els } = buildWizard();
+  const analyzer = roomAnalyzer(0);
+  analyzer.metrics = { vowel: 0, energy: 0 }; // nobody is making a sound
+  const run = wizard.run(analyzer);
+  els.calNextBtn.click(); // Calibrate
+  await waitFor(() => els.calStepTitle.textContent.includes('Room Check ✓'));
+  els.calNextBtn.click(); // on to the vowel
+  await waitFor(() => /can.t hear you yet/.test(els.calStepDesc.textContent), 4000);
+  assert.match(els.calStepDesc.textContent, /"ahhh"/, 'the instruction stays on screen');
+  await waitFor(() => /couldn.t hear a steady vowel/.test(els.calStepTitle.textContent), 15000);
+  els.calNextBtn.click(); // Continue
+  const result = await run;
+  assert.equal(result.outcome, 'partial');
+  assert.equal(result.reason, 'vowel-not-heard');
+});

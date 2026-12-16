@@ -74,7 +74,7 @@ function mean(xs) { return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length
 
 // The 22,050 Hz fixture uses alternating 367/368-sample hops at 60 Hz.
 // Retain the original 4096 and 735 sample passes as historical comparisons.
-export async function runEval({ verbose = false, hopSamples = null, live = false } = {}) {
+export async function runEval({ verbose = false, hopSamples = null, live = false, onPitch } = {}) {
   const __dirname = path.dirname(fileURLToPath(import.meta.url));
   const wavPath = path.join(__dirname, '..', 'fixtures', 'audio-eval', 'rainbow_passage.wav');
   const result = wav.decode(fs.readFileSync(wavPath));
@@ -90,7 +90,6 @@ export async function runEval({ verbose = false, hopSamples = null, live = false
   analyzer.isCalibrated = true;
   analyzer.noiseFloor = 0.01;
   analyzer.hfNoiseFloor = 0.001;
-  analyzer.micTiltBaselineDb = 0;
 
   // Pin the estimator. The live default is 'auto' (SNR-driven method selection), which would
   // swap methods as this fixture's SNR drifts around the tier edges and make the golden
@@ -120,6 +119,7 @@ export async function runEval({ verbose = false, hopSamples = null, live = false
   for (let i = 0; i + chunkSize <= audioData.length; i = Math.round(frames * hop)) {
     analyzer.audioCtx._currentChunk = audioData.subarray(i, i + chunkSize);
     analyzer.update(dt);
+    onPitch?.((i + chunkSize) / sampleRate, analyzer.currentPitch);
     frames++;
     snrDbs.push(analyzer.snrDbSmoothed);
     if (analyzer.isSpeechFrame) gateOpenFrames++;

@@ -2,13 +2,13 @@ import { synthVowel } from './synth-vowel.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import wav from 'node-wav';
-import './run-eval-harness.mjs';
+import { runEval } from './run-eval-harness.mjs';
 import { VoiceAnalyzer } from '../app.js';
 import { estimatePitchYin } from '../pitch-estimator.js';
 
 const cents = (p, hz) => Math.abs(1200 * Math.log2(p / hz));
 const percentile = (xs, p) => xs.slice().sort((a, b) => a - b)[Math.floor(xs.length * p)];
-const round = x => +x.toFixed(3);
+const round = x => Number.isFinite(x) ? +x.toFixed(3) : null;
 const check = process.argv.includes('--check');
 function analyzer(rate) {
   const a = new VoiceAnalyzer();
@@ -49,14 +49,25 @@ function steps(rate) {
   console.log(rate, 'step delay ms', round(delay * 1e3));
   if (check) assert.ok(delay <= .065);
 }
-function speech() {
+function speech(sampleRate = 22050, gain = 1, snr = Infinity, gatedRows = null) {
   const file = name => fs.readFileSync(new URL('../fixtures/audio-eval/' + name, import.meta.url));
-  const { sampleRate, channelData: [x] } = wav.decode(file('rainbow_passage.wav'));
+  const { sampleRate: native, channelData: [source] } = wav.decode(file('rainbow_passage.wav'));
+  const rms = Math.sqrt(source.reduce((s, v) => s + v*v, 0) / source.length);
+  const noiseRms = rms * gain * 10 ** (-snr / 20);
+  let seed = 991;
+  const x = Float32Array.from({length: Math.floor(source.length * sampleRate / native)}, (_, i) => {
+    const t = i * native / sampleRate, j = Math.floor(t);
+    const y = source[j] + (t - j) * ((source[j + 1] ?? source[j]) - source[j]);
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return gain * y + noiseRms * Math.sqrt(12) * (seed / 2 ** 32 - .5);
+  });
   const reference = JSON.parse(file('rainbow-pitch.json'));
   const a = analyzer(sampleRate);
-  const rows = [];
-  for (let n = 0; ; n++) {
-    const end = 4096 + Math.round(n * sampleRate / 60);
+  a.pitchRoomFloor = noiseRms;
+  const rows = gatedRows ?? [];
+  for (let n = 0; !gatedRows; n++) {
+    // Preserve the native fixture frame times across resampling.
+    const end = Math.round((4096 + Math.round(n * native / 60)) * sampleRate / native);
     if (end > x.length) break;
     rows.push([end / sampleRate, read(a, x.subarray(end - 4096, end))]);
   }
@@ -78,6 +89,20 @@ function speech() {
       f1: round(2 * correct / (pos + errors.length + fp)) };
   }
   const live = compare(0), aligned = compare(25);
+  if (gatedRows) {
+    console.log('After speech gate', JSON.stringify(live));
+    if (check) assert.ok(live.correct >= 190 && live.fp <= 8 && live.gross <= 3);
+    return;
+  }
+  if (sampleRate !== native || gain !== 1 || Number.isFinite(snr)) {
+    console.log('Speech stress', sampleRate, gain, snr, JSON.stringify(live));
+    if (check) {
+      assert.equal(live.pos, 322);
+      assert.equal(live.neg, 236);
+      assert.ok(live.correct >= (snr === 6 ? 175 : 195) && live.fp <= 8 && live.gross <= 3);
+    }
+    return;
+  }
   const best = Array.from({ length: 51 }, (_, i) => compare(i * 5)).sort((a,b) => b.f1 - a.f1)[0];
   console.log('Praat comparison', JSON.stringify({live, aligned, best}));
   if (check) {
@@ -91,6 +116,14 @@ for (const rate of [44100, 48000]) {
   steps(rate);
 }
 speech();
+const gated = [];
+await runEval({live: true, onPitch: (t, hz) => gated.push([t, hz])});
+speech(22050, 1, Infinity, gated);
+for (const rate of [22050, 44100, 48000]) {
+  if (rate !== 22050) speech(rate);
+  for (const gain of [.5, .25]) speech(rate, gain);
+  for (const snr of [12, 6]) speech(rate, 1, snr);
+}
 
 // Independent signal classes. A zero reading is a miss on a vowel and the
 // intended outcome on aperiodic sound. Count wrong notes separately.

@@ -1,6 +1,5 @@
-import { estimatePitchYin } from './pitch-estimator.js';
-import { attachCapture, ambientEstimate, clippedWindow, captureSuffix } from './audio-capture.js';
-import { computeProsodyScore, computeRawProsody, pitchHzToPosition, getMicDiagnostics, ensureAudioContextRunning, clamp01, computeFrameReliability, normalizeAgainstPercentiles, normalizeAgainstRange, computeWeightTarget, computeAttackHardness, computeGenderScore, genderScoreToHue, computeSpectralCentroid, fitFormantDispersion, formantEstimateConfidence, computeCepstrum, computeCPP, computeGenderScoreMulti, computeModalF0Femininity, computeSibilantFemininity, dispersionToFemininity, cppToFemininity, aPosterioriSnrDb, snrToConfidence, snrTier, adaptiveOverSubtraction, NOISE_PROFILE_UPDATE_RATE, steadyStateWeight, selectResonanceMethod, FEMINIZATION_CUE_WEIGHTS, MASCULINIZATION_CUE_WEIGHTS, pitchHzToLogPosition, summarizeVoiceCloud, voiceMapZoneFromRules, fitPersonalRange, rangeFromExtremeSamples, summarizeClipMetrics, summarizePhraseTake, fitFormantScale, formantPatternResiduals, resonanceAbsoluteV2, poolFormantScale, resonanceScoreV1, classifyVowel, f2PositionFromResidual, normalizeResidualScale, VOWEL_TEMPLATE_FORMANTS, ResonanceAggregator, frameValidity, formantMeasurementNoise, crossEstimatorAgreement, resonanceConfidence, RESONANCE_CONFIDENCE_FLOOR, spectralBrightness, windowHomogeneity, rhoticFromRho, residualScaleFactor, selectLpcCeiling, LPC_DEFAULT_CEILING_HZ, LPC_CEILING_CANDIDATES_HZ, LPC_CEILING_MIN_FRAMES, FORMANT_NOISE_F0_REF_HZ } from './dsp-utils.js';
+import { attachCapture, clippedWindow, captureSuffix } from './audio-capture.js';
+import { computeProsodyScore, computeRawProsody, pitchHzToPosition, getMicDiagnostics, ensureAudioContextRunning, clamp01, computeFrameReliability, normalizeAgainstPercentiles, normalizeAgainstRange, computeWeightTarget, computeAttackHardness, computeGenderScore, genderScoreToHue, computeSpectralCentroid, fitFormantDispersion, formantEstimateConfidence, computeCepstrum, computeCPP, computeGenderScoreMulti, computeModalF0Femininity, computeSibilantFemininity, dispersionToFemininity, cppToFemininity, aPosterioriSnrDb, snrToConfidence, snrTier, adaptiveOverSubtraction, NOISE_PROFILE_UPDATE_RATE, steadyStateWeight, selectResonanceMethod, FEMINIZATION_CUE_WEIGHTS, MASCULINIZATION_CUE_WEIGHTS, pitchHzToLogPosition, semitoneSpread, noiseCalibrationKeepMask, roomCheckLooksLikeSpeech, summarizeVoiceCloud, voiceMapZoneFromRules, fitPersonalRange, rangeFromExtremeSamples, summarizeClipMetrics, summarizePhraseTake, fitFormantScale, formantPatternResiduals, resonanceAbsoluteV2, poolFormantScale, resonanceScoreV1, classifyVowel, f2PositionFromResidual, normalizeResidualScale, VOWEL_TEMPLATE_FORMANTS, ResonanceAggregator, frameValidity, formantMeasurementNoise, crossEstimatorAgreement, resonanceConfidence, RESONANCE_CONFIDENCE_FLOOR, spectralBrightness, windowHomogeneity, rhoticFromRho, residualScaleFactor, selectLpcCeiling, LPC_DEFAULT_CEILING_HZ, LPC_CEILING_CANDIDATES_HZ, LPC_CEILING_MIN_FRAMES, FORMANT_NOISE_F0_REF_HZ } from './dsp-utils.js';
 import {
   RESONANCE_METRIC_VERSION, RESONANCE_SCALE_ABSOLUTE, RESONANCE_SCALE_CONTROL,
   RESONANCE_POPULATION_SPAN, RESONANCE_PROFILE_KEY,
@@ -15,6 +14,8 @@ import { PRACTICE_PHRASES, scorePhraseTake, buildContourSeries, practiceTipForGo
 import { buildPhraseSpeechSummary } from './speech-feedback.js';
 import { PerformanceMonitor } from './performance-monitor.js';
 import { CalibrationWizard } from './calibration-wizard.js';
+import { AnalysisClock } from './analysis-clock.js';
+import { estimatePitchYin } from './pitch-estimator.js';
 import { runCalibrationWithTimeout } from './calibration-runner.js';
 import { BulbController } from './bulb-controller.js';
 import { NecklaceController, HapticSrc } from './necklace-controller.js';
@@ -27,6 +28,7 @@ import {
 import { ModalFocusManager } from './ui-dialog-manager.js';
 import { exportPortableSettings, importPortableSettings, resetPortableSettings } from './settings-transfer.js';
 import { SessionWakeLock, registerPwa } from './pwa.js';
+import { attachScrollCue } from './scroll-cue.js';
 import {
   RECORDING_LIMITS,
   RecordingAttempt,
@@ -63,6 +65,7 @@ function escapeHtml(text) {
 // Centralised so they're easy to find, tweak, and document.
 // ============================================================
 const INTONATION_ST_DIVISOR = 6.0;        // Semitone std-dev mapped to [0,1] bounce (0–1 ST flat, 2–4 conversational, 4–6 expressive)
+const BOUNCE_HOLD_DECAY = 0.985;
 const TEMPO_TRANSITION_DIVISOR = 12;      // Energy crossings → [0,1] tempo
 const VOWEL_ONSET_SECS = 0.15;           // Seconds of sustain before vowel metric starts rising (sustain/diagnostic mode)
 const VOWEL_SATURATION_SECS = 0.6;       // Additional seconds to reach vowel = 1.0 (sustain/diagnostic mode)
@@ -71,6 +74,7 @@ const VOWEL_CONNECTED_ONSET_SECS = 0.05; // Onset delay for connected-speech mod
 const VOWEL_CONNECTED_SATURATION_SECS = 0.20; // Saturation time for connected-speech mode
 const VOWEL_CONNECTED_DECAY_RATE = 0.92; // Per-frame decay for connected-speech mode
 const ARTIC_SENSITIVITY_GAIN = 1.2;      // Gain applied to articulation normalisation
+const CALIBRATION_HANG_GUARD_MS = 120000; // see the runCalibrationWithTimeout call in startGame
 const MIN_NOISE_PROFILE_FRAMES = 8;      // Ambient frames needed before a per-bin noise profile is trusted
 // Reported SNR is bounded before smoothing. Trust (snrToConfidence) and the over-subtraction
 // factor both saturate at SNR_GREEN_DB, so readings past these edges carry no extra
@@ -222,6 +226,7 @@ export class VoiceAnalyzer {
     this.pitchHistory = [];
     this.pitchHistoryMax = 30;
     this.lastPitch = 0;
+    this.lastVoicedHz = 0;
     this.smoothPitchHz = 160; // smoothed Hz for color mapping
     this._pitchWorkspace = {};
     this.pitchConfidence = 0;  // 0=unreliable, 1=very confident (from YIN CMND)
@@ -540,6 +545,9 @@ export class VoiceAnalyzer {
     this.noiseFloor = 0.015; // default, will be calibrated
     this.hfNoiseFloor = 0; // HF baseline for fans/AC
     this.noiseCalibrationSamples = [];
+    this.noiseCalibrationMags = []; // per-frame linear spectra, so loud frames can be removed
+    this.noiseCalibrationVoiced = []; // per-frame "had a pitch" flags, to notice talking during the check
+    this.noiseCalibrationSpeechSuspected = false;
     this.hfCalibrationSamples = [];
     this.noiseCalibrationDuration = 1.0; // seconds — longer for steady noise like fans
     this.noiseCalibrationTimer = 0;
@@ -743,6 +751,8 @@ export class VoiceAnalyzer {
     this.smoothPitchHz = 160;
     this._pitchWorkspace = {};
     this.pitchConfidence = 0;
+    this.lastPitch = this.lastVoicedHz = 0;
+
     this.smoothResonance = 0.5;
     this.smoothF1 = 500;
     this.smoothF2 = 1500;
@@ -869,6 +879,9 @@ export class VoiceAnalyzer {
     this.syllableImpulse = 0;
     this.syllableState = 'silent';
     this.noiseCalibrationSamples = [];
+    this.noiseCalibrationMags = []; // per-frame linear spectra, so loud frames can be removed
+    this.noiseCalibrationVoiced = [];
+    this.noiseCalibrationSpeechSuspected = false;
     this.hfCalibrationSamples = [];
     this.noiseCalibrationTimer = 0;
     this.isCalibrated = false;
@@ -886,7 +899,11 @@ export class VoiceAnalyzer {
 
   /** Reset calibration state so a fresh calibration can run cleanly */
   resetCalibration() {
+    this._invalidateInput('calibrating');
     this.noiseCalibrationSamples = [];
+    this.noiseCalibrationMags = []; // per-frame linear spectra, so loud frames can be removed
+    this.noiseCalibrationVoiced = [];
+    this.noiseCalibrationSpeechSuspected = false;
     this.hfCalibrationSamples = [];
     this.hfEnergyWindow = [];
     this.roomContaminated = false;
@@ -914,22 +931,71 @@ export class VoiceAnalyzer {
     const n = samples.length;
 
     if (n >= MIN_NOISE_PROFILE_FRAMES) {
-      const room = ambientEstimate(samples, 4);
-      const high = ambientEstimate(this.hfCalibrationSamples, 2);
-      this.pitchRoomFloor = room.floor;
-      this.noiseFloor = Math.max(0.01, room.floor);
-      this.hfNoiseFloor = high.floor;
-      // A summed profile cannot be cleaned after the fact. Use the robust scalar
-      // floor until the user repeats the room check in quieter conditions.
-      this.roomContaminated = room.contaminated || high.contaminated;
+      // Frames that are not room noise are dropped BEFORE anything is measured from them. The
+      // room check asks for quiet, but people cough, say "ok", or bump the desk — and a
+      // mean + 4·std floor over one second is dominated by that one event: 10 frames of a word at
+      // 0.1 RMS among 50 frames of 0.003 RMS room put the floor at ~0.16, pitch detection then
+      // needed ~0.32 RMS, and the slow adaptation took ~19 s to bring it back. The outlier test
+      // is robust (median + 6 × MAD-σ, with a relative floor on the scale so a perfectly steady
+      // room does not reject its own ordinary variation), so in a quiet room nothing is dropped
+      // and the floor is exactly what it was.
+      const keep = noiseCalibrationKeepMask(samples);
+      let kept = 0, sum = 0, sqSum = 0;
+      for (let i = 0; i < n; i++) {
+        if (!keep[i]) continue;
+        kept++;
+        sum += samples[i];
+        sqSum += samples[i] * samples[i];
+      }
+      const mean = sum / kept;
+      // Optimize standard deviation with single pass: Math.sqrt(E[X^2] - (E[X])^2)
+      const std = Math.sqrt(Math.max(0, (sqSum / kept) - (mean * mean)));
+      this.noiseCalibrationRejectedFrames = n - kept;
+      // The outlier mask above copes with a cough or an "ok" — a minority of frames. It cannot
+      // cope with someone talking through most of the second: then the speech IS the median, it
+      // becomes the floor, and the session hears nothing quieter than that voice. That has to be
+      // told to the person rather than silently accepted, so flag it for the wizard.
+      this.noiseCalibrationSpeechSuspected = roomCheckLooksLikeSpeech(samples, this.noiseCalibrationVoiced);
+
+      // Set floor at mean + 4*std — aggressively above ambient noise (fans, AC, etc)
+      this.noiseFloor = Math.max(0.01, mean + std * 4);
+
+      // HF noise floor — mean + 2*std of HF energy during silence (the same kept frames: a
+      // cough is broadband, so it inflates the HF baseline and mutes articulation all session)
+      const hfSamples = this.hfCalibrationSamples;
+      let hfSum = 0, hfSqSum = 0, hfN = 0;
+      for (let i = 0; i < hfSamples.length; i++) {
+        if (i < n && !keep[i]) continue;
+        hfN++;
+        hfSum += hfSamples[i];
+        hfSqSum += hfSamples[i] * hfSamples[i];
+      }
+      const hfMean = hfN ? hfSum / hfN : 0;
+      const hfStd = hfN
+        ? Math.sqrt(Math.max(0, (hfSqSum / hfN) - (hfMean * hfMean)))
+        : 0;
+      this.hfNoiseFloor = hfMean + hfStd * 2;
+
+      this.pitchRoomFloor = mean + std * 4;
+      this.roomContaminated = kept < n && this.noiseCalibrationMags.length !== n;
       if (this.roomContaminated) this.noiseSpectralProfile = null;
 
-      // Average the accumulated spectral profile
+      // Average the accumulated spectral profile over the kept frames. Spectral subtraction
+      // removes this profile from every frame for the rest of the session, so a word left in
+      // it would be subtracted from the user's own voice.
       if (this.noiseSpectralProfile) {
+        let divisor = n;
+        const mags = this.noiseCalibrationMags || [];
+        for (let f = 0; f < n; f++) {
+          if (keep[f] || !mags[f] || mags[f].length !== this.noiseSpectralProfile.length) continue;
+          for (let i = 0; i < this.noiseSpectralProfile.length; i++) this.noiseSpectralProfile[i] -= mags[f][i];
+          divisor--;
+        }
         for (let i = 0; i < this.noiseSpectralProfile.length; i++) {
-          this.noiseSpectralProfile[i] /= n;
+          this.noiseSpectralProfile[i] = Math.max(0, this.noiseSpectralProfile[i] / divisor);
         }
       }
+      this.noiseCalibrationMags = [];
       // A real calibration replaces the thresholds outright, so recalibrating into a
       // quieter room can lower them again.
       this.syllableThreshold = this.noiseFloor * 1.2;
@@ -1197,6 +1263,10 @@ export class VoiceAnalyzer {
     return i;
   }
 
+  // Keep the legacy lastPitch field fresh for existing consumers.
+  get currentPitch() { return this.lastPitch; }
+  get pitchIsFresh() { return this.currentPitch > 0; }
+
   detectPitch() {
     // A personal display range must never limit which pitches we can hear.
     const result = estimatePitchYin(this.timeDomainData, {
@@ -1218,6 +1288,7 @@ export class VoiceAnalyzer {
   }
 
   _invalidateInput(reason) {
+    this.pitchBeforeSpeechGate = this.confidenceBeforeSpeechGate = 0;
     this.lastPitch = this.pitchConfidence = this.frameConfidence = 0;
     this.isSpeechFrame = false;
     this.metrics.energy = 0;
@@ -1245,6 +1316,12 @@ export class VoiceAnalyzer {
     if (!this.isCalibrated) {
       this.noiseCalibrationTimer += dt;
       this.noiseCalibrationSamples.push(rms);
+      // Was this frame pitched? Room noise almost never is; a voice usually is. One YIN pass per
+      // frame for about a second — cheap, and only while calibrating.
+      const calPitch = estimatePitchYin(this.timeDomainData, {
+        sampleRate: this.audioCtx.sampleRate, workspace: this._pitchWorkspace,
+      });
+      this.noiseCalibrationVoiced.push(calPitch.hz > 0 && calPitch.confidence >= 0.5);
       // Also sample HF energy during calibration (for fan/AC baseline)
       if (!this.capture) this.analyserHF.getByteFrequencyData(this.hfFrequencyData);
       let hfSample = 0;
@@ -1255,8 +1332,12 @@ export class VoiceAnalyzer {
       if (!this.noiseSpectralProfile) {
         this.noiseSpectralProfile = new Float32Array(this.frequencyData.length);
       }
+      const frameMags = new Float32Array(this.frequencyData.length);
+      this.noiseCalibrationMags.push(frameMags);
       for (let i = 0; i < this.frequencyData.length; i++) {
-        this.noiseSpectralProfile[i] += Math.pow(10, this.frequencyData[i] / 20);
+        const mag = Math.pow(10, this.frequencyData[i] / 20);
+        this.noiseSpectralProfile[i] += mag;
+        frameMags[i] = mag;
       }
 
       if (this.noiseCalibrationTimer >= this.noiseCalibrationDuration) {
@@ -1410,6 +1491,7 @@ export class VoiceAnalyzer {
     }
     this.lastPitch = pitch;
     if (pitch > 0) {
+      this.lastVoicedHz = pitch;
       this.pitchHistory.push(pitch);
       if (this.pitchHistory.length > this.pitchHistoryMax) this.pitchHistory.shift();
       // --- MODAL (median) F0 over a voiced window — habitual pitch, not the momentary note ---
@@ -1458,7 +1540,7 @@ export class VoiceAnalyzer {
     // Heavy band tracks lower harmonics around F0, light band samples 2.5k-5k breath/brightness.
     const fftBinHz = this.audioCtx.sampleRate / this.analyser.fftSize;
     const eps = 1e-12;
-    const activeF0 = pitch || this.smoothPitchHz || 160;
+    const activeF0 = pitch || this.lastVoicedHz || this.smoothPitchHz || 160;
     const lowStartHz = Math.max(70, activeF0 * 0.5);
     const lowEndHz = Math.min(2200, activeF0 * 3.5);
     const highStartHz = 2500;
@@ -1909,20 +1991,15 @@ export class VoiceAnalyzer {
     // 1. BOUNCE — pitch variation in semitones relative to modal F0.
     // Using semitones instead of Hz means the score is invariant to the user's absolute pitch:
     // the same expressive range sounds the same whether produced by a bass or a soprano.
-    if (this.pitchHistory.length > 3 && this.modalF0Hz > 0) {
-      const fRef = this.modalF0Hz;
-      const len = this.pitchHistory.length;
-      let stSum = 0;
-      for (let i = 0; i < len; i++) stSum += 12 * Math.log2(this.pitchHistory[i] / fRef);
-      const stMean = stSum / len;
-      let stSqSum = 0;
-      for (let i = 0; i < len; i++) {
-        const d = 12 * Math.log2(this.pitchHistory[i] / fRef) - stMean;
-        stSqSum += d * d;
-      }
-      this.metrics.bounce = clamp01(Math.sqrt(stSqSum / len) / INTONATION_ST_DIVISOR);
-    } else {
-      this.metrics.bounce *= 0.95;
+    // Computed into a local and committed below, once this frame's reliability is known: the
+    // "freeze on a muddy frame" branch has to be able to keep LAST frame's value, which it
+    // cannot do if this frame's has already overwritten it.
+    const prevBounce = this.metrics.bounce;
+    let bounceRaw = null;
+    if (this.pitchHistory.length > 3) {
+      // Octave errors (12 st from the window's median) are dropped before the spread is taken;
+      // see semitoneSpread.
+      bounceRaw = clamp01(semitoneSpread(this.pitchHistory) / INTONATION_ST_DIVISOR);
     }
 
     // Pre-calculate robust baseline for dynamic thresholding across metrics
@@ -2038,7 +2115,6 @@ export class VoiceAnalyzer {
     this.metrics.attack = this.attackImpulse;
 
     const voicedStrength = normalizeAgainstPercentiles(gatedRms, this.energyPercentiles.p50, this.energyPercentiles.p90, 1);
-    const pitchGate = pitch > 0 ? 1 : 0.35;
     const reliability = computeFrameReliability({
       pitchConfidence: this.pitchConfidence,
       formantConfidence: this.formantConfidence,
@@ -2055,12 +2131,18 @@ export class VoiceAnalyzer {
     const confidenceGate = this.isSpeechFrame ? reliability.confidenceGate : 0;
     this.wasLastFrameReliable = reliableFrame;
 
-    // Stricter confidence gating
-    if (!reliableFrame && gatedRms < this.energyPercentiles.p75) {
-      // Freeze/slow-decay updates when signal is muddy or user is breathing
-      this.metrics.bounce *= 0.95;
+    // Bounce moves only on frames that carry pitch evidence. It is the spread of the recent
+    // pitch track, and an unvoiced frame — a consonant, the gap between words, a breath — adds
+    // nothing to that track, so it HOLDS (fading slowly) instead of being re-scaled. It used to
+    // be multiplied by confidence × 0.35 on every unvoiced frame, which made it mostly a measure
+    // of how much of the time the speaker was voiced; that only looked right while a stale
+    // pitch confidence (never reset after voicing ended) propped the multiplier up. A muddy
+    // voiced frame is treated the same way: no update rather than a down-scaled one.
+    const muddy = !reliableFrame && gatedRms < this.energyPercentiles.p75;
+    if (pitch > 0 && bounceRaw != null && !muddy) {
+      this.metrics.bounce = bounceRaw * confidenceGate;
     } else {
-      this.metrics.bounce *= confidenceGate * pitchGate;
+      this.metrics.bounce = prevBounce * BOUNCE_HOLD_DECAY;
     }
 
     // Articulation eases toward the gated target. The gate is applied to the TARGET, not to
@@ -3595,6 +3677,7 @@ export class VoxBallGame {
     this.ctx = this.canvas.getContext('2d');
     this.analyzer = new VoiceAnalyzer();
     this.analyzer.onMeasurement = dt => this._accumulateMeasurement(dt);
+    this.analysisClock = new AnalysisClock();
     this.isRunning = false;
     this._isStarting = false; // guard for startGame/stopGame race
     this.lastTime = 0;
@@ -4924,7 +5007,9 @@ export class VoxBallGame {
   startPractice() {
     this.practice.active = true;
     this.practice.index = 0;
-    this.practice.stage = 'prompt';
+    // Resonance tips and scores point one way or the other, so the first time someone opens
+    // Practice they choose the direction, instead of silently getting the default.
+    this.practice.stage = VoxBallGame.hasChosenGoal() ? 'prompt' : 'goal';
     this.practice.notice = null;
     this.practice.takeIndex = -1;
     this._renderPractice();
@@ -4965,8 +5050,25 @@ export class VoxBallGame {
     this._updateVoiceRecBtn();
   }
 
+  static hasChosenGoal() {
+    try {
+      return localStorage.getItem('vox:goalMode') != null;
+    } catch {
+      return true; // no storage: don't ask on every open
+    }
+  }
+
+  _practiceChooseGoal(goal) {
+    this.goalMode = goal === 'masculinization' ? 'masculinization' : 'feminization';
+    try { localStorage.setItem('vox:goalMode', this.goalMode); } catch { /* private mode */ }
+    const select = document.getElementById('goalModeSelect');
+    if (select) select.value = this.goalMode;
+    if (this.practice.stage === 'goal') this.practice.stage = 'prompt';
+    this._renderPractice();
+  }
+
   async _practiceRecordToggle() {
-    if (!this.practice.active) return;
+    if (!this.practice.active || this.practice.stage === 'goal') return;
     if (this.isRecording) {
       await this._practiceStopTake();
       const rec = this.recordings[this.recordings.length - 1];
@@ -5023,6 +5125,9 @@ export class VoxBallGame {
     const idx = this.practice.index;
     const def = PRACTICE_PHRASES[idx];
     const results = this.practice.stage === 'results';
+    const choosingGoal = this.practice.stage === 'goal';
+    const goalChoice = document.getElementById('practiceGoalChoice');
+    if (goalChoice) goalChoice.hidden = !choosingGoal;
     // Results stage grows the phone sheet to full height (see .has-results) so
     // the word-by-word breakdown gets the screen instead of a sliver.
     const panel = document.getElementById('practicePanel');
@@ -5036,12 +5141,14 @@ export class VoxBallGame {
       body.scrollTop = 0;
     }
     const progress = document.getElementById('practiceProgress');
-    if (progress) progress.textContent = `Phrase ${idx + 1} of ${PRACTICE_PHRASES.length}`;
+    if (progress) progress.textContent = choosingGoal ? 'Before you start' : `Phrase ${idx + 1} of ${PRACTICE_PHRASES.length}`;
     const phrase = document.getElementById('practicePhrase');
-    if (phrase) phrase.textContent = def.text;
+    if (phrase) phrase.textContent = choosingGoal ? 'Which way are you training your voice?' : def.text;
     const hint = document.getElementById('practiceHint');
     if (hint) {
-      hint.textContent = results
+      hint.textContent = choosingGoal
+        ? 'This sets which direction resonance tips and scores point. You can change it anytime in Settings ⚙ → Voice Training Goal.'
+        : results
         ? 'Word-by-word breakdown of your take.'
         : this.isRecording
           ? 'Recording — read the phrase, then press Done.'
@@ -5049,7 +5156,7 @@ export class VoxBallGame {
     }
     const recBtn = document.getElementById('practiceRecordBtn');
     if (recBtn) {
-      recBtn.hidden = results;
+      recBtn.hidden = results || choosingGoal;
       recBtn.classList.toggle('recording', !!this.isRecording);
       recBtn.textContent = '';
       recBtn.append(
@@ -5059,7 +5166,7 @@ export class VoxBallGame {
     }
     const skipBtn = document.getElementById('practiceSkipBtn');
     if (skipBtn) {
-      skipBtn.hidden = results;
+      skipBtn.hidden = results || choosingGoal;
       skipBtn.disabled = !!this.isRecording;
     }
     const retryBtn = document.getElementById('practiceRetryBtn');
@@ -5102,11 +5209,16 @@ export class VoxBallGame {
     // Coaching header: take score + one-line takeaway.
     if (scored) {
       const header = Object.assign(document.createElement('div'), { className: 'practice-score-header' });
-      header.append(
+      const scoreBox = Object.assign(document.createElement('div'), { className: 'practice-score-box' });
+      scoreBox.append(
         Object.assign(document.createElement('span'), {
           className: `practice-score ${VoxBallGame.scoreClass(scored.score)}`,
           textContent: String(scored.score),
         }),
+        Object.assign(document.createElement('span'), { className: 'practice-score-label', textContent: 'take score / 100' })
+      );
+      header.append(
+        scoreBox,
         Object.assign(document.createElement('span'), { className: 'practice-takeaway', textContent: scored.takeaway })
       );
       box.appendChild(header);
@@ -5151,21 +5263,22 @@ export class VoxBallGame {
     box.appendChild(wordsRow);
 
     const overallRow = Object.assign(document.createElement('div'), { className: 'practice-overall' });
-    const chip = (text, extraClass = '') => Object.assign(
+    const chip = (text, extraClass = '', title = '') => Object.assign(
       document.createElement('span'),
-      { className: `rec-chip${extraClass ? ' ' + extraClass : ''}`, textContent: text }
+      { className: `rec-chip${extraClass ? ' ' + extraClass : ''}`, textContent: text, title }
     );
     const o = analysis.overall;
     if (o) {
+      // Spelled out: this is the screen people learn the numbers from.
       overallRow.append(
-        chip(`avg ${Math.round(o.pitchAvgHz)} Hz`),
-        chip(`${Math.round(o.pitchMinHz)}–${Math.round(o.pitchMaxHz)} Hz`),
-        chip(o.resonanceAvg != null ? `res ${Math.round(o.resonanceAvg * 100)}%` : 'res —'),
-        chip(`pros ${Math.round(o.prosodyAvg * 100)}%`),
-        chip(`range ${o.pitchRangeSemitones.toFixed(1)} st`),
-        chip(`pace ${o.paceWps.toFixed(1)} w/s`),
+        chip(`avg pitch ${Math.round(o.pitchAvgHz)} Hz`),
+        chip(`pitch ${Math.round(o.pitchMinHz)}–${Math.round(o.pitchMaxHz)} Hz`, '', 'Lowest to highest pitch in the take'),
+        chip(o.resonanceAvg != null ? `resonance ${Math.round(o.resonanceAvg * 100)}%` : 'resonance —', '', 'Average resonance on the dark-to-bright scale'),
+        chip(`prosody ${Math.round(o.prosodyAvg * 100)}%`, '', 'How much your voice moved: pitch variation, stretched vowels, crisp consonants'),
+        chip(`range ${o.pitchRangeSemitones.toFixed(1)} semitones`, '', 'Spread of your pitch (10th to 90th percentile)'),
+        chip(`pace ${o.paceWps.toFixed(1)} words/s`),
         chip(`pauses ${o.pauseCount} (${o.pauseTotalSec.toFixed(1)}s)`),
-        chip(o.contour)
+        chip(`ending ${o.contour}`, '', 'Pitch over the last part of the phrase: rising, falling or flat')
       );
     } else {
       overallRow.appendChild(chip('no voice data', 'muted'));
@@ -5777,16 +5890,20 @@ export class VoxBallGame {
     // out on their own. The ones carrying a "next action" hang around longer.
     const showCalibrationOutcome = (calResult) => {
       if (!calResult) return;
-      if (calResult.outcome === 'completed') {
-        showError('✅ Calibration complete. Tip: you can run Recalibrate from the top bar anytime.', { autoHideMs: 5000, tone: 'info' });
+      // Recalibrate lives in the Settings panel (the gear), not the top bar: say where it is.
+      const RECAL = 'Settings ⚙ → Recalibrate';
+      if (calResult.outcome === 'completed' && this.analyzer?.noiseCalibrationSpeechSuspected) {
+        showError(`⚠ Calibration done, but the room check heard talking. If the ball barely reacts to your voice, run ${RECAL} in a quiet moment.`, { autoHideMs: 10000 });
+      } else if (calResult.outcome === 'completed') {
+        showError(`✅ Calibration complete. You can run it again anytime from ${RECAL}.`, { autoHideMs: 5000, tone: 'info' });
       } else if (calResult.outcome === 'incomplete') {
-        showError('⚠ Calibration timed out. You can continue, but tracking may be less accurate. Next action: tap Recalibrate when your room is quieter.', { autoHideMs: 9000 });
+        showError(`⚠ Calibration didn't finish. You can continue, but tracking may be less accurate — run ${RECAL} when your room is quieter.`, { autoHideMs: 9000 });
       } else if (calResult.outcome === 'cancelled') {
-        showError('ℹ Calibration cancelled. Next action: tap Recalibrate in the top bar when you are ready.', { autoHideMs: 8000, tone: 'info' });
+        showError(`ℹ Calibration cancelled. Run ${RECAL} when you are ready.`, { autoHideMs: 8000, tone: 'info' });
       } else if (calResult.outcome === 'partial') {
-        showError('ℹ Calibration partially completed. Next action: tap Recalibrate to finish vowel tuning for better accuracy.', { autoHideMs: 9000, tone: 'info' });
+        showError('ℹ Room calibrated; the voice check didn\'t hear a steady vowel. If the ball doesn\'t react to your voice, check the microphone in Settings ⚙.', { autoHideMs: 9000, tone: 'info' });
       } else if (calResult.outcome === 'skipped') {
-        showError('ℹ Calibration skipped. Next action: tap Recalibrate in the top bar for more stable tracking.', { autoHideMs: 8000, tone: 'info' });
+        showError(`ℹ Calibration skipped. For steadier tracking, run ${RECAL}.`, { autoHideMs: 8000, tone: 'info' });
       }
     };
 
@@ -5885,6 +6002,7 @@ export class VoxBallGame {
 
     // Audio file upload handling
     const audioUploadInput = document.getElementById('audioUploadInput');
+    document.getElementById('audioUploadBtn')?.addEventListener('click', () => audioUploadInput?.click());
     let selectedAudioFile = null;
 
     audioUploadInput?.addEventListener('change', (e) => {
@@ -5899,6 +6017,8 @@ export class VoxBallGame {
         }
       }
     });
+
+    attachScrollCue(document.querySelector('.hud-secondary'));
 
     // Show/hide HUD secondary controls (hidden on main menu, visible during play)
     const setHudSettingsVisible = (visible) => {
@@ -6101,9 +6221,6 @@ export class VoxBallGame {
               document.createElement('br'),
               'Click the lock/camera icon in your address bar → Allow microphone → then try again.'
             );
-            msg.appendChild(document.createTextNode('🎙 Microphone permission denied.'));
-            msg.appendChild(document.createElement('br'));
-            msg.appendChild(document.createTextNode('Click the lock/camera icon in your address bar → Allow microphone → then try again.'));
           }
         } else if (result.error === 'NotFoundError') {
           msg = '🎙 No microphone detected. Please connect a microphone and try again.';
@@ -6160,8 +6277,12 @@ export class VoxBallGame {
       if (!result.audioElement && !this.hasCompletedCalibration) {
         let calResult = { outcome: 'incomplete', skipped: true, reason: 'timeout-guard' };
         try {
-          // Global guard so calibration can never stall session start.
-          calResult = await runCalibrationWithTimeout(this.calibrationWizard, this.analyzer);
+          // Global guard so a hung wizard can never stall session start. It is NOT a pacing
+          // limit: every wizard step already times out on its own, and a person reading the
+          // intro, retrying a noisy room check and holding the vowel takes well over the
+          // runner's 15 s default — which used to cancel calibrations mid-step and report
+          // "Calibration timed out" to someone who had done nothing wrong.
+          calResult = await runCalibrationWithTimeout(this.calibrationWizard, this.analyzer, CALIBRATION_HANG_GUARD_MS);
         } catch (err) {
           console.error('Calibration flow failed:', err);
           calResult = { outcome: 'incomplete', skipped: true, reason: 'wizard-exception' };
@@ -6273,6 +6394,7 @@ export class VoxBallGame {
       this.wakeLock.request();
       if (this.dafEnabled) this.startDAF();
       this.lastTime = performance.now();
+      this.analysisClock.reset();
       this.loop();
       } finally {
         this._isStarting = false;
@@ -6440,7 +6562,9 @@ export class VoxBallGame {
       }
       if (e.code === 'KeyR' && this.isRunning) {
         e.preventDefault();
-        recBtn.click();
+        // The visible top-bar Record button. (This used to click the legacy #recBtn,
+        // which rendered at opacity 0 — see the note on it in index.html.)
+        document.getElementById('voiceRecBtn')?.click();
       }
       if (e.code === 'Escape') {
         // Close metric popup first if open
@@ -6669,6 +6793,9 @@ export class VoxBallGame {
       this._practiceRecordToggle();
     });
     document.getElementById('practiceSkipBtn')?.addEventListener('click', () => this._practiceSkip());
+    for (const btn of document.querySelectorAll('#practiceGoalChoice [data-goal]')) {
+      btn.addEventListener('click', () => this._practiceChooseGoal(btn.dataset.goal));
+    }
     document.getElementById('practiceExitBtn')?.addEventListener('click', () => this.endPractice(false));
     document.getElementById('practiceRetryBtn')?.addEventListener('click', () => this._practiceRetry());
     document.getElementById('practiceNextBtn')?.addEventListener('click', () => this._practiceNext());
@@ -6821,18 +6948,15 @@ export class VoxBallGame {
         calibrationReadiness.classList.toggle('ready', ready);
       }
       if (recalibrateBtn) {
+        // The visible text is the accessible name (a different aria-label failed WCAG 2.5.3).
         recalibrateBtn.textContent = ready ? 'Recalibrate microphone' : 'Start session to recalibrate';
-        recalibrateBtn.setAttribute('aria-label', ready
-          ? 'Run microphone calibration again'
-          : 'Start a session before running microphone calibration');
+        recalibrateBtn.removeAttribute('aria-label');
       }
       if (guidedResonanceBtn) {
         guidedResonanceBtn.textContent = ready
           ? '🎚 Guided resonance setup'
           : '🎚 Start session to calibrate resonance';
-        guidedResonanceBtn.setAttribute('aria-label', ready
-          ? 'Run guided resonance setup'
-          : 'Start a session before running guided resonance setup');
+        guidedResonanceBtn.removeAttribute('aria-label');
       }
     };
 
@@ -7658,8 +7782,8 @@ export class VoxBallGame {
     // While the calibration wizard is active it drives analyzer.update() from its
     // own loops — skip the main-loop update so frame time isn't counted twice
     // (double-driving corrupts calibration timers and every EMA-smoothed metric).
-    if (!this.calibrationWizard?.isWizardLoopActive) {
-      this.analyzer.update(dt);
+    if (!this.calibrationWizard?.isWizardLoopActive && !this.analyzer.capture) {
+      if (this.analysisClock.advance(dt)) this.analyzer.update(dt);
     }
 
     // The worklet owns capture independently of the visibility of the canvas.
@@ -7739,9 +7863,9 @@ export class VoxBallGame {
     // Guided onboarding overlay for first 30 seconds
     const guidedElapsed = (performance.now() - this.guidedStartTs) / 1000;
     if (this.isRunning && this.guidedStartTs > 0 && !this.guidedDismissed && guidedElapsed < this.guidedDurationSec) {
-      const hasVoice = this.analyzer.metrics.energy > 0.05 || this.analyzer.lastPitch > 0;
+      const hasVoice = this.analyzer.metrics.energy > 0.05 || this.analyzer.currentPitch > 0;
       this.guidedChecklist.voiceDetected = this.guidedChecklist.voiceDetected || hasVoice;
-      if (this.analyzer.pitchConfidence > 0.65 && this.analyzer.lastPitch > 0) {
+      if (this.analyzer.pitchConfidence > 0.65 && this.analyzer.currentPitch > 0) {
         this.guidedPitchStable += dt;
       } else {
         this.guidedPitchStable = Math.max(0, this.guidedPitchStable - dt * 0.5);
@@ -7750,10 +7874,20 @@ export class VoxBallGame {
       this.guidedChecklist.roomReady = this.guidedChecklist.roomReady || this.analyzer.isCalibrated;
 
       const ctx = this.ctx;
+      const secsLeft = Math.max(0, Math.ceil(this.guidedDurationSec - guidedElapsed));
+      const rows = [
+        ['Room calibrated', 'Room', this.guidedChecklist.roomReady],
+        ['Voice detected', 'Voice', this.guidedChecklist.voiceDetected],
+        ['Pitch lock stable', 'Pitch lock', this.guidedChecklist.pitchLocked],
+      ];
+      const allDone = rows.every((row) => row[2]);
+      // A short canvas (a phone held sideways: ~240 px of game area) gets a one-line strip
+      // at the top instead of the 120 px card, which covered half the view and the ball.
+      const compact = this.height < 320;
       const x = 16;
-      const y = 68;
-      const w = Math.min(360, this.width - 32);
-      const h = 120;
+      const y = compact ? 8 : 68;
+      const w = Math.min(compact ? 420 : 360, this.width - 32);
+      const h = compact ? 32 : 120;
       const left = Math.max(8, Math.min(x, this.width - w - 8));
       ctx.save();
       ctx.fillStyle = 'rgba(9, 12, 22, 0.72)';
@@ -7766,8 +7900,10 @@ export class VoxBallGame {
 
       const closeSize = 18;
       const closeX = left + w - closeSize - 8;
-      const closeY = y + 8;
-      this.guidedCloseHitbox = { x: closeX, y: closeY, w: closeSize, h: closeSize };
+      const closeY = y + (compact ? (h - closeSize) / 2 : 8);
+      // The drawn box stays 18 px; the tap target around it is 34 px (WCAG 2.5.8 asks 24).
+      const pad = 8;
+      this.guidedCloseHitbox = { x: closeX - pad, y: closeY - pad, w: closeSize + pad * 2, h: closeSize + pad * 2 };
 
       ctx.fillStyle = 'rgba(255,255,255,0.14)';
       ctx.beginPath();
@@ -7778,24 +7914,38 @@ export class VoxBallGame {
       ctx.textAlign = 'center';
       ctx.fillText('✕', closeX + closeSize * 0.5, closeY + 13);
 
-      const secsLeft = Math.max(0, Math.ceil(this.guidedDurationSec - guidedElapsed));
       ctx.textAlign = 'left';
-      ctx.fillStyle = '#e8e6f0';
-      ctx.font = '600 14px "Outfit", sans-serif';
-      ctx.fillText(`Quick setup guide · ${secsLeft}s`, left + 12, y + 22);
-      ctx.font = '500 12px "Outfit", sans-serif';
-      const rows = [
-        ['Room calibrated', this.guidedChecklist.roomReady],
-        ['Voice detected', this.guidedChecklist.voiceDetected],
-        ['Pitch lock stable', this.guidedChecklist.pitchLocked],
-      ];
-      rows.forEach((row, i) => {
-        ctx.fillStyle = row[1] ? '#6bcb77' : 'rgba(255,255,255,0.55)';
-        ctx.fillText(`${row[1] ? '✅' : '⬜'} ${row[0]}`, left + 14, y + 48 + i * 22);
-      });
-      if (this.guidedChecklist.roomReady && this.guidedChecklist.voiceDetected && this.guidedChecklist.pitchLocked) {
-        ctx.fillStyle = this.colorblindMode ? '#56B4E9' : '#4d96ff';
-        ctx.fillText('Great! You are fully tracked.', left + 14, y + 112);
+      if (compact) {
+        ctx.font = '600 12px "Outfit", sans-serif';
+        ctx.fillStyle = '#e8e6f0';
+        const head = `Setup · ${secsLeft}s`;
+        ctx.fillText(head, left + 12, y + 20);
+        let cx = left + 12 + ctx.measureText(head).width + 12;
+        ctx.font = '500 12px "Outfit", sans-serif';
+        if (allDone) {
+          ctx.fillStyle = this.colorblindMode ? '#56B4E9' : '#4d96ff';
+          ctx.fillText('Great! You are fully tracked.', cx, y + 20);
+        } else {
+          for (const [, short, done] of rows) {
+            const label = `${done ? '✅' : '⬜'} ${short}`;
+            ctx.fillStyle = done ? '#6bcb77' : 'rgba(255,255,255,0.55)';
+            ctx.fillText(label, cx, y + 20);
+            cx += ctx.measureText(label).width + 10;
+          }
+        }
+      } else {
+        ctx.fillStyle = '#e8e6f0';
+        ctx.font = '600 14px "Outfit", sans-serif';
+        ctx.fillText(`Quick setup guide · ${secsLeft}s`, left + 12, y + 22);
+        ctx.font = '500 12px "Outfit", sans-serif';
+        rows.forEach(([label, , done], i) => {
+          ctx.fillStyle = done ? '#6bcb77' : 'rgba(255,255,255,0.55)';
+          ctx.fillText(`${done ? '✅' : '⬜'} ${label}`, left + 14, y + 48 + i * 22);
+        });
+        if (allDone) {
+          ctx.fillStyle = this.colorblindMode ? '#56B4E9' : '#4d96ff';
+          ctx.fillText('Great! You are fully tracked.', left + 14, y + 112);
+        }
       }
       ctx.restore();
     } else {
@@ -8740,6 +8890,16 @@ export class VoxBallGame {
     }
     grid.append(gridFrag);
 
+    // A session in which no voice was heard gets a reason and a next step, not a card of dashes.
+    const note = document.getElementById('summaryNote');
+    if (note) {
+      const heardVoice = sess.pitchCount > 0;
+      note.hidden = heardVoice;
+      note.textContent = heardVoice ? '' : (this.analyzer?.noiseCalibrationSpeechSuspected
+        ? 'No voice was picked up this session. The room check heard talking, so the noise floor may be set above your voice — run Settings ⚙ → Recalibrate in a quiet moment.'
+        : 'No voice was picked up this session. Check that the right microphone is selected in Settings ⚙, then try Settings ⚙ → Recalibrate in a quiet moment.');
+    }
+
     // Render prosody sparkline
     const history = sess.prosodyHistory;
     if (history.length > 2) {
@@ -9059,7 +9219,7 @@ export class VoxBallGame {
     // only updates in gender color mode), so map tinting works in every mode and matches
     // the background field, which is painted with the same function.
     if (t - this._voiceMapLastPush >= 0.1 &&
-        a.lastPitch > 0 && a.smoothPitchHz > 0 && a.pitchConfidence > 0.35 &&
+        a.currentPitch > 0 && a.smoothPitchHz > 0 && a.pitchConfidence > 0.35 &&
         a.resonancePresent && a.formantConfidence > 0.2 && m.energy > 0.05) {
       this._voiceMapPoints.push({
         t,
@@ -9282,7 +9442,7 @@ export class VoxBallGame {
     }
 
     // Vowel scatter plot: collect F1/F2 points during voiced speech
-    if (m.energy > 0.05 && this.analyzer.formantConfidence > 0.25 && this.analyzer.lastPitch > 0) {
+    if (m.energy > 0.05 && this.analyzer.formantConfidence > 0.25 && this.analyzer.currentPitch > 0) {
       const f1 = this.analyzer.smoothF1;
       const f2 = this.analyzer.smoothF2;
       this._vowelPlotPoints.push({ x: f2, y: f1 });
