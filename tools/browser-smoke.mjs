@@ -206,6 +206,18 @@ try {
   // "Navigation timeout of 30000 ms exceeded", and networkidle counts requests (other origins,
   // the service worker) that the page's own Performance API does not show.
   const inFlight = new Map();
+  // Keep the smoke test hermetic: requests to other origins (Google Fonts) are aborted, and the
+  // app falls back to system fonts. Firefox's WebDriver BiDi never reported the Outfit .woff2
+  // requests as finished, so with three of them open every networkidle2 reload timed out in CI
+  // (3 open > the 2 that networkidle2 allows) — and whether it hung depended on how much text in
+  // that font happened to be on screen, not on anything this test checks.
+  const appOrigin = new URL(baseUrl).origin;
+  await page.setRequestInterception(true);
+  page.on('request', (req) => {
+    const url = req.url();
+    if (/^https?:/.test(url) && new URL(url).origin !== appOrigin) req.abort().catch(() => {});
+    else req.continue().catch(() => {});
+  });
   page.on('request', (req) => inFlight.set(req, Date.now()));
   page.on('requestfinished', (req) => inFlight.delete(req));
   page.on('requestfailed', (req) => inFlight.delete(req));
