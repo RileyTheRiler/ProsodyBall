@@ -563,6 +563,35 @@ export function noiseCalibrationKeepMask(rms, { k = 6, minRelScale = 0.1, minAbs
   return xs.map((x) => x <= limit);
 }
 
+/**
+ * Did a room-check window have someone talking in it?
+ *
+ * `rms` is the per-frame RMS of the window and `voiced` the matching per-frame "a pitch was
+ * found" flags. Speech needs both: a share of pitched frames (room noise — fans, traffic, hiss —
+ * is almost never pitched) AND a level that moves (speech rises and falls with syllables; mains
+ * hum is pitched on every frame but steady). Measured on the Rainbow Passage at 60 frames/s with
+ * a 4096-sample window: every 1 s stretch of reading had 28–55 % pitched frames and an RMS
+ * coefficient of variation of 0.17–1.1; synthetic fan noise had 0 % pitched and CV ≤ 0.04;
+ * 60 Hz hum had 100 % pitched and CV ≈ 0. Very quiet windows are never flagged: talking that
+ * faint cannot lift the noise floor far enough to matter.
+ */
+export function roomCheckLooksLikeSpeech(rms, voiced, { minVoicedFraction = 0.2, minCv = 0.1, minMeanRms = 0.004, minFrames = 10 } = {}) {
+  const r = Array.isArray(rms) ? rms : Array.from(rms || []);
+  const v = Array.isArray(voiced) ? voiced : Array.from(voiced || []);
+  const n = r.length;
+  if (n < minFrames) return false;
+  let sum = 0, sq = 0, pitched = 0;
+  for (let i = 0; i < n; i++) {
+    sum += r[i];
+    sq += r[i] * r[i];
+    if (v[i]) pitched++;
+  }
+  const mean = sum / n;
+  if (!(mean >= minMeanRms)) return false;
+  const cv = Math.sqrt(Math.max(0, sq / n - mean * mean)) / mean;
+  return pitched / n >= minVoicedFraction && cv >= minCv;
+}
+
 export function semitoneSpread(hzValues, { outlierSt = 9 } = {}) {
   const hz = (Array.isArray(hzValues) ? hzValues : Array.from(hzValues || [])).filter((v) => v > 0);
   if (hz.length < 2) return 0;

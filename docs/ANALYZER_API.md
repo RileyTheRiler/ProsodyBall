@@ -47,6 +47,17 @@ estimate). See `docs/DSP_CONTRACT.md` for the canonical feature-packet definitio
   `AnalysisClock` (`analysis-clock.js`) rather than once per display frame: every per-frame
   rate, decay and frame-count window in the analyzer is tuned at 60 updates per second.
 
+## Room check (noise calibration)
+
+- The first ~1 s of `update()` calls after `resetCalibration()` measure the room; then
+  `isCalibrated` turns on and `noiseFloor` is set from those frames (loud outliers such as a
+  cough are dropped first).
+- `noiseCalibrationSpeechSuspected` is `true` when that second looked like someone talking
+  (enough pitched frames and a level that moves; see `roomCheckLooksLikeSpeech` in
+  `dsp-utils.js`). A voice measured as the room becomes the noise floor and hides quieter
+  speech for the whole session, so the wizard offers to listen again and the app says so in
+  its calibration message and on an empty session summary. `resetCalibration()` clears it.
+
 ## UI integration rules
 
 - UI/game logic should read metrics only through `analyzer.metrics`.

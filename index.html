@@ -970,6 +970,24 @@
       display: flex;
     }
 
+    .summary-note {
+      max-width: 400px;
+      width: 100%;
+      margin: 0 0 14px;
+      padding: 10px 14px;
+      border-radius: 10px;
+      background: rgba(255, 200, 87, 0.08);
+      border: 1px solid rgba(255, 200, 87, 0.25);
+      color: var(--text-primary, #eceaf4);
+      font-size: 0.88rem;
+      line-height: 1.45;
+      text-align: center;
+    }
+
+    .summary-note[hidden] {
+      display: none;
+    }
+
     .summary-title {
       font-size: 1.5rem;
       font-weight: 800;
@@ -3788,6 +3806,48 @@
       flex-shrink: 0;
     }
 
+    .practice-score-box {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      flex-shrink: 0;
+    }
+
+    .practice-score-label {
+      font-size: 0.62rem;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      white-space: nowrap;
+    }
+
+    .practice-goal {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+
+    .practice-goal[hidden] {
+      display: none;
+    }
+
+    .practice-goal-btn {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 12px;
+      width: 100%;
+      padding: 12px 16px;
+      font-size: 0.95rem;
+    }
+
+    .practice-goal-btn span {
+      font-size: 0.75rem;
+      color: var(--text-muted);
+    }
+
     .practice-score.good { color: #7dd87d; }
     .practice-score.ok { color: #e8c96b; }
     .practice-score.low { color: #e88a8a; }
@@ -5045,7 +5105,7 @@
         <div class="overlay-subtitle">Speak to control the ball, then press Start.</div>
 
         <div class="menu-right">
-          <div class="mode-detail-panel" id="ballDetails">
+          <div class="mode-detail-panel show" id="ballDetails">
                 <div class="detail-header">
                   <div class="detail-title">⚽ Vox Ball</div>
                   <div class="detail-blurb">Control a bouncing ball with your voice. Pitch variance controls bounce height, vowels grow the ball and leave trails, and crisp consonants sparkle.</div>
@@ -5069,13 +5129,19 @@
               <div class="mic-note">Requires microphone access · All processing is local</div>
             </div>
             <div class="iframe-notice" id="iframeNotice"></div>
-            <div class="perf-panel" id="perfPanel"></div>
+          </div>
+
+          <!-- Siblings of #welcomeOverlay, not children: that overlay is faded out
+               (opacity 0, pointer-events none) for the whole session and after it,
+               so anything nested inside it is invisible and unclickable. -->
+          <div class="perf-panel" id="perfPanel"></div>
 
           <!-- Session summary overlay (shown on stop) -->
           <div class="summary-overlay" id="summaryOverlay">
             <div class="summary-title">Session Complete</div>
             <div class="summary-duration" id="summaryDuration">0:00</div>
             <div class="summary-grid" id="summaryGrid"></div>
+            <div class="summary-note" id="summaryNote" role="status" hidden></div>
             <div class="summary-stat wide" id="summaryProsodyWrap"
               style="max-width:400px;width:100%;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.06);border-radius:10px;padding:12px 14px">
               <div class="summary-stat-label" style="margin-top:0;margin-bottom:6px">Prosody Score Over Time</div>
@@ -5086,8 +5152,6 @@
               <button class="btn btn-start" id="summaryAgainBtn">🎙 Again</button>
             </div>
           </div>
-
-        </div>
 
       <div class="error-banner" id="errorBanner" role="alert"></div>
       <div id="statusLiveRegion" class="sr-only" aria-live="polite" aria-atomic="true"></div>
@@ -5223,6 +5287,10 @@
         <div class="practice-progress" id="practiceProgress">Phrase 1 of 6</div>
         <div class="practice-phrase" id="practicePhrase"></div>
         <div class="practice-hint" id="practiceHint">Press Record, read the phrase aloud, then press Done.</div>
+        <div class="practice-goal" id="practiceGoalChoice" hidden>
+          <button class="btn practice-goal-btn" type="button" data-goal="feminization">Lighter, brighter <span>feminization</span></button>
+          <button class="btn practice-goal-btn" type="button" data-goal="masculinization">Deeper, heavier <span>masculinization</span></button>
+        </div>
         <div class="practice-results" id="practiceResults" hidden></div>
       </div>
       <div class="practice-actions">

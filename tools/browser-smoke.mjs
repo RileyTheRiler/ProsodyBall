@@ -391,6 +391,35 @@ try {
       throw new Error(`global notification is not session-visible: ${JSON.stringify(notificationState)}`);
     }
 
+    // The end-of-session summary and the perf panel are shown while #welcomeOverlay is faded out
+    // (opacity 0, pointer-events none). Nested inside it they were invisible and unclickable:
+    // every session ended on a summary nobody could see. Check they are hit-testable.
+    const overlayState = await page.evaluate(() => {
+      document.getElementById('welcomeOverlay').classList.add('hidden');
+      const out = {};
+      for (const id of ['summaryOverlay', 'perfPanel']) {
+        const el = document.getElementById(id);
+        el.classList.add('show');
+        if (id === 'perfPanel') el.textContent = 'fps 60';
+        const r = el.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + Math.min(r.height / 2, 10));
+        out[id] = { insideWelcome: Boolean(el.closest('#welcomeOverlay')), hit: Boolean(hit && el.contains(hit)), opacity: getComputedStyle(el.parentElement).opacity };
+        el.classList.remove('show');
+      }
+      document.getElementById('welcomeOverlay').classList.remove('hidden');
+      const rules = document.getElementById('ballDetails');
+      out.rulesVisible = rules.getBoundingClientRect().height > 0;
+      return out;
+    });
+    for (const id of ['summaryOverlay', 'perfPanel']) {
+      if (overlayState[id].insideWelcome || !overlayState[id].hit) {
+        throw new Error(`${id} is not visible during/after a session: ${JSON.stringify(overlayState)}`);
+      }
+    }
+    if (!overlayState.rulesVisible) {
+      throw new Error('the welcome card does not show how the ball works (#ballDetails is hidden)');
+    }
+
     await page.click('#settingsBtn');
     await page.keyboard.down('Shift');
     await page.keyboard.press('Tab');
