@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer';
 
@@ -21,6 +22,7 @@ const server = spawn(process.execPath, [serveCli, '.', '-l', String(port)], {
 });
 
 function killServer() {
+  if (server.exitCode !== null || server.signalCode !== null) return;
   try { process.kill(-server.pid, 'SIGTERM'); } catch { try { server.kill('SIGTERM'); } catch { /* gone */ } }
 }
 
@@ -244,6 +246,201 @@ async function checkMobileLayout(page, width, height) {
   await page.click('#vibCloseBtn');
 }
 
+async function installTestMicrophone(p) {
+  await p.click('body', { offset: { x: 1, y: 1 } });
+  await p.evaluate(async () => {
+    const ctx = new AudioContext();
+    await ctx.resume();
+    const source = ctx.createOscillator();
+    const gain = ctx.createGain();
+    gain.gain.value = 0;
+    source.connect(gain);
+    source.start();
+    source.frequency.value = 180;
+    window.testGain = gain;
+    window.testDevice = 'mic-a';
+    navigator.mediaDevices.getUserMedia = async () => {
+      const dest = ctx.createMediaStreamDestination();
+      gain.connect(dest);
+      const id = window.testDevice;
+      dest.stream.getAudioTracks()[0].getSettings = () => ({ deviceId: id });
+      return dest.stream;
+    };
+  });
+}
+
+// Exercise the real session buttons and audio graph without requiring mic access.
+async function checkSessionTransitions(browser) {
+  const p = await browser.newPage();
+  try {
+    await p.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+    await installTestMicrophone(p);
+    const click = id => p.evaluate(key => document.getElementById(key).click(), id);
+    const running = () => p.waitForFunction(() => window.voxGame.isRunning, { timeout: 8000 });
+    // Denied and missing inputs must leave startup retryable on this same page.
+    for (const [name, message] of [['NotAllowedError', 'permission denied'], ['NotFoundError', 'No microphone detected']]) {
+      await p.evaluate(error => {
+        const mic = navigator.mediaDevices.getUserMedia;
+        navigator.mediaDevices.getUserMedia = async () => {
+          navigator.mediaDevices.getUserMedia = mic;
+          throw new DOMException(error, error);
+        };
+      }, name);
+      await click('playBtn');
+      await p.waitForFunction(expected => {
+        const game = window.voxGame;
+        return !game._isStarting && !game.isRunning && !game.analyzer.audioCtx &&
+          document.querySelector('#errorBanner.show')?.textContent.includes(expected);
+      }, { timeout: 5000 }, message);
+    }
+    await click('playBtn');
+    await p.waitForSelector('#calibrationOverlay.show');
+    await click('calNextBtn');
+    await p.waitForFunction(() => window.voxGame.analyzer.noiseSpectralProfile &&
+      window.voxGame.analyzer.isCalibrated && document.getElementById('calSkipBtn').style.display !== 'none',
+      { timeout: 8000 });
+    await click('calSkipBtn');
+    await running();
+    await click('practiceBtn');
+    await p.evaluate(() => {
+      const game = window.voxGame;
+      game._voiceMapPoints.push({ hz: 180, res: 0.5, w: 1 });
+      game.syllableTimes = [performance.now() / 1000];
+    });
+    await click('homeBtn');
+    await p.waitForFunction(() => !window.voxGame.isRunning);
+    await click('playBtn');
+    await running();
+    const failures = await p.evaluate(() => {
+      const game = window.voxGame;
+      const errors = [];
+      if (!game.analyzer.noiseSpectralProfile) errors.push('Home lost measured profile');
+      if (game.practice.active || document.getElementById('practicePanel').classList.contains('show'))
+        errors.push('Practice remained open');
+      if (game._voiceMapPoints.length || game.syllableTimes.length) errors.push('session history leaked');
+      game.analyzer.noiseCalibrationSpeechSuspected = true;
+      game.session.duration = 5;
+      document.getElementById('startBtn').click();
+      return errors;
+    });
+    await p.waitForSelector('#summaryOverlay.show');
+    if (!await p.$eval('#summaryNote', el => el.textContent.includes('heard talking')))
+      failures.push('lost calibration warning');
+    if (failures.length) throw new Error(failures.join(', '));
+    await p.evaluate(() => { window.testDevice = 'mic-b'; });
+    await click('summaryAgainBtn');
+    await p.waitForSelector('#calibrationOverlay.show', { timeout: 5000 });
+    await p.keyboard.press('Escape');
+    await running();
+    await click('recalibrateBtn');
+    await p.waitForSelector('#calibrationOverlay.show');
+    await p.keyboard.press('Escape');
+    await p.waitForFunction(() => {
+      const a = window.voxGame.analyzer;
+      return !a.waitingForRoomCheck && a.isCalibrated && a.captureStats.frames > 0;
+    }, { timeout: 5000 });
+
+    // Stop Ball must flush and score a real MediaRecorder take even without Done.
+    await click('practiceBtn');
+    await p.evaluate(() => {
+      if (window.voxGame.practice.stage === 'goal') {
+        document.querySelector('#practiceGoalChoice [data-goal="masculinization"]').click();
+      }
+      window.testGain.gain.value = 0.12;
+    });
+    await p.evaluate(() => {
+      const select = document.getElementById('avgWindowSelect');
+      select.value = '0';
+      select.dispatchEvent(new Event('change'));
+    });
+    const pitched = () => p.waitForFunction(() => window.voxGame.analyzer.currentPitch > 0 &&
+      Math.abs(parseInt(document.getElementById('valPitch').textContent) - 180) < 3, { timeout: 5000 });
+    await pitched();
+    await p.evaluate(() => { window.testGain.gain.value = 0; });
+    await p.waitForFunction(() => window.voxGame.analyzer.currentPitch === 0 &&
+      document.getElementById('valPitch').textContent === '— Hz', { timeout: 3000 });
+    await p.evaluate(() => { window.testGain.gain.value = 0.12; });
+    await pitched();
+    await click('practiceRecordBtn');
+    await p.waitForFunction(() => window.voxGame._recordingAttempt?.metricSamples
+      .filter(sample => sample.voiced).length >= 20, { timeout: 5000 });
+    await click('startBtn');
+    await p.waitForFunction(() => !window.voxGame.isRunning, { timeout: 8000 });
+    const saved = await p.evaluate(() => {
+      const game = window.voxGame;
+      const clip = game.recordings[0];
+      return game.recordings.length === 1 && clip.blob.size > 0 && clip.label?.includes(clip.phrase)
+        && Number.isFinite(clip.phraseScore?.score) && !game.practice.active && !game.isRecording;
+    });
+    if (!saved) throw new Error('Stop Ball failed to save and score the Practice recording');
+    await p.reload({ waitUntil: 'domcontentloaded' });
+    const restored = await p.evaluate(() => window.voxGame.goalMode === 'masculinization' &&
+      document.getElementById('goalModeSelect').value === 'masculinization' && !window.voxGame.recordings.length);
+    if (!restored) throw new Error('Reload lost the Practice goal or retained a session clip');
+  } finally {
+    await p.close();
+  }
+}
+
+// Run last. Stop the origin itself so neither browser can silently use the network.
+async function checkOfflinePractice(browser) {
+  const p = await browser.newPage();
+  try {
+    await p.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+    await p.waitForFunction(() => !!navigator.serviceWorker?.controller, { timeout: 10000 });
+    const stopped = once(server, 'exit');
+    killServer();
+    await stopped;
+    if (await fetch(baseUrl).then(() => true, () => false)) throw new Error('Smoke origin still online');
+    await p.reload({ waitUntil: 'domcontentloaded' });
+    await p.waitForFunction(() => !!window.voxGame, { timeout: 5000 });
+    await installTestMicrophone(p);
+    const click = id => p.evaluate(key => document.getElementById(key).click(), id);
+    await click('playBtn');
+    await p.waitForSelector('#calibrationOverlay.show', { timeout: 8000 });
+    await click('calSkipBtn');
+    await p.waitForFunction(() => window.voxGame.isRunning);
+    await click('practiceBtn');
+    await p.evaluate(() => {
+      if (window.voxGame.practice.stage === 'goal') {
+        document.querySelector('#practiceGoalChoice [data-goal="feminization"]').click();
+      }
+      window.testGain.gain.value = 0.12;
+    });
+    await p.waitForFunction(() => window.voxGame.analyzer.captureStats.mode === 'sample-clock' &&
+      window.voxGame.session.pitchCount > 5, { timeout: 5000 });
+    const take = async () => {
+      await click('practiceRecordBtn');
+      await p.waitForFunction(() => window.voxGame._recordingAttempt?.metricSamples
+        .filter(sample => sample.voiced).length >= 20, { timeout: 5000 });
+      await click('practiceRecordBtn');
+      await p.waitForFunction(() => window.voxGame.practice.stage === 'results', { timeout: 8000 });
+    };
+    await take();
+    await click('practiceRetryBtn');
+    await take();
+    const reviewed = await p.evaluate(() => {
+      const game = window.voxGame;
+      const retry = game.recordings[1];
+      game.deleteRecording(0);
+      document.getElementById('practicePlayBtn').click();
+      const played = game.currentPlayback?.recordingId === retry.id;
+      game.clearAllRecordings();
+      return played && !game.currentPlayback && game.practice.stage === 'prompt' &&
+        document.getElementById('practiceResults').hidden;
+    });
+    if (!reviewed) throw new Error('Offline retry playback or clip cleanup failed');
+    await p.waitForFunction(() => window.voxGame.session.duration > 3);
+    await click('startBtn');
+    await p.waitForSelector('#summaryOverlay.show');
+    await click('summaryBackBtn');
+    await p.waitForSelector('#welcomeOverlay:not(.hidden)');
+    console.log('Offline reload, worklet, Practice retry, playback, cleanup and Menu passed');
+  } finally {
+    await p.close();
+  }
+}
+
 // Wait until the server actually accepts requests instead of a fixed sleep —
 // a cold `npx serve` regularly takes longer than 2s in CI.
 const deadline = Date.now() + 30000;
@@ -268,6 +465,7 @@ try {
     : { headless: 'new', args: ['--no-sandbox', '--disable-setuid-sandbox'] };
 
   browser = await puppeteer.launch(launchArgs);
+  await checkSessionTransitions(browser);
   const page = await browser.newPage();
 
   page.on('console', msg => console.log('PAGE LOG:', msg.text()));
@@ -697,6 +895,7 @@ try {
   }
   console.log('Storage blocked:', blocked);
   await blockedPage.close();
+  await checkOfflinePractice(browser);
 
   console.log(`[smoke:${browserName}] PASS`);
 } catch (err) {

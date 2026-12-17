@@ -721,6 +721,15 @@ export class VoiceAnalyzer {
     this.capture?.close();
     this.capture = null;
     this.roomCheckStart = 0;
+    this.waitingForRoomCheck = false;
+    this.smoothEnergy = 0;
+    this.hfEnergyWindow = [];
+    this.voiceBandNoisePow = 0;
+    this.snrDb = this.snrDbSmoothed = 20;
+    this.snrConfidence = 1;
+    this.snrTier = 'green';
+    this.syllableThreshold = 0.015;
+    this.sustainedThreshold = this.defaultSustainedThreshold;
     this.lastPitch = 0;
     this.lastSyllableTime = 0;
 
@@ -3834,14 +3843,10 @@ export class VoxBallGame {
     this.recordingStartTime = 0;
     this.currentPlayback = null;
     this.currentSpeech = null; // in-flight SpeechSynthesisUtterance for the practice results "Hear feedback" button
-    this._pendingClipLabel = null; // label attached to the next saved clip (set by practice flow)
-    this._pendingPhrase = null;    // known phrase text for the next saved clip → word-by-word analysis
-    this._pendingPhraseDef = null; // PRACTICE_PHRASES entry for the next saved clip → coaching scores
     this._recTickSec = 1 / RECORDING_LIMITS.metricSamplesPerSecond;
 
     // Guided phrase practice flow state; stage: 'prompt' (read & record) | 'results' (review take)
-    // takeIndex points at the recording shown in the results stage.
-    this.practice = { active: false, index: 0, stage: 'prompt', takeIndex: -1 };
+    this.practice = { active: false, index: 0, stage: 'prompt', takeId: null };
 
     // Procedural infinite terrain — layered sine waves, no finite array
     this.terrainLayers = [];
@@ -3944,6 +3949,7 @@ export class VoxBallGame {
       // would survive a recalibration, tagged with the metric version that produced it, kept
       // for the cross-session comparison this app does not yet persist.
       resonanceSum: 0,
+      resonanceWeight: 0,
       resonanceCount: 0,
       absoluteSum: 0,
       absoluteCount: 0,
@@ -3988,7 +3994,7 @@ export class VoxBallGame {
     this.calibrationWizard = new CalibrationWizard({ focusManager: this.dialogManager });
     this.bulbController = new BulbController({ swatchId: 'bulbSimSwatch', statusId: 'bulbStatus' });
     this.necklaceController = new NecklaceController({ onStatus: (s) => this._onNecklaceStatus(s) });
-    this.hasCompletedCalibration = false;
+    this._skippedRoomKey = null;
     this._roomCalibration = null; // { key, snap }: the last measured room, per input
     this.guidedStartTs = 0;
     this.guidedDurationSec = 5;
@@ -4068,9 +4074,8 @@ export class VoxBallGame {
     // there is something to show.
     //
     // Two rules make this honest rather than a cover-up:
-    //   - The NUMBER blanks immediately. `_pushAvgSamples` stops feeding the windowed average
-    //     on the first suppressed frame, so the HUD readout goes to "—" with no ramp at all.
-    //     Nothing numeric is ever shown stale.
+    //   - Live numbers blank on a missing measurement. Timed averages retain valid
+    //     readings only for the selected window.
     //   - The RING cross-fades, over a ramp SHORTER THAN THE SHORTEST MEASURED DECLINE, so
     //     every real one completes the transition. For at most RESONANCE_FADE_OUT_SEC the ring
     //     is still partly where the last reading put it. That is stated rather than hidden: it
@@ -4093,8 +4098,9 @@ export class VoxBallGame {
     this._avgRefreshSecs = 0.6;       // throttle: only recompute the displayed number this often
     this._avgBuffers = { pitch: [], resonance: [], attack: [], weight: [] };
     this._avgCache = {};              // last computed summary per metric (or null)
-    this._avgLastRefresh = 0;         // performance.now()/1000 of last cache recompute
-    this._avgLastFrameId = -1;        // frame id of last Live-mode recompute (de-dupes per frame)
+    this._avgLastRefresh = -Infinity;         // performance.now()/1000 of last cache recompute
+    this._avgFrame = 0;             // analysis sequence, independent of display refresh
+    this._avgLastFrameId = -1;
     // Per-metric display modes (mirrors the Resonance method selector the user likes)
     this.pitchDisplayMode = 'hz';     // 'hz' | 'note' | 'range'
     this.weightMode = 'combined';     // 'combined' | 'tilt' | 'h1h2'
@@ -4409,6 +4415,10 @@ export class VoxBallGame {
       startedAtMs,
       retainedBytes: capacity.bytes,
     });
+    // Done, Stop, Home, shortcuts and capture limits all finalize this same take.
+    attempt.phraseDef = this.practice?.active && this.practice.stage === 'prompt'
+      ? PRACTICE_PHRASES[this.practice.index] : null;
+    attempt.goalMode = this.goalMode;
     this._recordingAttempt = attempt;
     this._recordingLimitStopRequested = false;
     try {
@@ -4528,7 +4538,11 @@ export class VoxBallGame {
     this._recordingLimitStopRequested = true;
     queueMicrotask(async () => {
       if (!this._recordingAttempt?.accepts(token)) return;
-      await this.stopRecording();
+      const saved = await this.stopRecording();
+      if (!saved) {
+        this._notifyRecording('Recording stopped. No clip was saved.');
+        return;
+      }
       if (reason === 'gap') {
         this._notifyRecording('Capture was interrupted. Recording stopped at the gap. Check Clips before retrying.');
         return;
@@ -4556,9 +4570,9 @@ export class VoxBallGame {
   }
 
   stopRecording() {
-    if (!this.isRecording) return this._recordingFinalizePromise || Promise.resolve();
+    if (!this.isRecording) return this._recordingFinalizePromise || Promise.resolve(null);
     const attempt = this._recordingAttempt;
-    if (!attempt) return Promise.resolve();
+    if (!attempt) return Promise.resolve(null);
     const token = attempt.id;
     this.isRecording = false;
 
@@ -4572,7 +4586,7 @@ export class VoxBallGame {
 
     const finalizePromise = new Promise((resolve) => {
       let settled = false;
-      const settle = () => {
+      const settle = (clip = null) => {
         if (settled) return;
         settled = true;
         if (this._recStopTimer) clearTimeout(this._recStopTimer);
@@ -4587,12 +4601,11 @@ export class VoxBallGame {
         if (this._recordingAttempt === attempt) this._recordingAttempt = null;
         this._recordingLimitStopRequested = false;
         this._updateVoiceRecBtn();
-        resolve();
+        resolve(clip);
       };
 
       const abort = () => {
         attempt.clear();
-        this._clearPendingRecordingMetadata();
         settle();
       };
 
@@ -4607,10 +4620,9 @@ export class VoxBallGame {
           const metrics = summarizeClipMetrics(metricSamples);
           // Practice takes carry the known phrase → segment + align + per-word analysis,
           // then the coaching layer (phrase-coach.js) turns it into scores + a sparkline.
-          const phrase = this._pendingPhrase;
-          const phraseDef = this._pendingPhraseDef;
-          this._pendingPhrase = null;
-          this._pendingPhraseDef = null;
+          const { phraseDef, goalMode } = attempt;
+          const phrase = phraseDef?.text ?? null;
+          const label = phrase ? `Practice: “${phrase}”` : null;
           const phraseAnalysis = phrase
             ? summarizePhraseTake(metricSamples, phrase, {
                 tickSec: this._recTickSec,
@@ -4618,14 +4630,12 @@ export class VoxBallGame {
               })
             : null;
           const phraseScore = phraseDef && phraseAnalysis
-            ? scorePhraseTake(phraseAnalysis, phraseDef, { goalMode: this.goalMode })
+            ? scorePhraseTake(phraseAnalysis, phraseDef, { goalMode })
             : null;
           const contourSeries = phraseAnalysis && phraseAnalysis.overall
             ? buildContourSeries(metricSamples, { tickSec: this._recTickSec })
             : null;
           resources.metricSamples = [];
-          const label = this._pendingClipLabel;
-          this._pendingClipLabel = null;
 
           const duration = mimeType === 'audio/wav'
             ? resources.pcmChunks.reduce((n, chunk) => n + chunk.length, 0) / this._recSampleRate
@@ -4636,7 +4646,7 @@ export class VoxBallGame {
 
           // The Blob is the sole retained audio copy. Playback/export create short-lived
           // object URLs and release them when that consumer finishes.
-          this.recordings.push({
+          const clip = {
             id: `clip-${token}`,
             blob: audioBlob,
             duration,
@@ -4649,9 +4659,11 @@ export class VoxBallGame {
             phraseAnalysis,
             phraseScore,
             contourSeries,
-          });
+            goalMode,
+          };
+          this.recordings.push(clip);
           this.updateRecordingsUI();
-          settle();
+          settle(clip);
         } catch (e) {
           const msg = e && e.message ? e.message : String(e);
           console.error(`Recording save error (${e && e.name || 'Error'}): ${msg}`, e);
@@ -4720,15 +4732,8 @@ export class VoxBallGame {
     this._recordingAttempt = null;
     this._recordingFinalizePromise = null;
     this._recordingLimitStopRequested = false;
-    this._clearPendingRecordingMetadata();
     this._updateVoiceRecBtn();
     return reason;
-  }
-
-  _clearPendingRecordingMetadata() {
-    this._pendingClipLabel = null;
-    this._pendingPhrase = null;
-    this._pendingPhraseDef = null;
   }
 
   // DAF (Delayed Auditory Feedback) is a native Web Audio delay line living in
@@ -5075,43 +5080,30 @@ export class VoxBallGame {
     // Practice they choose the direction, instead of silently getting the default.
     this.practice.stage = VoxBallGame.hasChosenGoal() ? 'prompt' : 'goal';
     this.practice.notice = null;
-    this.practice.takeIndex = -1;
+    this.practice.takeId = null;
     this._renderPractice();
     document.getElementById('practicePanel')?.classList.add('show');
     document.getElementById('practiceBtn')?.setAttribute('aria-expanded', 'true');
   }
 
   async endPractice(openDrawer) {
-    if (this.isRecording) {
-      await this._practiceStopTake();
-    }
     this.practice.active = false;
+    this.practice.index = 0;
     this.practice.stage = 'prompt';
     this.practice.notice = null;
-    this.practice.takeIndex = -1;
+    this.practice.takeId = null;
     document.getElementById('practicePanel')?.classList.remove('show');
     document.getElementById('practiceBtn')?.setAttribute('aria-expanded', 'false');
+    this.stopSpeech();
+    if (this.isRecording && this._recordingAttempt?.phraseDef) await this.stopRecording();
     if (openDrawer && this.recordings.length > 0) {
       // Deferred: the click that ends practice is still bubbling, and the global
       // outside-click handler would immediately close the drawer we just opened.
-      setTimeout(() => {
+      this._pendingTimeouts.push(setTimeout(() => {
         document.getElementById('recordingsDrawer')?.classList.add('show');
         document.getElementById('recordingsBtn')?.setAttribute('aria-expanded', 'true');
-      }, 0);
+      }, 0));
     }
-  }
-
-  // Stop the current take and save it labeled with the phrase being practiced.
-  // _pendingPhrase carries the known phrase text into stopRecording, which runs the
-  // word-by-word analysis (.phraseAnalysis); _pendingPhraseDef carries the phrase's
-  // coaching definition, which adds scores + takeaway (.phraseScore).
-  async _practiceStopTake() {
-    const def = PRACTICE_PHRASES[this.practice.index];
-    this._pendingClipLabel = `Practice: “${def.text}”`;
-    this._pendingPhrase = def.text;
-    this._pendingPhraseDef = def;
-    await this.stopRecording();
-    this._updateVoiceRecBtn();
   }
 
   static hasChosenGoal() {
@@ -5134,16 +5126,15 @@ export class VoxBallGame {
   async _practiceRecordToggle() {
     if (!this.practice.active || this.practice.stage === 'goal') return;
     if (this.isRecording) {
-      await this._practiceStopTake();
-      const rec = this.recordings[this.recordings.length - 1];
-      const analysis = rec && rec.phrase === PRACTICE_PHRASES[this.practice.index].text ? rec.phraseAnalysis : null;
-      if (analysis && analysis.overall) {
+      const rec = await this.stopRecording();
+      if (!this.practice.active) return;
+      if (rec?.phraseAnalysis?.overall && rec.phrase === PRACTICE_PHRASES[this.practice.index].text) {
         this.practice.stage = 'results';
         this.practice.notice = null;
-        this.practice.takeIndex = this.recordings.length - 1;
+        this.practice.takeId = rec.id;
       } else {
-        // Silent / unusable take: stay on the prompt so the user can retry immediately.
-        this.practice.notice = 'No speech detected — try again.';
+        this.practice.notice = !rec ? 'Take could not be saved — try again.'
+          : rec.phrase ? 'No speech detected — try again.' : 'Clip saved. Press Record to start this phrase.';
       }
     } else {
       this.practice.notice = null;
@@ -5157,7 +5148,7 @@ export class VoxBallGame {
   _practiceRetry() {
     if (!this.practice.active) return;
     this.practice.stage = 'prompt';
-    this.practice.takeIndex = -1;
+    this.practice.takeId = null;
     this._renderPractice();
   }
 
@@ -5170,7 +5161,7 @@ export class VoxBallGame {
     }
     this.practice.index++;
     this.practice.stage = 'prompt';
-    this.practice.takeIndex = -1;
+    this.practice.takeId = null;
     this._renderPractice();
   }
 
@@ -5258,13 +5249,13 @@ export class VoxBallGame {
     return score >= 75 ? 'good' : score >= 50 ? 'ok' : 'low';
   }
 
-  // Render the take shown in the results stage (practice.takeIndex) into
+  // Render the take shown in the results stage (practice.takeId) into
   // #practiceResults: score + takeaway header, pitch-contour sparkline, word
   // cards (with coaching scores when available), overall chips, and the
   // segmentation caveat.
   _renderPracticeResults() {
     const box = document.getElementById('practiceResults');
-    const rec = this.recordings[this.practice.takeIndex];
+    const rec = this.recordings.find(clip => clip.id === this.practice.takeId);
     const analysis = rec?.phraseAnalysis;
     if (!box || !analysis) return;
     const scored = rec.phraseScore;
@@ -5454,12 +5445,14 @@ export class VoxBallGame {
       this.stopPlayback();
     }
     this.recordings.splice(index, 1);
+    if (this.practice?.takeId === recording.id) this._practiceRetry();
     this.updateRecordingsUI();
   }
 
   clearAllRecordings() {
     this.stopPlayback();
     this.recordings = [];
+    if (this.practice?.takeId) this._practiceRetry();
     this.updateRecordingsUI();
   }
 
@@ -6158,6 +6151,15 @@ export class VoxBallGame {
       if (phoneMicStatusEl) phoneMicStatusEl.style.display = 'none';
     };
 
+    const runRoomCheck = async () => {
+      try {
+        return await runCalibrationWithTimeout(this.calibrationWizard, this.analyzer, CALIBRATION_HANG_GUARD_MS);
+      } catch (err) {
+        console.error('Calibration flow failed:', err);
+        return { outcome: 'incomplete', skipped: true, reason: 'wizard-exception' };
+      }
+    };
+
     const startGame = async () => {
       if (this._isStarting) return; // prevent concurrent start/stop race
       this._isStarting = true;
@@ -6338,27 +6340,13 @@ export class VoxBallGame {
       }
       populateMicDevices();
 
-      // A later session on the same input starts with the room as it was last measured, instead
-      // of no room calibration at all (the wizard runs once per page). Recalibrate measures anew.
+      // A deliberate skip applies only to the same identifiable input.
       const roomKey = this.analyzer.roomCalibrationInputKey();
-      if (this.hasCompletedCalibration && roomKey && this._roomCalibration?.key === roomKey) {
+      const restored = roomKey && this._roomCalibration?.key === roomKey &&
         this.analyzer.restoreRoomCalibration(this._roomCalibration.snap);
-      }
-
-      if (!result.audioElement && !this.hasCompletedCalibration) {
-        let calResult = { outcome: 'incomplete', skipped: true, reason: 'timeout-guard' };
-        try {
-          // Global guard so a hung wizard can never stall session start. It is NOT a pacing
-          // limit: every wizard step already times out on its own, and a person reading the
-          // intro, retrying a noisy room check and holding the vowel takes well over the
-          // runner's 15 s default — which used to cancel calibrations mid-step and report
-          // "Calibration timed out" to someone who had done nothing wrong.
-          calResult = await runCalibrationWithTimeout(this.calibrationWizard, this.analyzer, CALIBRATION_HANG_GUARD_MS);
-        } catch (err) {
-          console.error('Calibration flow failed:', err);
-          calResult = { outcome: 'incomplete', skipped: true, reason: 'wizard-exception' };
-        }
-        this.hasCompletedCalibration = true;
+      if (!result.audioElement && !restored && !(roomKey && roomKey === this._skippedRoomKey)) {
+        const calResult = await runRoomCheck();
+        this._skippedRoomKey = calResult.reason === 'user-skip' ? roomKey : null;
         showCalibrationOutcome(calResult);
       }
 
@@ -6374,6 +6362,16 @@ export class VoxBallGame {
       if (this.analyzer.roomContaminated) {
         showError('Noise interrupted the room check. Using a basic noise floor. Recalibrate in a quiet room.');
       }
+      this._voiceMapPoints.length = 0;
+      this._voiceMapStats = null;
+      this._voiceMapStatsAt = this._voiceMapLastPush = 0;
+      this._vowelPlotPoints.length = 0;
+      for (const history of Object.values(this._metricHistory)) history.length = 0;
+      this._resPresence = 0;
+      this._resDisplayValue = this._lastBulbResonance = null;
+      this.syllableTimes = [];
+      this._hadSyllableTrigger = false;
+      this.scrollSpeed = 120;
       this.scrollX = 0;
       this.cameraY = 0;
       this.targetCameraY = 0;
@@ -6385,7 +6383,7 @@ export class VoxBallGame {
       this.guidedCloseHitbox = null;
       this.guidedPitchStable = 0;
       this.guidedChecklist = {
-        roomReady: this.analyzer.isCalibrated,
+        roomReady: !!this.analyzer.noiseSpectralProfile,
         voiceDetected: false,
         pitchLocked: false,
       };
@@ -6408,7 +6406,7 @@ export class VoxBallGame {
       // the previous session's history.
       this._avgBuffers = { pitch: [], resonance: [], attack: [], weight: [] };
       this._avgCache = {};
-      this._avgLastRefresh = 0;
+      this._avgLastRefresh = -Infinity;
       this._avgLastFrameId = -1;
 
       // Initialize session stats
@@ -6419,6 +6417,7 @@ export class VoxBallGame {
       this.session.pitchMin = Infinity;
       this.session.pitchMax = 0;
       this.session.resonanceSum = 0;
+      this.session.resonanceWeight = 0;
       this.session.resonanceCount = 0;
       this.session.absoluteSum = 0;
       this.session.absoluteCount = 0;
@@ -6472,17 +6471,13 @@ export class VoxBallGame {
       }
     };
 
-    const stopGame = async () => {
+    const stopGame = async (showSummary = true) => {
       // Clear any pending timeouts from the game session
       for (const id of this._pendingTimeouts) clearTimeout(id);
       this._pendingTimeouts = [];
-      // Auto-stop recording if active — must await so recorder can
-      // flush its final chunk before we kill the mic stream
-      if (this.isRecording) {
-        recBtn.classList.remove('recording');
-        recBtn.querySelector('.rec-label').textContent = 'Rec';
-        await this.stopRecording();
-      }
+      // Flush the final chunk before releasing the microphone, including a pending Done.
+      if (this.isRecording || this._recordingFinalizePromise) await this.stopRecording();
+      if (this.practice.active) await this.endPractice(false);
       this.stopPlayback();
       this.stopDAF();
       document.getElementById('dafPanel')?.classList.remove('show');
@@ -6492,7 +6487,8 @@ export class VoxBallGame {
       // Keep this input's room calibration for the next session (stop() resets the analyzer).
       const roomSnap = this.analyzer.exportRoomCalibration();
       const roomKey = this.analyzer.roomCalibrationInputKey();
-      if (roomSnap && roomKey) this._roomCalibration = { key: roomKey, snap: roomSnap };
+      if (roomKey) this._roomCalibration = roomSnap ? { key: roomKey, snap: roomSnap } : null;
+      this.session.roomSpeechSuspected = this.analyzer.noiseCalibrationSpeechSuspected;
       this.analyzer.stop();
       cleanupPhoneMic();
       startBtn.textContent = '🎙 Start';
@@ -6521,13 +6517,13 @@ export class VoxBallGame {
       document.getElementById('recordingsBtn')?.setAttribute('aria-expanded', 'false');
 
       // Show session summary if session was meaningful (> 3 seconds)
-      if (this.session.duration > 3) {
+      if (showSummary && this.session.duration > 3) {
         this._showSessionSummary();
         this.drawIdleScene(); // animate behind semi-transparent summary
       } else {
         welcomeOverlay.classList.remove('hidden');
-      document.getElementById('app').classList.remove('playing');
-      setHudSettingsVisible(false);
+        document.getElementById('app').classList.remove('playing');
+        setHudSettingsVisible(false);
         this.drawIdleScene();
       }
     };
@@ -6543,51 +6539,11 @@ export class VoxBallGame {
       perfBtn.classList.toggle('active', this.perfMonitor.enabled);
     });
 
-    homeBtn?.addEventListener('click', async () => {
-      // If a game is running, stop it and go directly to menu
-      if (this.isRunning) {
-        if (this.isRecording) await this.stopRecording();
-        else if (this._recordingFinalizePromise) await this._recordingFinalizePromise;
-        this.stopPlayback();
-        this.stopDAF();
-        this.isRunning = false;
-        this.wakeLock.release();
-        this.analyzer.stop();
-        cleanupPhoneMic();
-        startBtn.textContent = '🎙 Start';
-        startBtn.classList.remove('active');
-        const recBtn = document.getElementById('recBtn');
-        if (recBtn) recBtn.classList.remove('visible');
-
-        document.getElementById('sessionTimer').classList.remove('active');
-        for (const rule of this.vibration.rules) { rule.tripped = false; }
-        this.vibration.flashAlpha = 0;
-        if (this._renderVibRules) this._renderVibRules();
-        if (this._gameArea) this._gameArea.classList.remove('vib-shake');
-      }
-
-      // Show the menu directly
-      welcomeOverlay.classList.remove('hidden');
-      document.getElementById('app').classList.remove('playing');
-      setHudSettingsVisible(false);
-      document.getElementById('summaryOverlay').classList.remove('show');
-
-      // Close all panels and reset aria-expanded
-      this.stopDAF();
-      toggleSettings(false);
-      document.getElementById('vibPanel')?.classList.remove('show');
-      document.getElementById('vibToggle')?.setAttribute('aria-expanded', 'false');
-      document.getElementById('helpTooltip')?.classList.remove('show');
-      document.getElementById('helpBtn')?.setAttribute('aria-expanded', 'false');
-      document.getElementById('recordingsDrawer')?.classList.remove('show');
-      document.getElementById('recordingsBtn')?.setAttribute('aria-expanded', 'false');
-      document.getElementById('dafPanel')?.classList.remove('show');
-      document.getElementById('dafBtn')?.setAttribute('aria-expanded', 'false');
-
-      this.drawIdleScene();
+    homeBtn?.addEventListener('click', () => {
+      if (this.isRunning) void stopGame(false);
+      else document.getElementById('summaryBackBtn')?.click();
     });
 
-    // Session summary buttons
     document.getElementById('summaryBackBtn')?.addEventListener('click', () => {
       document.getElementById('summaryOverlay').classList.remove('show');
       welcomeOverlay.classList.remove('hidden');
@@ -6827,7 +6783,7 @@ export class VoxBallGame {
     // cache recompute so the readout updates on the next frame instead of after the throttle.
     const bindReadoutSelect = (id, apply) => {
       const el = document.getElementById(id);
-      if (el) el.addEventListener('change', (e) => { apply(e.target.value); this._avgLastRefresh = 0; this._avgLastFrameId = -1; });
+      if (el) el.addEventListener('change', (e) => { apply(e.target.value); this._avgLastRefresh = -Infinity; this._avgLastFrameId = -1; });
     };
     bindReadoutSelect('pitchDisplaySelect', (v) => { this.pitchDisplayMode = v; });
     bindReadoutSelect('weightModeSelect', (v) => { this.weightMode = v; });
@@ -6875,17 +6831,17 @@ export class VoxBallGame {
     document.getElementById('practiceRetryBtn')?.addEventListener('click', () => this._practiceRetry());
     document.getElementById('practiceNextBtn')?.addEventListener('click', () => this._practiceNext());
     document.getElementById('practicePlayBtn')?.addEventListener('click', () => {
-      const idx = this.practice.takeIndex;
+      const idx = this.recordings.findIndex(clip => clip.id === this.practice.takeId);
       if (idx < 0) return;
       if (this.currentPlayback && this.currentPlayback.recordingId === this.recordings[idx]?.id) this.stopPlayback();
       else this.playRecording(idx);
     });
     document.getElementById('practiceSpeakBtn')?.addEventListener('click', () => {
       if (this.currentSpeech) { this.stopSpeech(); return; }
-      const rec = this.recordings[this.practice.takeIndex];
+      const rec = this.recordings.find(clip => clip.id === this.practice.takeId);
       if (!rec) return;
       const phraseDef = PRACTICE_PHRASES[this.practice.index];
-      const text = buildPhraseSpeechSummary({ scored: rec.phraseScore, phraseDef, goalMode: this.goalMode });
+      const text = buildPhraseSpeechSummary({ scored: rec.phraseScore, phraseDef, goalMode: rec.goalMode });
       this.speakPhraseSummary(text);
     });
 
@@ -7563,16 +7519,22 @@ export class VoxBallGame {
         return;
       }
       // Clear stale calibration data so fresh samples are collected
+      const source = this.analyzer.source;
+      const previous = this.analyzer.exportRoomCalibration();
       this.analyzer.waitingForRoomCheck = true;
       this.analyzer.resetCalibration();
-      const calResult = await this.calibrationWizard.run(this.analyzer);
+      const calResult = await runRoomCheck();
+      if (!this.isRunning || this.analyzer.source !== source) return;
+      if (calResult.outcome === 'cancelled' || calResult.reason === 'user-skip') {
+        this.analyzer.restoreRoomCalibration(previous);
+      }
       if (!this.analyzer.isCalibrated) this.analyzer.finalizeNoiseCalibration();
-      this.hasCompletedCalibration = true;
+      if (this.analyzer.noiseSpectralProfile) this._skippedRoomKey = null;
       this.guidedStartTs = performance.now();
       this.guidedDismissed = false;
       this.guidedCloseHitbox = null;
       this.guidedPitchStable = 0;
-      this.guidedChecklist.roomReady = this.analyzer.isCalibrated;
+      this.guidedChecklist.roomReady = !!this.analyzer.noiseSpectralProfile;
       this.guidedChecklist.voiceDetected = false;
       this.guidedChecklist.pitchLocked = false;
       showCalibrationOutcome(calResult);
@@ -7787,15 +7749,15 @@ export class VoxBallGame {
     const sess = this.session;
     if (sess.resonanceSpanId !== a.resonanceSpanId) {
       // Control values on either side of recalibration use different scales.
-      sess.resonanceSum = sess.resonanceCount = 0;
+      sess.resonanceSum = sess.resonanceWeight = sess.resonanceCount = 0;
       sess.resonanceSpanId = a.resonanceSpanId;
       this._avgBuffers.resonance.length = 0;
       this._voiceMapPoints.length = 0;
-      this._avgLastRefresh = 0;
+      this._avgLastRefresh = -Infinity;
     }
     const alpha = 1 - Math.pow(1 - 0.12 * a.frameConfidence, dt * 60);
     this.prosodyScore = computeProsodyScore(this.prosodyScore, a.metrics, alpha);
-    this._pushAvgSamples();
+    let resonanceWeight = 0;
     // Sample pitch and resonance when speaking
     // A steady vowel can sit at the adaptive energy median. Its normalized
     // energy then reaches zero despite strong periodicity and sufficient RMS.
@@ -7825,8 +7787,12 @@ export class VoxBallGame {
       // Frames with no reading are counted as neither. They are not zeroes.
       const sessControl = this.analyzer.currentResonanceReading(RESONANCE_SCALE_CONTROL);
       const sessAbsolute = this.analyzer.currentResonanceReading(RESONANCE_SCALE_ABSOLUTE);
-      if (sessControl && sessAbsolute) {
-        sess.resonanceSum += sessControl.value;
+      if (a.resonancePresent && sessControl && sessAbsolute) {
+        // The window and the session share admission and confidence weighting.
+        resonanceWeight = Math.max(1e-6, clamp01(a.resonanceConfidenceV2) *
+          (0.4 + 0.6 * clamp01(a.formantScaleFitQuality)));
+        sess.resonanceSum += sessControl.value * resonanceWeight;
+        sess.resonanceWeight += resonanceWeight;
         sess.resonanceCount++;
         sess.resonanceScale = sessControl.scale;
         sess.resonanceSpanId = sessControl.spanId;
@@ -7837,6 +7803,8 @@ export class VoxBallGame {
         sess.resonanceSuppressedCount++;
       }
     }
+
+    this._pushAvgSamples(resonanceWeight);
 
     // Sample prosody score every 0.5s for sparkline
     sess.prosodySampleTimer += dt;
@@ -7957,7 +7925,7 @@ export class VoxBallGame {
         this.guidedPitchStable = Math.max(0, this.guidedPitchStable - dt * 0.5);
       }
       if (this.guidedPitchStable > 0.8) this.guidedChecklist.pitchLocked = true;
-      this.guidedChecklist.roomReady = this.guidedChecklist.roomReady || this.analyzer.isCalibrated;
+      this.guidedChecklist.roomReady = this.analyzer.isCalibrated && !!this.analyzer.noiseSpectralProfile;
 
       const ctx = this.ctx;
       const secsLeft = Math.max(0, Math.ceil(this.guidedDurationSec - guidedElapsed));
@@ -8944,8 +8912,8 @@ export class VoxBallGame {
     }
 
     // Resonance (all modes)
-    if (sess.resonanceCount > 0) {
-      const avgRes = Math.round((sess.resonanceSum / sess.resonanceCount) * 100);
+    if (sess.resonanceWeight > 0) {
+      const avgRes = Math.round((sess.resonanceSum / sess.resonanceWeight) * 100);
       stats.push({ value: `${avgRes}%`, label: 'Avg Resonance' });
     } else {
       stats.push({ value: '—', label: 'Avg Resonance' });
@@ -8981,7 +8949,7 @@ export class VoxBallGame {
     if (note) {
       const heardVoice = sess.pitchCount > 0;
       note.hidden = heardVoice;
-      note.textContent = heardVoice ? '' : (this.analyzer?.noiseCalibrationSpeechSuspected
+      note.textContent = heardVoice ? '' : (sess.roomSpeechSuspected
         ? 'No voice was picked up this session. The room check heard talking, so the noise floor may be set above your voice — run Settings ⚙ → Recalibrate in a quiet moment.'
         : 'No voice was picked up this session. Check that the right microphone is selected in Settings ⚙, then try Settings ⚙ → Recalibrate in a quiet moment.');
     }
@@ -9123,9 +9091,7 @@ export class VoxBallGame {
     // Resonance meter — position-based indicator like pitch; numeric readout = windowed average.
     //
     // NO READING: the indicator FADES OUT rather than parking somewhere. A greyed-out marker
-    // still sitting at 62% is a position claim, and there is no position to claim. The numeric
-    // readout blanks on the first suppressed frame on its own, because `_pushAvgSamples` stops
-    // feeding the window (see the constructor's note).
+    // still sitting at 62% is a position claim, and there is no position to claim.
     const resPos = this._resDisplayValue != null ? this._resDisplayValue : 0.5;
     els.resonance.style.left = (resPos * 100) + '%';
     els.resonance.style.opacity = String(this._resPresence);
@@ -9269,35 +9235,26 @@ export class VoxBallGame {
   // averages reflect actual phonation, not silence). Called unconditionally from the render
   // loop — independent of whether the expanded panel is open — so the always-visible HUD
   // readouts have history to average.
-  _pushAvgSamples() {
+  _pushAvgSamples(resonanceWeight) {
     const a = this.analyzer, m = a.metrics;
     const t = performance.now() / 1000;
     const B = this._avgBuffers;
+    const frame = ++this._avgFrame;
 
     if (a.lastPitch > 0 && a.pitchConfidence > 0.35) {
-      B.pitch.push({ t, v: a.lastPitch });
+      B.pitch.push({ frame, t, v: a.lastPitch });
     }
-    // Only frames that PRODUCED A READING reach the windowed average. That is what makes the
-    // HUD's numeric readout blank on its own during a suppressed stretch rather than needing a
-    // second "is it suppressed" rule beside the averaging one. `resonancePresent` already
-    // subsumes the old confidence gate — a frame below the confidence floor is suppressed — so
-    // there is no second threshold here to drift away from the first.
-    if (a.resonancePresent && a.lastPitch > 0) {
-      // Carry the frame's confidence so the readout can weight by it. The 0.2 gate admits a
-      // frame; it does not make a 0.21-confidence frame worth as much as a 0.95 one, and the
-      // Voice Map cloud has always weighted its samples this way (summarizeVoiceCloud).
-      // Canonical throughout: the formants, the value and the weight all come from the path
-      // that defines the measurement, so one record cannot mix two provenances.
+    if (resonanceWeight > 0) {
       B.resonance.push({
-        t, f1: a.canonicalF1 || a.smoothF1, f2: a.canonicalF2 || a.smoothF2, res: a.resonanceControl,
-        w: clamp01(a.resonanceConfidenceV2) * (0.4 + 0.6 * clamp01(a.formantScaleFitQuality)),
+        frame, t, f1: a.canonicalF1 || a.smoothF1, f2: a.canonicalF2 || a.smoothF2,
+        res: a.resonanceControl, w: resonanceWeight,
       });
     }
     if (m.attack > 0.02) {
-      B.attack.push({ t, v: m.attack, rise: a.attackRiseHardness, abrupt: a.attackAbruptness });
+      B.attack.push({ frame, t, v: m.attack, rise: a.attackRiseHardness, abrupt: a.attackAbruptness });
     }
     if (a.spectralTiltConfidence > 0.2) {
-      B.weight.push({ t, v: m.weight, tilt: 1 - a.spectralWeight, h1h2: a.h1h2SmoothedDb });
+      B.weight.push({ frame, t, v: m.weight, tilt: 1 - a.spectralWeight, h1h2: a.h1h2SmoothedDb });
     }
 
     // Voice Map cloud — one confidence-weighted sample per ~100 ms of confident voicing.
@@ -9341,10 +9298,14 @@ export class VoxBallGame {
   _avgSummary(metric) {
     const t = performance.now() / 1000;
     if (this._avgWindowSecs <= 0) {
-      // Live mode tracks every frame, but recompute at most once per frame (HUD + cards +
-      // popup all call this), not once per readout.
-      const frameId = Math.floor(t * 1000 / 16);
-      if (frameId !== this._avgLastFrameId) { this._recomputeAvgCache(t); this._avgLastFrameId = frameId; }
+      // Gaps and clipping invalidate the analyzer without emitting another measurement.
+      if (!this.isRunning || !this.analyzer.isSpeechFrame || this.calibrationWizard?.isWizardLoopActive) return null;
+      const last = this._avgBuffers[metric].at(-1);
+      if (!last || last.frame !== this._avgFrame || t - last.t > 0.1) return null;
+      if (this._avgLastFrameId !== this._avgFrame) {
+        this._recomputeAvgCache(t);
+        this._avgLastFrameId = this._avgFrame;
+      }
     } else if (t - this._avgLastRefresh >= this._avgRefreshSecs) {
       this._recomputeAvgCache(t);
       this._avgLastRefresh = t;
@@ -9358,7 +9319,7 @@ export class VoxBallGame {
     // In Live mode use only the most recent sample; otherwise the trailing time window.
     const within = (buf) => {
       if (!buf.length) return [];
-      if (live) return buf.slice(-1);
+      if (live) return buf.at(-1).frame === this._avgFrame ? buf.slice(-1) : [];
       const cutoff = now - this._avgWindowSecs;
       let i = buf.length;
       while (i > 0 && buf[i - 1].t >= cutoff) i--;
@@ -9393,14 +9354,14 @@ export class VoxBallGame {
       if (s.length >= MIN_N) {
         let wSum = 0, wSqSum = 0, f1 = 0, f2 = 0, res = 0;
         for (const p of s) {
-          const w = Math.max(1e-6, p.w != null ? p.w : 1);
+          const w = p.w;
           wSum += w; wSqSum += w * w;
           f1 += p.f1 * w; f2 += p.f2 * w; res += p.res * w;
         }
         const meanF1 = f1 / wSum, meanF2 = f2 / wSum, meanRes = res / wSum;
         let varRes = 0;
         for (const p of s) {
-          const w = Math.max(1e-6, p.w != null ? p.w : 1);
+          const w = p.w;
           const d = p.res - meanRes;
           varRes += d * d * w;
         }
@@ -9475,6 +9436,8 @@ export class VoxBallGame {
   _resonanceReadout(rich = false) {
     const s = this._avgSummary('resonance');
     if (!s) return '—';
+    // A single Live measurement cannot establish a stable tier or a spread.
+    if (this._avgWindowSecs <= 0) return `${Math.round(s.meanRes * 100)}%`;
     if (s.reliability === 'unsettled') return rich ? 'Listening…' : '…';
     const tier = s.reliability === 'provisional' ? `~${s.descriptor}` : s.descriptor;
     if (!rich) return tier;
