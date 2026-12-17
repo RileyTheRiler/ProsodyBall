@@ -14,6 +14,8 @@ import fs from 'node:fs';
 import { MockAudioContext } from './run-eval-harness.mjs'; // eslint-disable-line no-unused-vars
 import { synthVowel } from './synth-vowel.mjs';
 import { fitFormantScale } from '../dsp-utils.js';
+import { addNoise, ELIGIBLE_F3_SNR_DB } from './frame-validity.mjs';
+import { bandSnrDb } from './band-snr.mjs';
 
 const SAMPLE_RATE = 44100;
 const WINDOW = 4096;
@@ -32,43 +34,8 @@ export const VOWEL_FORMANTS = {
 export const SCALES = [0.90, 1.00, 1.12];
 export const F0S = [100, 150, 200, 260];
 
-function gaussianNoise(length, rms, seed) {
-  let st = seed >>> 0;
-  const uni = () => ((st = (st * 1664525 + 1013904223) >>> 0) + 1) / 4294967297;
-  const out = new Float32Array(length);
-  for (let i = 0; i < length; i++) out[i] = Math.sqrt(-2 * Math.log(uni())) * Math.cos(2 * Math.PI * uni());
-  if (NOISE_COLOR === 'pink') {
-    // Paul Kellet's pink filter (−3 dB/octave), the usual stand-in for room/HVAC noise.
-    let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
-    for (let i = 0; i < length; i++) {
-      const w = out[i];
-      b0 = 0.99886 * b0 + w * 0.0555179; b1 = 0.99332 * b1 + w * 0.0750759; b2 = 0.96900 * b2 + w * 0.1538520;
-      b3 = 0.86650 * b3 + w * 0.3104856; b4 = 0.55000 * b4 + w * 0.5329522; b5 = -0.7616 * b5 - w * 0.0168980;
-      out[i] = b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362; b6 = w * 0.115926;
-    }
-  }
-  // White noise is scaled exactly as tools/frame-validity.mjs scales it, so its frames are the
-  // same frames; coloured noise is normalised to the requested RMS after filtering.
-  let g = rms;
-  if (NOISE_COLOR !== 'white') {
-    let p = 0; for (let i = 0; i < length; i++) p += out[i] * out[i];
-    g = rms / Math.sqrt(p / length);
-  }
-  for (let i = 0; i < length; i++) out[i] *= g;
-  return out;
-}
-
-// Identical to tools/frame-validity.mjs addNoise, so the frames are the same frames.
-export function addNoise(sig, snrDb, seed = 3) {
-  if (!Number.isFinite(snrDb)) return { signal: sig, calibrationNoise: null };
-  let p = 0;
-  for (let i = 0; i < sig.length; i++) p += sig[i] * sig[i];
-  const noiseRms = Math.sqrt(p / sig.length) / Math.pow(10, snrDb / 20);
-  const noise = gaussianNoise(sig.length, noiseRms, seed);
-  const signal = new Float32Array(sig.length);
-  for (let i = 0; i < sig.length; i++) signal[i] = sig[i] + noise[i];
-  return { signal, calibrationNoise: gaussianNoise(sig.length, noiseRms, seed + 1009) };
-}
+// Same noise as tools/frame-validity.mjs (one generator, so the frames are the same frames).
+export { addNoise };
 
 export async function analyzerFor(calibrationNoise, { mutate } = {}) {
   const { VoiceAnalyzer } = await import(process.env.DIAG_APP || '../app.js');
@@ -97,11 +64,12 @@ export async function analyzerFor(calibrationNoise, { mutate } = {}) {
 const relErr = (est, ref) => (est > 0 && ref > 0 ? Math.abs(est - ref) / ref : null);
 
 // Run one stimulus and return per-frame records.
-export async function runStimulus({ vowel, scale, f0, snrDb, mutate }) {
+export async function runStimulus({ vowel, scale, f0, snrDb, mutate, color = NOISE_COLOR }) {
   const formants = VOWEL_FORMANTS[vowel].map((f) => f * scale);
   const trueDeltaF = fitFormantScale([...formants, 0]).deltaF;
-  const { signal, calibrationNoise } = addNoise(
-    synthVowel({ f0, formants, seconds: 1.2, sampleRate: SAMPLE_RATE }), snrDb);
+  const clean = synthVowel({ f0, formants, seconds: 1.2, sampleRate: SAMPLE_RATE });
+  const { signal, calibrationNoise, noise } = addNoise(clean, snrDb, 3, color);
+  const f3SnrDb = bandSnrDb(clean, noise, formants[2], SAMPLE_RATE);
   const a = await analyzerFor(calibrationNoise, { mutate });
   // Capture the full LPC pole list and the solve's return for the canonical ceiling.
   let poles = null; let lastSolve = null;
@@ -139,6 +107,7 @@ export async function runStimulus({ vowel, scale, f0, snrDb, mutate }) {
     rows.push({
       vowel, scale, f0, snrDb, frame, t: +(i / SAMPLE_RATE).toFixed(4),
       refF0: f0, refFormants: formants.map(Math.round), trueDeltaF: +trueDeltaF.toFixed(1),
+      f3SnrDb: +f3SnrDb.toFixed(1), eligible: f3SnrDb >= ELIGIBLE_F3_SNR_DB,
       pitch: +a.lastPitch.toFixed(1), pitchConf: +a.pitchConfidence.toFixed(2), vowelLik: +a.vowelLikelihood.toFixed(2),
       ran,
       poles: ran ? poleList : [],

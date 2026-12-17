@@ -250,7 +250,9 @@ visible non-blocking steps:
 budget, suppression rate at both of the repo's "live" hop sizes),
 `tools/frame-validity.mjs` (per-gate detection plus post-gate and live-output precision, accurate
 recall, wrong-output rate, abstention, gate false-positive rate, and every vowel/F0 subgroup on
-labelled synthetic frames;
+labelled synthetic frames, in white and pink noise; precision and wrong output over every frame,
+coverage over frames whose true F3 band is at least as strong as the noise; only 12 dB is
+quarantined;
 the Rainbow Passage still has no labels and is therefore cost-only), `tools/lpc-ceiling.mjs`
 (per-user ceiling vs the fixed default over four tract scales ×
 F0 100–300 Hz × three SNRs, calibrated and scored on disjoint vowel sets), and

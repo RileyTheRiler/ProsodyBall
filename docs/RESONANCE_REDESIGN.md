@@ -647,6 +647,18 @@ live output is only 37.4% precise with 48.7% wrong frames; at 12 dB it is 44.6% 
 temporary quarantine and runs the strict command as a visible non-blocking step; removing the
 quarantine requires every aggregate and subgroup to meet the thresholds documented in the tool.
 
+**Noise masking and eligibility (December 2026).** Most noisy failures began at F3. The test vowels
+have no energy above F3, so in white noise the F3 band of four of the five vowels lies under the
+noise at a nominal 20 dB. The live path then fitted ΔF from F1 and F2 alone, or from a noise pole
+in the F3 slot. The canonical path now withholds F3/F4 whose band of the unsubtracted spectrum is
+within 3 dB of the calibrated room profile (`formantMaskedByNoise`, gate name `noise`), and no
+scale is shown without an upper formant. While masking is active, only a frame that measured an
+upper formant itself feeds the pool. The acceptance report counts precision and wrong output over
+every frame, and coverage, gate false positives and the base-rate check over frames whose true
+F3-band SNR is at least 0 dB (`ELIGIBLE_F3_SNR_DB`). It adds 20 and 12 dB pink noise. 20 dB passes
+in both colours and is out of quarantine; 12 dB remains quarantined. Figures are in
+docs/PROGRAM_REVIEW.md §1.
+
 **The continuity gate's benefit is not measurable on the corpus that can label frames, and this
 is stated rather than papered over.** Sustained synthetic vowels contain no formant transitions,
 so a continuity gate has nothing to catch there, and its 0% precision on clean audio is the
