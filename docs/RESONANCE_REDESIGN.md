@@ -813,6 +813,10 @@ positives, and no vowel with zero correct frames. CI's quarantine is explicit an
 condition is those criteria, so turning the detector on later requires evidence rather than a
 green norms-only check.
 
+*Superseded December 2026:* the strict live check now passes and is out of quarantine. What
+names /ɝ/ is a band rule on the F3 itself, not ρ, and `rhoticDetected` stays instrumented. See
+"/ɝ/ on the live path" under Phase 5.
+
 **Phase 2's classification numbers are therefore unchanged**, and the d′ benchmark including its
 Phase 2 additions is untouched.
 
@@ -1080,6 +1084,9 @@ rhotic lowers F3 and leaves F4) and cannot be evaluated here, because the synthe
 places every vowel's F4 at 3.5·ΔF of *that vowel's own* fit — so the synthetic /ɝ/'s F4 has
 already been dragged down with its F3 and shows a gap of 1.09·ΔF against the uniform tube's 1.00.
 Fixing the fixture is defensible on its own; doing it in order to make a candidate pass is not.
+
+*December 2026:* the fixture was fixed on its own evidence, before any estimator change, and the
+fix alone changed no verdict. See "/ɝ/ on the live path" under Phase 5.
 
 #### Phase 2's d′ recommendation, accepted — and applied asymmetrically
 
@@ -1370,6 +1377,60 @@ assignment loop accept it as F3 *from audio*. This corpus contains that audio an
 deliberately does not fetch it. **Tier 2 is now the only remaining blocker on the rhotic**, and
 it is a narrower one than Phase 4 left: the thresholds, the ρ statistic and the widened floor are
 all validated on real voices, and what is unvalidated is the pole-finding.
+
+#### /ɝ/ on the live path (December 2026)
+
+Per-frame diagnostics of the live check (`tools/rhotic-diagnostics.mjs`) showed that the
+extractor's pole-finding was not the blocker on these stimuli. The rhotic-capable assignment put
+the synthetic /ɝ/'s F3 within 5% on every frame. Four other things were wrong, and each was fixed
+with a regression test that fails on the code before it.
+
+1. **The fixture's /ɝ/ had an F4 no real /ɝ/ has.** The Phase 4 entry above records the problem:
+   F4 at 3.5·ΔF of each vowel's own fit. For the non-rhotic vowels that rule lands within
+   0.88–1.05 of the Hillenbrand men's mean F4. For /ɝ/ it gave ~2457 Hz against a measured
+   3347 Hz (F4/F3 1.45 against 1.96). The live stimuli now take F4 from the Hillenbrand men's
+   per-vowel means (`tools/rhotic-stimuli.mjs`, pinned by `rhotic-stimuli.test.mjs`). This
+   changed no verdict on its own: /ɝ/ was still named on 0% of frames, read as /u/.
+2. **A harmonic-locked F1 was thrown away.** At F0 180 the solve returns /ɑ/'s F1 as 719 Hz with
+   a 24 Hz bandwidth, and /ɛ/'s as 536 Hz with 27 Hz. Pole admission required `bw > 30`, so /ɑ/
+   took its F2 as F1 on every frame (read /æ/) and /ɛ/ had no F1 (abstained). Poles at or under
+   30 Hz are now admitted to the F1 slot only. On frame-validity, clean precision went from 95.0%
+   to 96.5% and wrong output from 4.2% to 2.9%. The noise conditions are unchanged within
+   0.2 points.
+3. **Nothing could name /ɝ/.** Without an F3 the pattern has no /ɝ/ axis, and the template
+   classifier read the vowel as /u/ or /ʊ/. A band rule (`_rhoticBandFrame`) now names /ɝ/ when
+   three conditions hold:
+   - the rhotic-capable F3 lies in [1500, 2000) Hz;
+   - F3/F2 ≤ 1.6;
+   - the standard pass found no F3 in 2000–3000 Hz. On a real /ɝ/ it finds only F4, at ≥ 3000 Hz.
+
+   Both numbers come from the corpus above. No non-rhotic token has F3 in the band (the lowest is
+   2013 Hz), and /ɝ/'s F3/F2 never exceeds 1.48. The ratio keeps /u/ at tract scale 0.9 (F3 2016,
+   which LPC puts just under 2000) from reading as rhotic. The standard-F3 condition keeps out a
+   broad spurious 1969 Hz pole beside /ɛ/'s real F3 at F0 260.
+4. **/ɝ/ moved the shown scale.** Its own fit, with no F3 and its low F4, went into the scale pool.
+   The pooled ΔF climbed 8–32% over a held /ɝ/. Rhotic frames now add nothing to the pool or to
+   the ρ window, so the shown scale stays flat through the vowel.
+
+| `rho-rhotic` live check (corrected fixture) | F0 110 | F0 130 | F0 180 |
+|---|---:|---:|---:|
+| /ɝ/ correct, before → after | 0 → 100% | 0 → 100% | 0 → 100% |
+| All vowels correct, before → after | 86.9 → 96.9% | 86.6 → 96.7% | 64.2 → 95.2% |
+| ρ detector false positives, before → after | 6 → 0% | 5 → 0% | 15.9 → 0.5% |
+
+No non-rhotic frame of the check is named /ɝ/, and the strict check is out of quarantine. The ρ
+detector stays instrumented. It is no longer what anything would turn on: it reads a window
+median, while the band rule reads the F3. `canonicalAssignment` stays `'standard'`. The band rule
+runs under either setting, and `'rhotic'` now only changes the other sub-2000 Hz frames. On the
+Rainbow Passage that costs 2.3 points of vowel yield and 2.4 points of the mean displayed value.
+
+**What this does not settle.** The live evidence is still Klatt-cascade synthesis; the thresholds
+are from measured tokens. On the Rainbow Passage the app names /ɝ/ on 11 of 129 frames, which have
+not been checked against the words. Applied to the corpus's reference formants, the rule names
+35 of 40 men's /ɝ/, 31 of 40 women's, 7 of 26 boys' and 1 of 18 girls'. Most misses have F3 at
+or above 2000 Hz (9 women, 18 boys, 17 girls), where only the template classifier can name the
+vowel. The other four men's misses have F4 below 3000 Hz, which the standard-F3 condition
+rejects. Recorded rhotics (Tier 2) remain the measurement that would settle live accuracy.
 
 #### f2Position: the GAVT result survives, at a much smaller margin
 

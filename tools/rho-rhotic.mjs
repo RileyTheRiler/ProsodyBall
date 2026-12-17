@@ -26,9 +26,10 @@
 //   4. threshold sweep, so the cost of moving the threshold is visible without moving it
 //   5. the real VoiceAnalyzer at three F0s, with every vowel reported separately
 //
-// `--check` is strict and fails while the live target is broken. CI may name the temporary
-// quarantine explicitly with `--allow-known-live-rhotic-failure`; the failure still prints.
-// Usage: node tools/rho-rhotic.mjs [--check] [--allow-known-live-rhotic-failure]
+// `--check` is strict, and part of `npm run test:resonance-corpus`. Until December 2026 the live
+// criteria were quarantined behind `--allow-known-live-rhotic-failure`; they now pass, and the
+// flag is gone, so a live /ɝ/ regression fails CI.
+// Usage: node tools/rho-rhotic.mjs [--check]
 import {
   classifyVowel, rhoticFromRho, RHOTIC_RHO_THRESHOLD, VOWEL_POOLED_RHO,
   fitFormantScale, formantPatternResiduals, normalizeResidualScale, residualScaleFactor,
@@ -214,8 +215,9 @@ import { PB_MALE, stimulusFormants } from './rhotic-stimuli.mjs';
 
 
 const LIVE_F0S = [110, 130, 180];
-// Completion conditions for removing the quarantine. Fifty-percent /ɝ/ recall is deliberately
-// below the 92.5% produced by the unsafe widened assignment: it catches total target failure
+// The live acceptance criteria, unchanged from when they were the conditions for lifting the
+// quarantine. Fifty-percent /ɝ/ recall is deliberately below the 92.5% the widened assignment
+// produced at F0 110 on the old fixture: it catches total target failure
 // without demanding a tuned benchmark optimum. The 5% detector false-positive ceiling prevents
 // that recall from being bought by calling every low-F3 vowel rhotic. Every vowel must also
 // produce at least one correct frame at every F0 so an overall average cannot hide a dead class.
@@ -325,7 +327,6 @@ if (process.argv[1] && process.argv[1].endsWith('rho-rhotic.mjs')) {
   r.livePathRun = true;
   if (process.argv.includes('--check')) {
     let failed = false;
-    let quarantinedFailure = false;
     // The one claim this makes: on clean norms held out across speakers, admitting ρ removes
     // the /ɝ/→/æ/ confusion and introduces no other error. If it ever costs one, this fails and
     // the trade has to be re-argued rather than re-tuned.
@@ -351,15 +352,9 @@ if (process.argv[1] && process.argv[1].endsWith('rho-rhotic.mjs')) {
       const reasons = rhoticLiveFailures(lp);
       if (reasons.length) {
         console.error(`FAIL live path at F0 ${lp.f0} Hz: ${reasons.join('; ')}`);
-        quarantinedFailure = true;
+        failed = true;
       }
     }
-
-    const allowQuarantine = process.argv.includes('--allow-known-live-rhotic-failure');
-    if (quarantinedFailure && allowQuarantine) {
-      console.warn('QUARANTINED: VoiceAnalyzer does not meet the live /ɝ/ acceptance criteria.');
-      console.warn('Remove the quarantine only after every tested F0 reaches >=50% /ɝ/ recall, <=5% detector false positives, and no vowel has zero correct frames.');
-    }
-    process.exit(failed || (quarantinedFailure && !allowQuarantine) ? 1 : 0);
+    process.exit(failed ? 1 : 0);
   }
 }

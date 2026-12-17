@@ -132,9 +132,11 @@ const F1_LOCK_MAX_BW_HZ = 30;
 // THE RHOTIC BAND RULE (`_rhoticBandFrame`). A frame is read as /ɝ/ when the rhotic-capable
 // assignment puts F3 in [F3_RHOTIC_FLOOR_HZ, F3_FLOOR_HZ) and close above F2. Both numbers are
 // read off Hillenbrand et al. (1995), all 139 speakers:
-//   - 0 of 1,493 non-rhotic tokens has F3 in [1500, 2000) Hz; the lowest is 2013 Hz (/u/).
-//   - /ɝ/'s F3/F2 never exceeds 1.48. The ratio bound sits above that, and below the
-//     1.6–2.5 a spurious sub-2000 pole sits at over a back vowel's F2.
+//   - 0 of 1,493 non-rhotic tokens with F1–F3 measured has F3 in [1500, 2000) Hz; the lowest
+//     is 2013 Hz (/u/).
+//   - /ɝ/'s F3/F2 never exceeds 1.48. The ratio bound sits above that. A back vowel whose F3
+//     LPC places just under 2000 Hz is far outside it: /u/ at tract scale 0.9 (F3 2016 Hz,
+//     F2 783 Hz) has F3/F2 ≈ 2.5.
 const RHOTIC_MAX_F3_F2_RATIO = 1.6;
 // And the standard assignment must not have found a non-rhotic F3. On a real /ɝ/ the standard
 // pass skips the sub-2000 pole and takes F4 (≥ 3000 Hz, the F4 slot's own floor) as its F3, or

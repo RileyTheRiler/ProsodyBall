@@ -44,6 +44,23 @@ Sources include tools/frame-validity.mjs, tools/rho-rhotic.mjs, tools/real-speak
 
 20 dB passes strictly in both noise colours and is no longer quarantined. 12 dB still fails and stays quarantined by decision. Counting near-total abstention as a pass there would mean waiving coverage floors as well. The quarantine should be lifted only by a measurement change: a test set whose vowels carry energy above F3 (F4/F5 resonators), or an estimator that places F3 within 5% at 0–6 dB band SNR. A threshold change must not lift it. Single-frame LPC places F3 within 5% on only 15–20% of stimuli whose F3 band is 0–6 dB above the noise. No 12 dB white stimulus has an F3 band more than 3 dB above it. The rhotic failure is mostly separate: the classifier never names /ɝ/ by design, and only the fixed 2000 Hz F3 floor is shared.
 
+**Status, December 17, 2026 (rhotics).** Per-frame diagnostics (tools/rhotic-diagnostics.mjs) over the live /ɝ/ check found four separate faults. Each fix has a regression test that fails on the code before it.
+
+1. *The test fixture misplaced /ɝ/'s F4.* The live stimuli set F4 to 3.5·ΔF of each vowel's own fit. For non-rhotic vowels that rule lands within 0.88–1.05 of the Hillenbrand men's mean F4. For /ɝ/ it gave about 2457 Hz, where real men have 3347 Hz. The stimuli now take F4 from the Hillenbrand men's means (tools/rhotic-stimuli.mjs, pinned by rhotic-stimuli.test.mjs). This alone changed no verdict: /ɝ/ was still named on 0% of frames.
+2. *A harmonic-locked F1 was discarded.* At F0 180 the LPC returns /ɑ/'s and /ɛ/'s F1 at the right frequency but only 20–30 Hz wide, and the admission floor (`bw > 30`) dropped it. /ɑ/ then took F2 as F1 on every frame and read as /æ/, and /ɛ/ had no F1. Narrow poles are now admitted to the F1 slot only.
+3. *Nothing could name /ɝ/.* The template classifier has no /ɝ/ axis without an F3, and the standard assignment cannot see an F3 below 2000 Hz. A band rule now names /ɝ/ when three conditions hold: the rhotic-capable F3 lies in [1500, 2000) Hz, F3/F2 ≤ 1.6, and the standard pass found no F3 between 2000 and 3000 Hz. Both numbers come from Hillenbrand's 139 speakers: no non-rhotic token has F3 in that band, and /ɝ/ F3/F2 never exceeds 1.48.
+4. */ɝ/ moved the shown scale.* Its own fit entered the pool, and the pooled ΔF rose 8–32% over a held /ɝ/. Rhotic frames now add nothing to the pool, so the shown scale holds.
+
+| Live check (rho-rhotic) | F0 110 | F0 130 | F0 180 |
+|---|---:|---:|---:|
+| /ɝ/ correct, before → after | 0 → 100% | 0 → 100% | 0 → 100% |
+| All vowels correct, before → after | 86.9 → 96.9% | 86.6 → 96.7% | 64.2 → 95.2% |
+| ρ detector false positives, before → after | 6 → 0% | 5 → 0% | 15.9 → 0.5% |
+
+"Before" is on the corrected fixture. No non-rhotic frame of the check is named /ɝ/. The strict check now passes and is out of quarantine. In tools/frame-validity.mjs, clean precision rose from 95.0% to 96.5% and wrong output fell from 4.2% to 2.9%. The 20 dB white results are unchanged. At 20 dB pink, precision over all frames is 87.8% (was 88.0%), wrong output is 3.8% either way, and eligible frames are unchanged. Only the 12 dB conditions fail, as before. The ρ detector (`rhoticDetected`) is still reported and not displayed.
+
+Limits: every /ɝ/ above is synthetic. On the Rainbow Passage the app now names /ɝ/ on 11 of 129 frames; these have not been checked against the words. Applied to Hillenbrand's reference formants, the band rule names 35 of 40 men's /ɝ/ tokens, 31 of 40 women's, 7 of 26 boys' and 1 of 18 girls'. Here each token's F4 stands in for the standard pass's F3. Four of the men's misses have F4 below 3000 Hz, so the standard-F3 guard rejects them. Most other misses have F3 at or above 2000 Hz: 9 women, 18 boys and 17 girls. That is outside the band, so the template classifier, not the band rule, has to name them. Recorded rhotics remain the Phase 5 measurement.
+
 ## 2. Capture, pitch and timing
 
 The analyzer has a pitch worker and a fallback. The game still calls analyzer.update from requestAnimationFrame, caps elapsed time at 50 ms and derives session duration from wall time (app.js 7739–7804). A hidden tab can suspend animation callbacks. The hidden branch cannot guarantee continuous analysis. A stalled display also underreports elapsed time to the FPS monitor.
