@@ -194,21 +194,20 @@ export function report() {
 // Barney's adult-male /ɝ/ has F3 = 1690 Hz. The extractor could not resolve a rhotic F3 at all.
 // The lowest F3 the canonical path ever reported on the Rainbow Passage was 2091 Hz.
 //
+// The stimuli (tools/rhotic-stimuli.mjs) are P&B F1–F3 with the measured Hillenbrand men's F4.
+// Until December 2026 F4 was 3.5·ΔF of each vowel's own fit, which put /ɝ/'s F4 at ~2457 Hz
+// where real speakers have it at 3347; the numbers below are on the measured F4.
+//
 // The rhotic-capable assignment (app.js F3_RHOTIC_FLOOR_HZ) is a second pass over the poles the
-// same solve already produced, so it leaves displayed v1 untouched. It is instrumented only:
-// the standard classifier still names /ɝ/ on 0% of frames at every tested F0. The detector
-// itself reaches 0%, 3%, and 11.9% recall at F0 110/130/180 while false positives rise from
-// 4.3% to 12.6%. Turning it on would therefore trade one systematic miss for wrong feedback on
-// other vowels. The strict check remains red until the live path clears both recall and false-
-// positive criteria; the published-norm calculation cannot cover that failure.
+// same solve already produced. It is instrumented only: the standard classifier names /ɝ/ on 0%
+// of frames at every tested F0 (it reads /u/). The ρ detector fires on 100% / 100% / 94% of /ɝ/
+// frames at F0 110/130/180, but also on 6% / 5% / 15.9% of non-rhotic frames, so it cannot be
+// what names the vowel. The strict check remains red until the live path clears both recall and
+// false-positive criteria; the published-norm calculation cannot cover that failure.
 import { MockAudioContext } from './run-eval-harness.mjs';
 import { synthVowel } from './synth-vowel.mjs';
+import { PB_MALE, stimulusFormants } from './rhotic-stimuli.mjs';
 
-const PB_MALE = {
-  i: [270, 2290, 3010], 'ɪ': [390, 1990, 2550], 'ɛ': [530, 1840, 2480], 'æ': [660, 1720, 2410],
-  'ɑ': [730, 1090, 2440], 'ɔ': [570, 840, 2410], 'ʊ': [440, 1020, 2240], u: [300, 870, 2240],
-  'ʌ': [640, 1190, 2390], 'ɝ': [490, 1350, 1690],
-};
 
 const LIVE_F0S = [110, 130, 180];
 // Completion conditions for removing the quarantine. Fifty-percent /ɝ/ recall is deliberately
@@ -253,11 +252,9 @@ export async function livePath({ f0 = 130, seconds = 1.2 } = {}) {
   // One continuous pass over all ten vowels in sequence, so the pooling window holds several
   // vowels — which is the operating point ρ needs and the one connected speech actually is.
   const order = Object.keys(PB_MALE);
-  const clips = order.map((v) => {
-    const base = PB_MALE[v];
-    const df = fitFormantScale([...base, 0]).deltaF;
-    return { v, sig: synthVowel({ f0, formants: [...base, 3.5 * df], seconds, sampleRate: SR }) };
-  });
+  // F1–F3 P&B, F4 the measured Hillenbrand adult-male mean (tools/rhotic-stimuli.mjs).
+  const clips = order.map((v) => (
+    { v, sig: synthVowel({ f0, formants: stimulusFormants(v), seconds, sampleRate: SR }) }));
   // Two passes: the first fills the pooling window, the second is scored. Scoring the first
   // would be scoring the warm-up.
   for (const pass of [0, 1]) {

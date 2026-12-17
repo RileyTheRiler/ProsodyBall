@@ -20,6 +20,7 @@ import assert from 'node:assert/strict';
 
 import { MockAudioContext } from './tools/run-eval-harness.mjs';
 import { synthVowel } from './tools/synth-vowel.mjs';
+import { stimulusFormants } from './tools/rhotic-stimuli.mjs';
 import {
   RESONANCE_METRIC_VERSION, RESONANCE_SCALE_ABSOLUTE, RESONANCE_SCALE_CONTROL,
   RESONANCE_POPULATION_SPAN, resonanceControl, aggregateReadings,
@@ -218,7 +219,8 @@ test('the rhotic-capable assignment is measured, exposed, and OFF', async () => 
 test('the assignment switch changes the measurement and nothing else about the pipeline', async () => {
   // Not a claim that the widened slot is good — that is the report's job. This pins that the
   // switch is a real switch, so a future run of the report is measuring something.
-  const signal = synthVowel({ f0: 110, formants: [490, 1350, 1690, 2457] });   // P&B male /ɝ/
+  // P&B male /ɝ/ with the measured Hillenbrand men's F4 (tools/rhotic-stimuli.mjs).
+  const signal = synthVowel({ f0: 110, formants: stimulusFormants('ɝ') });
   const run = async (assignment) => {
     const a = await newAnalyzer();
     a.canonicalAssignment = assignment;

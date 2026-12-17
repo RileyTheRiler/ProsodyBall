@@ -10,8 +10,8 @@
 //
 // The F4 of the stimulus is selectable, because where the fixture puts it decides what lands in
 // the F3 slot:
-//   own        3.5·ΔF of the vowel's OWN F1–F3 fit (what rho-rhotic.mjs does today)
-//   hillenbrand the measured Hillenbrand (1995) adult-male mean F4 for that vowel
+//   own        3.5·ΔF of the vowel's OWN F1–F3 fit (the pre-December-2026 fixture)
+//   hillenbrand the measured Hillenbrand (1995) adult-male mean F4 (what the checks use)
 //   none       no F4 resonator (what tools/synth-vowel.mjs gives with three formants)
 //
 // Usage: node tools/rhotic-diagnostics.mjs [--f0 110,130,180] [--f4 own|hillenbrand|none]
@@ -19,27 +19,13 @@
 import fs from 'node:fs';
 import { MockAudioContext } from './run-eval-harness.mjs'; // eslint-disable-line no-unused-vars
 import { synthVowel } from './synth-vowel.mjs';
-import { fitFormantScale, classifyVowel, VOWEL_TEMPLATES } from '../dsp-utils.js';
+import { classifyVowel, VOWEL_TEMPLATES } from '../dsp-utils.js';
+import { PB_MALE, HILLENBRAND_MALE_F4, stimulusFormants } from './rhotic-stimuli.mjs';
 
 const SR = 44100, W = 4096, HOP = Math.round(SR / 60), DT = HOP / SR;
 
-export const PB_MALE = {
-  i: [270, 2290, 3010], 'ɪ': [390, 1990, 2550], 'ɛ': [530, 1840, 2480], 'æ': [660, 1720, 2410],
-  'ɑ': [730, 1090, 2440], 'ɔ': [570, 840, 2410], 'ʊ': [440, 1020, 2240], u: [300, 870, 2240],
-  'ʌ': [640, 1190, 2390], 'ɝ': [490, 1350, 1690],
-};
-// Hillenbrand et al. (1995) adult men, mean F4 per vowel over tokens with a measured F4
-// (fixtures/hillenbrand-1995.json).
-export const HILLENBRAND_MALE_F4 = {
-  i: 3652, 'ɪ': 3628, 'ɛ': 3699, 'æ': 3642, 'ɑ': 3684, 'ɔ': 3520, 'ʊ': 3401, u: 3378, 'ʌ': 3564, 'ɝ': 3347,
-};
-
-export function stimulusFormants(v, f4Mode) {
-  const base = PB_MALE[v];
-  if (f4Mode === 'none') return base.slice();
-  if (f4Mode === 'hillenbrand') return [...base, HILLENBRAND_MALE_F4[v]];
-  return [...base, 3.5 * fitFormantScale([...base, 0]).deltaF];
-}
+// The stimulus table and its F4 modes live in tools/rhotic-stimuli.mjs, shared with the checks.
+export { PB_MALE, HILLENBRAND_MALE_F4, stimulusFormants };
 
 function poleList(lastSolve) {
   if (!lastSolve?.poles) return [];
@@ -55,7 +41,7 @@ function poleList(lastSolve) {
   return out.sort((x, y) => x.f - y.f);
 }
 
-export async function runSequence({ f0 = 130, f4Mode = 'own', assignment = 'standard', seconds = 1.2,
+export async function runSequence({ f0 = 130, f4Mode = 'hillenbrand', assignment = 'standard', seconds = 1.2,
   order = Object.keys(PB_MALE), mutate } = {}) {
   const { VoiceAnalyzer } = await import(process.env.DIAG_APP || '../app.js');
   const a = new VoiceAnalyzer();
@@ -179,7 +165,7 @@ if (process.argv[1] && process.argv[1].endsWith('rhotic-diagnostics.mjs')) {
     return i > 0 ? process.argv[i + 1] : dflt;
   };
   const f0s = arg('--f0', '110,130,180').split(',').map(Number);
-  const f4Mode = arg('--f4', 'own');
+  const f4Mode = arg('--f4', 'hillenbrand');
   const assignment = arg('--assignment', 'standard');
   const jsonl = arg('--jsonl', null);
   const frameVowels = arg('--frames', '').split(',').filter(Boolean);

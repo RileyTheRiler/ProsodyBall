@@ -21,7 +21,7 @@
 // Usage: node tools/rhotic-assignment.mjs [--check]
 import { MockAudioContext } from './run-eval-harness.mjs';
 import { synthVowel } from './synth-vowel.mjs';
-import { fitFormantScale } from '../dsp-utils.js';
+import { PB_MALE, stimulusFormants } from './rhotic-stimuli.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -34,13 +34,6 @@ const WINDOW = 4096;
 const HOP = Math.round(SR / 60);
 const DT = HOP / SR;
 
-// Peterson & Barney adult-male means. Identical to the table tools/rho-rhotic.mjs drives its
-// live path from, so the two reports describe the same stimuli.
-const PB_MALE = {
-  i: [270, 2290, 3010], 'ɪ': [390, 1990, 2550], 'ɛ': [530, 1840, 2480], 'æ': [660, 1720, 2410],
-  'ɑ': [730, 1090, 2440], 'ɔ': [570, 840, 2410], 'ʊ': [440, 1020, 2240], u: [300, 870, 2240],
-  'ʌ': [640, 1190, 2390], 'ɝ': [490, 1350, 1690],
-};
 export const LIVE_F0S = [110, 130, 180];
 export const ASSIGNMENTS = ['standard', 'rhotic'];
 // The two vowels Phase 3 measured the widened slot turning into rhotics: at F0 180 it read /ɔ/
@@ -64,11 +57,11 @@ async function analyzer(assignment) {
 export async function livePath({ f0, assignment, seconds = 1.2 } = {}) {
   const a = await analyzer(assignment);
   const order = Object.keys(PB_MALE);
-  const clips = order.map((v) => {
-    const base = PB_MALE[v];
-    const df = fitFormantScale([...base, 0]).deltaF;
-    return { v, sig: synthVowel({ f0, formants: [...base, 3.5 * df], seconds, sampleRate: SR }) };
-  });
+  // F1–F3 P&B, F4 the measured Hillenbrand adult-male mean (tools/rhotic-stimuli.mjs, the
+  // table tools/rho-rhotic.mjs drives its live path from, so the two reports describe the same
+  // stimuli).
+  const clips = order.map((v) => (
+    { v, sig: synthVowel({ f0, formants: stimulusFormants(v), seconds, sampleRate: SR }) }));
   const perVowel = {};
   // Two passes: the first fills the ~1.7 s pooling window, the second is scored. Scoring the
   // first would be scoring the warm-up. Same protocol as tools/rho-rhotic.mjs.
