@@ -22,6 +22,30 @@ export const PHRASE_SECS = 6.0;
 // Below this a production has not produced enough evidence to be worth scoring a ceiling on.
 export const VOWEL_MIN_WINDOWS = 12;
 // How many times the quick room check listens again after hearing someone talk.
+// What a hold step needs to know: is a voice being heard right now, and how loud is the input?
+// `metrics.energy` answers neither. It is normalized against the speaker's own recent loudness, so
+// a steady held vowel (exactly what these steps ask for) becomes the new normal and reads ~0
+// within about 1.3 s. Gated on it, the vowel check failed on 2 of 3 synthetic vowels held for
+// 4.5 s, resonance setup kept only 48–63% of a hold's readings, and every level bar in the wizard
+// dropped to empty while the person was still holding the note.
+//
+// "Heard" is a confident pitch in a window whose absolute level is above the room's noise floor.
+export const HEARD_MIN_PITCH_CONFIDENCE = 0.5;
+export function voiceHeard(analyzer) {
+  const rms = analyzer?.inputRms;
+  return analyzer?.lastPitch > 0
+    && analyzer.pitchConfidence >= HEARD_MIN_PITCH_CONFIDENCE
+    && Number.isFinite(rms) && rms > (analyzer.noiseFloor || 0);
+}
+
+// Level-meter fill, 0..1, on a decibel scale: -60 dBFS reads empty, -10 dBFS full. A held note
+// keeps a steady bar instead of draining to nothing.
+export function inputLevel(analyzer) {
+  const rms = analyzer?.inputRms;
+  if (!(rms > 0)) return 0;
+  return Math.max(0, Math.min(1, (20 * Math.log10(rms) + 60) / 50));
+}
+
 export const ROOM_CHECK_MAX_RETRIES = 2;
 
 // Three postures. Only the two DELIBERATE extremes set the ends of the span; habitual sets
@@ -327,8 +351,7 @@ export class CalibrationWizard {
       const dt = (now - last) / 1000;
       last = now;
       this._stepAnalyzer(analyzer, dt);
-      const e = analyzer.metrics?.energy || 0;
-      if (vuFill) vuFill.style.width = `${Math.min(100, e * 500)}%`;
+      if (vuFill) vuFill.style.width = `${inputLevel(analyzer) * 100}%`;
       const sample = analyzer.captureStats?.endSample;
       const fresh = !analyzer.capture || (sample != null && sample !== lastSample);
       if (fresh && !analyzer.inputClipped) onFrame();
@@ -449,10 +472,9 @@ export class CalibrationWizard {
       last = now;
       this._stepAnalyzer(analyzer, dt);
 
-      const e = analyzer.metrics?.energy || 0;
-      if (vuFill) vuFill.style.width = `${Math.min(100, e * 500)}%`;
+      if (vuFill) vuFill.style.width = `${inputLevel(analyzer) * 100}%`;
 
-      if (analyzer.formantConfidence > 0.3 && analyzer.vowelLikelihood > 0.3 && e > 0.05 &&
+      if (analyzer.formantConfidence > 0.3 && analyzer.vowelLikelihood > 0.3 && voiceHeard(analyzer) &&
           analyzer.smoothF1 > 0 && analyzer.smoothF2 > 0 && analyzer.formantDispersionHz > 0) {
         f1.push(analyzer.smoothF1);
         f2.push(analyzer.smoothF2);
@@ -553,10 +575,7 @@ export class CalibrationWizard {
       last = now;
       this._stepAnalyzer(analyzer, dt);
 
-      if (vuFill) {
-        const e = analyzer.metrics?.energy || 0;
-        vuFill.style.width = `${Math.min(100, e * 500)}%`;
-      }
+      if (vuFill) vuFill.style.width = `${inputLevel(analyzer) * 100}%`;
 
       const elapsed = (performance.now() - roomStart) / 1000;
       const pct = Math.min(40, 10 + (elapsed / calDuration) * 30);
@@ -710,17 +729,17 @@ export class CalibrationWizard {
         ctx.stroke();
 
         const v = analyzer.metrics?.vowel || 0;
-        const e = analyzer.metrics?.energy || 0;
+        const heard = voiceHeard(analyzer);
         const clamp01 = (val) => Math.max(0, Math.min(1, val));
         
         let markerDist = 0;
         let isAligned = false;
         
-        if (e < 0.05) {
+        if (!heard) {
           markerDist = 120;
         } else {
           markerDist = 120 * (1.0 - clamp01(v / 0.28));
-          if (v > 0.28 && e > 0.05) {
+          if (v > 0.28) {
              isAligned = true;
           }
         }
@@ -745,7 +764,8 @@ export class CalibrationWizard {
       const pct = Math.min(90, 50 + (elapsed / minVowelTime) * 40);
       if (this.progressEl) this.progressEl.style.width = `${pct}%`;
 
-      if (analyzer.metrics.vowel > 0.28 && analyzer.metrics.energy > 0.05) {
+      const heardNow = voiceHeard(analyzer);
+      if (analyzer.metrics.vowel > 0.28 && heardNow) {
         vowelStable += dt;
         if (vowelStable > 1.2) vowelPassed = true;
       } else {
@@ -755,7 +775,6 @@ export class CalibrationWizard {
       // The instruction stays on screen the whole time, with a status line under it that says
       // what is being heard — so someone who is not getting through is told so, instead of being
       // offered "Next" as if it had worked.
-      const heardNow = analyzer.metrics.energy > 0.05;
       const vowelState = vowelPassed ? 'passed'
         : heardNow ? 'holding'
           : elapsed >= 1.5 ? 'quiet' : 'start';
@@ -775,7 +794,13 @@ export class CalibrationWizard {
         this._setStep(vowelState === 'passed' ? 'Step 2 of 2 · Hold a Vowel ✓' : 'Step 2 of 2 · Hold a Vowel', d, Math.max(50, pct));
       }
 
-      if (elapsed >= minVowelTime && this.nextBtn && this.nextBtn.style.display === 'none') {
+      // Until the vowel has been heard there is nothing to confirm, so the only way on is an
+      // honest skip. A "Next" here used to lead straight to "🎉 All Set! Calibration complete"
+      // and a `completed` outcome for a check that never heard a voice.
+      if (elapsed >= minVowelTime && this.skipBtn && this.skipBtn.style.display === 'none') {
+        this._showBtn(this.skipBtn, 'Skip check');
+      }
+      if (vowelPassed && this.nextBtn && this.nextBtn.style.display === 'none') {
         this._showBtn(this.nextBtn, 'Next');
         this._showBtn(this.skipBtn, 'Skip');
       }
@@ -808,7 +833,8 @@ export class CalibrationWizard {
 
     // Same safeguard for the final confirmation step.
     const vowelChoice = pendingChoice ?? await this._waitForClick(5000, 'next');
-    if (vowelChoice === 'skip') {
+    // A "next" can only mean done once the vowel was heard. Anything else is a skip.
+    if (vowelChoice === 'skip' || !vowelPassed) {
       this._hide();
       return { outcome: 'partial', skipped: true, reason: 'user-skip-vowel-step' };
     }

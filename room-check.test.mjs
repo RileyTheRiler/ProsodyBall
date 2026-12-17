@@ -97,3 +97,64 @@ test('resetCalibration clears the flag so a retry is judged on its own audio', a
   assert.equal(a.noiseCalibrationSpeechSuspected, false);
   assert.ok(a.noiseFloor < 0.02, `retry in a quiet room should set a low floor, got ${a.noiseFloor}`);
 });
+
+// ---- Room calibration carried to the next session on the same input ----------------------------
+// stop() resets the analyzer and the wizard runs once per page, so the second session ("Again")
+// started with no room calibration at all. The game now exports it at stop and restores it.
+
+test('a measured room calibration exports, and restores into the next session analyzer', async () => {
+  const first = await roomCheck(fanNoise(1.4, 0.004, 7));
+  assert.ok(first.isCalibrated && first.noiseSpectralProfile, 'the room check measured a profile');
+  const snap = first.exportRoomCalibration();
+  assert.ok(snap);
+  first.noiseSpectralProfile[0] += 1; // later changes to the live profile don't leak into the snapshot
+
+  const next = new VoiceAnalyzer();
+  await next.start(null, { deviceId: 'mock', waitForRoomCheck: true });
+  next.audioCtx.sampleRate = SR;
+  next.isCalibrated = false;
+  assert.equal(next.restoreRoomCalibration(snap), true);
+  assert.equal(next.isCalibrated, true);
+  assert.equal(next.waitingForRoomCheck, false);
+  assert.equal(next.noiseFloor, snap.noiseFloor);
+  assert.equal(next.hfNoiseFloor, snap.hfNoiseFloor);
+  assert.equal(next.pitchRoomFloor, snap.pitchRoomFloor);
+  assert.deepEqual(Array.from(next.noiseSpectralProfile), Array.from(snap.noiseSpectralProfile));
+  assert.notEqual(next.noiseSpectralProfile, snap.noiseSpectralProfile, 'a copy, not shared state');
+});
+
+test('a room calibration is never applied to a different analysis grid, or over a fresh one', async () => {
+  const first = await roomCheck(fanNoise(1.4, 0.004, 8));
+  const snap = first.exportRoomCalibration();
+  const other = new VoiceAnalyzer();
+  await other.start(null, { deviceId: 'mock' });
+  other.isCalibrated = false;
+  other.audioCtx.sampleRate = SR === 48000 ? 44100 : 48000;
+  assert.equal(other.restoreRoomCalibration(snap), false, 'other sample rate');
+  other.audioCtx.sampleRate = SR;
+  other.isCalibrated = true;
+  assert.equal(other.restoreRoomCalibration(snap), false, 'already calibrated this session');
+
+  const fallback = new VoiceAnalyzer();
+  await fallback.start(null, { deviceId: 'mock' });
+  fallback.audioCtx.sampleRate = SR;
+  fallback.resetCalibration();
+  fallback.finalizeNoiseCalibration(); // nothing measured
+  assert.equal(fallback.exportRoomCalibration(), null, 'a fallback floor is not a room measurement');
+});
+
+test('the room calibration key names the device and its processing, and is null without one', async () => {
+  const a = new VoiceAnalyzer();
+  await a.start(null, { deviceId: 'mock' });
+  a.audioCtx.sampleRate = 48000;
+  const track = (settings) => ({ getAudioTracks: () => [{ getSettings: () => settings }] });
+  a.stream = track({ deviceId: 'usb-mic', echoCancellation: false, noiseSuppression: false, autoGainControl: false });
+  const key = a.roomCalibrationInputKey();
+  assert.equal(key, 'usb-mic|0|0|0|48000');
+  a.stream = track({ deviceId: 'usb-mic', echoCancellation: false, noiseSuppression: true, autoGainControl: false });
+  assert.notEqual(a.roomCalibrationInputKey(), key, 'noise suppression changes what the room sounds like');
+  a.stream = track({ deviceId: 'laptop-mic', echoCancellation: false, noiseSuppression: false, autoGainControl: false });
+  assert.notEqual(a.roomCalibrationInputKey(), key);
+  a.stream = track({}); // e.g. the phone mic over WebRTC
+  assert.equal(a.roomCalibrationInputKey(), null);
+});

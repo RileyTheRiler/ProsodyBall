@@ -672,6 +672,32 @@ try {
   console.log('File analysis:', fileStats);
   await filePage.close();
 
+  // Blocked site storage: reading window.localStorage throws. The app used to read saved settings
+  // in the game's constructor without a guard, so it never initialized at all.
+  const blockedPage = await browser.newPage();
+  const blockedErrors = [];
+  blockedPage.on('pageerror', error => blockedErrors.push(error.message));
+  await blockedPage.evaluateOnNewDocument(() => {
+    Object.defineProperty(window, 'localStorage', {
+      configurable: true,
+      get() { throw new DOMException('The operation is insecure.', 'SecurityError'); },
+    });
+  });
+  await blockedPage.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+  await blockedPage.waitForFunction(() => !!window.voxGame, { timeout: 8000 }).catch(() => {});
+  const blocked = await blockedPage.evaluate(async () => {
+    if (!window.voxGame) return { initialized: false };
+    // A setting chosen this session sticks for the session, even though it cannot persist.
+    window.voxGame._practiceChooseGoal('masculinization');
+    const { safeStorage } = await import('./safe-storage.js');
+    return { initialized: true, goal: window.voxGame.goalMode, stored: safeStorage.getItem('vox:goalMode'), persistent: safeStorage.persistent };
+  });
+  if (!blocked.initialized || blockedErrors.length || blocked.stored !== 'masculinization' || blocked.persistent) {
+    throw new Error('App did not start with storage blocked: ' + JSON.stringify({ ...blocked, blockedErrors }));
+  }
+  console.log('Storage blocked:', blocked);
+  await blockedPage.close();
+
   console.log(`[smoke:${browserName}] PASS`);
 } catch (err) {
   console.error(`[smoke:${browserName}] FAIL`, err);
