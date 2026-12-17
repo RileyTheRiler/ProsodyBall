@@ -89,3 +89,17 @@ test('manifest icons exist, are listed in the shell, and PNGs match their declar
     assert.equal(`${width}x${height}`, icon.sizes, `${icon.src} size`);
   }
 });
+
+// Other pages on the same origin (a Vercel preview, another tool on the same host) keep their own
+// caches. Activation may only retire this app's earlier shell caches, never everything else.
+test('service worker activation deletes only its own older shell caches', async () => {
+  const deleted = [];
+  const current = readFileSync(new URL('./service-worker.js', import.meta.url), 'utf8')
+    .match(/CACHE_PREFIX = '([^']+)'[\s\S]*?CACHE_NAME = `\$\{CACHE_PREFIX\}([^`]+)`/).slice(1).join('');
+  caches.keys = async () => [current, 'prosodyball-shell-v1', 'prosodyball-shell-v7', 'other-app-cache', 'workbox-precache-v2'];
+  caches.delete = async (key) => { deleted.push(key); return true; };
+  let done;
+  handlers.get('activate')({ waitUntil: (p) => { done = p; } });
+  await done;
+  assert.deepEqual(deleted.sort(), ['prosodyball-shell-v1', 'prosodyball-shell-v7']);
+});

@@ -122,28 +122,57 @@ test('calibration wizard returns skipped outcome on initial skip', async () => {
   assert.equal(result.reason, 'user-skip');
 });
 
-test('calibration wizard completes when analyzer passes checks', async () => {
-  const { wizard, els } = buildWizard();
-  const analyzer = {
+// A held vowel as the analyzer reports it: a confident pitch in a window above the room floor.
+// metrics.energy is deliberately 0. It is relative to the speaker's recent loudness, and a steady
+// held vowel drives it there within about 1.3 s, which is why the wizard must not gate on it.
+function heldVowelAnalyzer() {
+  return {
     noiseCalibrationDuration: 0.01,
     isCalibrated: false,
-    metrics: { vowel: 0.5, energy: 0.2 },
+    noiseFloor: 0.01,
+    metrics: { vowel: 0.5, energy: 0 },
+    lastPitch: 0, pitchConfidence: 0, inputRms: 0,
     update() {
       this.isCalibrated = true;
       this.metrics.vowel = 0.5;
-      this.metrics.energy = 0.2;
+      this.lastPitch = 110; this.pitchConfidence = 0.95; this.inputRms = 0.08;
     }
   };
+}
+
+test('calibration wizard completes when the vowel is heard, even as relative energy reads 0', async () => {
+  const { wizard, els } = buildWizard();
+  const analyzer = heldVowelAnalyzer();
 
   const runPromise = wizard.run(analyzer);
   els.calNextBtn.click(); // start
-  await new Promise((r) => setTimeout(r, 120));
+  await waitFor(() => els.calStepTitle.textContent.includes('Room Check ✓'));
   els.calNextBtn.click(); // step 1 next
-  await new Promise((r) => setTimeout(r, 120));
+  await waitFor(() => els.calStepTitle.textContent.includes('Hold a Vowel ✓'), 4000);
+  assert.equal(els.calNextBtn.textContent, 'Next');
   els.calNextBtn.click(); // step 2 next
 
   const result = await runPromise;
   assert.equal(result.outcome, 'completed');
+});
+
+test('pressing on before the vowel was heard is a skip, never "All Set"', async () => {
+  const { wizard, els } = buildWizard();
+  const analyzer = roomAnalyzer(0);
+  analyzer.metrics = { vowel: 0, energy: 0 }; // nobody is making a sound
+  const run = wizard.run(analyzer);
+  els.calNextBtn.click(); // Calibrate
+  await waitFor(() => els.calStepTitle.textContent.includes('Room Check ✓'));
+  els.calNextBtn.click(); // on to the vowel
+  await waitFor(() => els.calStepTitle.textContent.includes('Hold a Vowel'));
+  await waitFor(() => els.calSkipBtn.style.display === 'inline-block', 4000);
+  assert.equal(els.calSkipBtn.textContent, 'Skip check');
+  assert.equal(els.calNextBtn.style.display, 'none', 'nothing to confirm yet');
+  els.calNextBtn.click(); // even a stray click on the hidden button
+  const result = await run;
+  assert.notEqual(result.outcome, 'completed');
+  assert.equal(result.reason, 'user-skip-vowel-step');
+  assert.doesNotMatch(els.calStepTitle.textContent, /All Set/);
 });
 
 // ===== Phase 4: the guided vowel-set flow =====================================================

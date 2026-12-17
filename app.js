@@ -1,4 +1,5 @@
 import { attachCapture, clippedWindow, captureSuffix } from './audio-capture.js';
+import { safeStorage } from './safe-storage.js';
 import { computeProsodyScore, computeRawProsody, pitchHzToPosition, getMicDiagnostics, ensureAudioContextRunning, clamp01, computeFrameReliability, normalizeAgainstPercentiles, normalizeAgainstRange, computeWeightTarget, computeAttackHardness, computeGenderScore, genderScoreToHue, computeSpectralCentroid, fitFormantDispersion, formantEstimateConfidence, computeCepstrum, computeCPP, computeGenderScoreMulti, computeModalF0Femininity, computeSibilantFemininity, dispersionToFemininity, cppToFemininity, aPosterioriSnrDb, snrToConfidence, snrTier, adaptiveOverSubtraction, NOISE_PROFILE_UPDATE_RATE, steadyStateWeight, selectResonanceMethod, FEMINIZATION_CUE_WEIGHTS, MASCULINIZATION_CUE_WEIGHTS, pitchHzToLogPosition, semitoneSpread, noiseCalibrationKeepMask, roomCheckLooksLikeSpeech, summarizeVoiceCloud, voiceMapZoneFromRules, fitPersonalRange, rangeFromExtremeSamples, summarizeClipMetrics, summarizePhraseTake, fitFormantScale, formantPatternResiduals, resonanceAbsoluteV2, poolFormantScale, resonanceScoreV1, classifyVowel, f2PositionFromResidual, normalizeResidualScale, VOWEL_TEMPLATE_FORMANTS, ResonanceAggregator, frameValidity, formantMeasurementNoise, crossEstimatorAgreement, resonanceConfidence, RESONANCE_CONFIDENCE_FLOOR, spectralBrightness, windowHomogeneity, rhoticFromRho, residualScaleFactor, selectLpcCeiling, LPC_DEFAULT_CEILING_HZ, LPC_CEILING_CANDIDATES_HZ, LPC_CEILING_MIN_FRAMES, FORMANT_NOISE_F0_REF_HZ } from './dsp-utils.js';
 import {
   RESONANCE_METRIC_VERSION, RESONANCE_SCALE_ABSOLUTE, RESONANCE_SCALE_CONTROL,
@@ -228,6 +229,7 @@ export class VoiceAnalyzer {
     this.lastPitch = 0;
     this.lastVoicedHz = 0;
     this.smoothPitchHz = 160; // smoothed Hz for color mapping
+    this.inputRms = 0; // RMS of the latest analysis window (absolute, not normalized)
     this._pitchWorkspace = {};
     this.pitchConfidence = 0;  // 0=unreliable, 1=very confident (from YIN CMND)
     this.capture = null;
@@ -925,6 +927,64 @@ export class VoiceAnalyzer {
    * to trust a per-bin profile at all, so the profile is dropped and the session runs on the
    * scalar voice-band fallback instead — no profile beats a bad one.
    */
+  // The room as last measured on this input, so the next session on the same microphone can start
+  // calibrated. stop() resets the analyzer, and the wizard runs only once per page, so every
+  // session after the first used to start from nothing: no per-bin noise profile (no spectral
+  // subtraction), no consonant noise baseline (fan hiss read as articulation), no room pitch
+  // floor, and the default 0.015 floor instead of the measured one. Nothing told the user.
+  exportRoomCalibration() {
+    if (!this.isCalibrated || !this.noiseSpectralProfile || !this.audioCtx) return null;
+    return {
+      sampleRate: this.audioCtx.sampleRate,
+      noiseSpectralProfile: Float32Array.from(this.noiseSpectralProfile),
+      noiseFloor: this.noiseFloor,
+      hfNoiseFloor: this.hfNoiseFloor,
+      pitchRoomFloor: this.pitchRoomFloor,
+      voiceBandNoisePow: this.voiceBandNoisePow,
+      syllableThreshold: this.syllableThreshold,
+      sustainedThreshold: this.sustainedThreshold,
+      speechSuspected: this.noiseCalibrationSpeechSuspected,
+    };
+  }
+
+  // Apply a snapshot from exportRoomCalibration() in place of a new room check. Refused unless the
+  // analysis matches it exactly (sample rate and spectrum size): a profile measured on another
+  // grid would be subtracted from the wrong frequencies.
+  restoreRoomCalibration(snap) {
+    if (!snap || this.isCalibrated || !this.audioCtx || snap.sampleRate !== this.audioCtx.sampleRate) return false;
+    if (!this.frequencyData || snap.noiseSpectralProfile?.length !== this.frequencyData.length) return false;
+    this.noiseSpectralProfile = Float32Array.from(snap.noiseSpectralProfile);
+    this.noiseFloor = snap.noiseFloor;
+    this.hfNoiseFloor = snap.hfNoiseFloor;
+    this.pitchRoomFloor = snap.pitchRoomFloor;
+    this.voiceBandNoisePow = snap.voiceBandNoisePow;
+    this.syllableThreshold = snap.syllableThreshold;
+    this.sustainedThreshold = snap.sustainedThreshold;
+    this.noiseCalibrationSpeechSuspected = !!snap.speechSuspected;
+    this.roomContaminated = false;
+    this.noiseCalibrationSamples = [];
+    this.noiseCalibrationMags = [];
+    this.hfCalibrationSamples = [];
+    this.waitingForRoomCheck = false;
+    this.isCalibrated = true;
+    console.log(`Room calibration reused: floor=${(this.noiseFloor * 1000).toFixed(1)}mRMS`);
+    return true;
+  }
+
+  // Which input a room calibration belongs to: the device, its browser processing (echo
+  // cancellation, noise suppression and gain control all change what the room sounds like) and
+  // the sample rate. Null when it cannot be told: audio files, and streams with no device id
+  // (the phone mic arrives over WebRTC and its room can change between sessions).
+  roomCalibrationInputKey() {
+    if (this.audioElement || !this.audioCtx) return null;
+    const track = this.stream?.getAudioTracks?.()[0];
+    const settings = track?.getSettings?.() || {};
+    if (!settings.deviceId) return null;
+    const flag = (v) => (v === true ? '1' : v === false ? '0' : '?');
+    return [settings.deviceId, flag(settings.echoCancellation), flag(settings.noiseSuppression),
+      flag(settings.autoGainControl), this.audioCtx.sampleRate].join('|');
+  }
+
   finalizeNoiseCalibration() {
     if (this.isCalibrated) return;
     const samples = this.noiseCalibrationSamples;
@@ -1310,6 +1370,9 @@ export class VoiceAnalyzer {
       rms += this.timeDomainData[i] * this.timeDomainData[i];
     }
     rms = Math.sqrt(rms / this.timeDomainData.length);
+    // Absolute input level of this window. metrics.energy is relative to the speaker's recent
+    // loudness, so it cannot say "a voice is being heard" or drive a level meter.
+    this.inputRms = rms;
 
     // --- Noise floor calibration ---
     // Collect ambient noise samples for ~1s, then compute thresholds
@@ -3715,15 +3778,15 @@ export class VoxBallGame {
     this.themeMode = 'highcontrast';
     this.colorblindMode = false;
     // Orb color mode: 'pitch' (hue from F0) or 'gender' (hue from perceived vocal gender).
-    this.colorMode = localStorage.getItem('vox:colorMode') || 'pitch';
-    this.dafEnabled = localStorage.getItem('vox:daf:enabled') === 'true';
-    this.dafDelayMs = parseInt(localStorage.getItem('vox:daf:delayMs') || '75');
+    this.colorMode = safeStorage.getItem('vox:colorMode') || 'pitch';
+    this.dafEnabled = safeStorage.getItem('vox:daf:enabled') === 'true';
+    this.dafDelayMs = parseInt(safeStorage.getItem('vox:daf:delayMs') || '75');
     // Default OFF so DAF plays back the full raw voice band instead of cutting bass.
-    this.dafBassFilter = localStorage.getItem('vox:daf:bassFilter') === 'true';
+    this.dafBassFilter = safeStorage.getItem('vox:daf:bassFilter') === 'true';
     // Optional voice-only measurement gate; see speech-gate.js. Default off.
-    this.speechGateEnabled = localStorage.getItem('vox:speechGate') === 'true';
+    this.speechGateEnabled = safeStorage.getItem('vox:speechGate') === 'true';
     // '' means system default. Only honoured where setSinkId exists.
-    this.dafOutputDeviceId = localStorage.getItem('vox:daf:outputDeviceId') || '';
+    this.dafOutputDeviceId = safeStorage.getItem('vox:daf:outputDeviceId') || '';
     // Native Web Audio delay line; see daf-engine.js for why it is not a JS buffer loop.
     this.daf = new DafEngine({ delayMs: this.dafDelayMs, bassFilter: this.dafBassFilter });
     this.smoothGenderScore = 0.5; // EMA of the 0..1 perceived-gender score (0.5 = androgynous)
@@ -3732,7 +3795,7 @@ export class VoxBallGame {
     // original baseline); these are user-toggleable. Intonation is a sociolinguistic stereotype
     // (not anatomy) so it defaults OFF.
     const cueOn = (key, dflt) => {
-      const v = localStorage.getItem(key);
+      const v = safeStorage.getItem(key);
       return v == null ? dflt : v === 'true';
     };
     this.genderCues = {
@@ -3747,7 +3810,7 @@ export class VoxBallGame {
     };
     // Goal direction: 'feminization' | 'masculinization'. Determines cue weights and
     // incongruence-guard direction. Defaults to feminization.
-    const storedGoal = localStorage.getItem('vox:goalMode');
+    const storedGoal = safeStorage.getItem('vox:goalMode');
     this.goalMode = storedGoal === 'masculinization' ? 'masculinization' : 'feminization';
     this.gameMode = 'ball';
 
@@ -3804,7 +3867,7 @@ export class VoxBallGame {
       flashMetric: '',     // which metric tripped (for display)
     };
     try {
-      const savedVibration = parseVibrationPreferences(localStorage.getItem(VIBRATION_STORAGE_KEY));
+      const savedVibration = parseVibrationPreferences(safeStorage.getItem(VIBRATION_STORAGE_KEY));
       this.vibration.enabled = savedVibration.enabled;
       // §3.5's migration, run on the way in rather than at the fire path, so a rule is never in
       // memory in a state where a later code path might read it as current. Every resonance
@@ -3822,7 +3885,7 @@ export class VoxBallGame {
       // load, which is harmless, but it would also mean the exported settings bundle still
       // carried unversioned rules — and that bundle is how a rule reaches a second device.
       if (migration.migrated > 0) {
-        localStorage.setItem(VIBRATION_STORAGE_KEY, serializeVibrationPreferences(this.vibration));
+        safeStorage.setItem(VIBRATION_STORAGE_KEY, serializeVibrationPreferences(this.vibration));
       }
     } catch {
       // Storage can be unavailable in private/embedded contexts; defaults remain usable.
@@ -3836,7 +3899,7 @@ export class VoxBallGame {
     // back to the published population span rather than to a number it cannot interpret.
     this.resonanceProfileStatus = 'absent';
     try {
-      const parsed = parseResonanceProfile(localStorage.getItem(RESONANCE_PROFILE_KEY));
+      const parsed = parseResonanceProfile(safeStorage.getItem(RESONANCE_PROFILE_KEY));
       this.resonanceProfileStatus = parsed.reason;
       if (parsed.profile) this.analyzer.applyResonanceProfile(parsed.profile);
     } catch {
@@ -3857,11 +3920,11 @@ export class VoxBallGame {
     this.resonanceSpanNoticeDismissed = false;
     try {
       const keys = [];
-      for (let i = 0; i < localStorage.length; i++) keys.push(localStorage.key(i));
+      for (let i = 0; i < safeStorage.length; i++) keys.push(safeStorage.key(i));
       this.resonanceSpanNotice = resonanceSpanNotice({
         profileStatus: this.resonanceProfileStatus,
         returningUser: isReturningUser(keys),
-        acknowledged: localStorage.getItem(RESONANCE_NOTICE_KEY) === '1',
+        acknowledged: safeStorage.getItem(RESONANCE_NOTICE_KEY) === '1',
       });
     } catch {
       // No storage means no evidence the app was used before, so no notice. A first run in a
@@ -3896,16 +3959,16 @@ export class VoxBallGame {
     };
 
     // ====== ACCESSIBILITY ======
-    this.userMotionPreference = localStorage.getItem('vox:motionPreference') || 'auto';
+    this.userMotionPreference = safeStorage.getItem('vox:motionPreference') || 'auto';
     this.micInputPreferences = {
-      deviceId: localStorage.getItem('vox:micDeviceId') || 'default',
+      deviceId: safeStorage.getItem('vox:micDeviceId') || 'default',
       // Default OFF: phones route echo cancellation / noise suppression / AGC through a
       // telephony-style voice processing pipeline that band-limits the signal (cutting
       // both low and high frequencies), which is what makes captured/played-back voice
       // sound duller and "deeper" than the raw mic input.
-      echoCancellation: localStorage.getItem('vox:echoCancellation') === 'true',
-      noiseSuppression: localStorage.getItem('vox:noiseSuppression') === 'true',
-      autoGainControl: localStorage.getItem('vox:autoGainControl') === 'true',
+      echoCancellation: safeStorage.getItem('vox:echoCancellation') === 'true',
+      noiseSuppression: safeStorage.getItem('vox:noiseSuppression') === 'true',
+      autoGainControl: safeStorage.getItem('vox:autoGainControl') === 'true',
     };
     this.reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.baseParticleScale = 1;
@@ -3926,6 +3989,7 @@ export class VoxBallGame {
     this.bulbController = new BulbController({ swatchId: 'bulbSimSwatch', statusId: 'bulbStatus' });
     this.necklaceController = new NecklaceController({ onStatus: (s) => this._onNecklaceStatus(s) });
     this.hasCompletedCalibration = false;
+    this._roomCalibration = null; // { key, snap }: the last measured room, per input
     this.guidedStartTs = 0;
     this.guidedDurationSec = 5;
     this.guidedDismissed = false;
@@ -5052,7 +5116,7 @@ export class VoxBallGame {
 
   static hasChosenGoal() {
     try {
-      return localStorage.getItem('vox:goalMode') != null;
+      return safeStorage.getItem('vox:goalMode') != null;
     } catch {
       return true; // no storage: don't ask on every open
     }
@@ -5060,7 +5124,7 @@ export class VoxBallGame {
 
   _practiceChooseGoal(goal) {
     this.goalMode = goal === 'masculinization' ? 'masculinization' : 'feminization';
-    try { localStorage.setItem('vox:goalMode', this.goalMode); } catch { /* private mode */ }
+    try { safeStorage.setItem('vox:goalMode', this.goalMode); } catch { /* private mode */ }
     const select = document.getElementById('goalModeSelect');
     if (select) select.value = this.goalMode;
     if (this.practice.stage === 'goal') this.practice.stage = 'prompt';
@@ -5878,7 +5942,7 @@ export class VoxBallGame {
           || mics.some((mic) => mic.deviceId === this.micInputPreferences.deviceId);
         if (!hasStoredDevice) {
           this.micInputPreferences.deviceId = 'default';
-          localStorage.setItem('vox:micDeviceId', 'default');
+          safeStorage.setItem('vox:micDeviceId', 'default');
         }
         syncMicSettingsUi();
       } catch (err) {
@@ -6184,7 +6248,7 @@ export class VoxBallGame {
         // Recover automatically if a previously saved device is no longer available.
         if (!selectedAudioFile && !result.ok && result.error === 'NotFoundError' && this.micInputPreferences.deviceId !== 'default') {
           this.micInputPreferences.deviceId = 'default';
-          localStorage.setItem('vox:micDeviceId', 'default');
+          safeStorage.setItem('vox:micDeviceId', 'default');
           syncMicSettingsUi();
           result = await this.analyzer.start(selectedAudioFile, buildInputOptions());
         }
@@ -6273,6 +6337,13 @@ export class VoxBallGame {
         if (stats.processing.length) diagPanel.append(' · Processing active: ' + stats.processing.join(', '));
       }
       populateMicDevices();
+
+      // A later session on the same input starts with the room as it was last measured, instead
+      // of no room calibration at all (the wizard runs once per page). Recalibrate measures anew.
+      const roomKey = this.analyzer.roomCalibrationInputKey();
+      if (this.hasCompletedCalibration && roomKey && this._roomCalibration?.key === roomKey) {
+        this.analyzer.restoreRoomCalibration(this._roomCalibration.snap);
+      }
 
       if (!result.audioElement && !this.hasCompletedCalibration) {
         let calResult = { outcome: 'incomplete', skipped: true, reason: 'timeout-guard' };
@@ -6418,6 +6489,10 @@ export class VoxBallGame {
       document.getElementById('dafBtn')?.setAttribute('aria-expanded', 'false');
       this.isRunning = false;
       this.wakeLock.release();
+      // Keep this input's room calibration for the next session (stop() resets the analyzer).
+      const roomSnap = this.analyzer.exportRoomCalibration();
+      const roomKey = this.analyzer.roomCalibrationInputKey();
+      if (roomSnap && roomKey) this._roomCalibration = { key: roomKey, snap: roomSnap };
       this.analyzer.stop();
       cleanupPhoneMic();
       startBtn.textContent = '🎙 Start';
@@ -6618,7 +6693,7 @@ export class VoxBallGame {
       // voice profile" control that left a calibrated span in localStorage would put the app
       // back on a span the user believes they cleared.
       this.analyzer.clearResonanceProfile();
-      try { localStorage.removeItem(RESONANCE_PROFILE_KEY); } catch { /* storage may be unavailable */ }
+      try { safeStorage.removeItem(RESONANCE_PROFILE_KEY); } catch { /* storage may be unavailable */ }
       const baseSustain = this.analyzer.defaultSustainedThreshold || this.analyzer.sustainedThreshold || 0.02;
       this.analyzer.sustainedThreshold = Math.max(0.01, baseSustain * cfg.sustainMul);
       this.analyzer.spectralTiltSmoothedDb += cfg.tiltShift;
@@ -6630,48 +6705,48 @@ export class VoxBallGame {
 
     micDeviceSelect?.addEventListener('change', (e) => {
       this.micInputPreferences.deviceId = e.target.value || 'default';
-      localStorage.setItem('vox:micDeviceId', this.micInputPreferences.deviceId);
+      safeStorage.setItem('vox:micDeviceId', this.micInputPreferences.deviceId);
       const phoneMicPanel = document.getElementById('phoneMicPanel');
       if (phoneMicPanel) phoneMicPanel.style.display = this.micInputPreferences.deviceId === 'phone-mic' ? '' : 'none';
     });
 
     colorModeSelect?.addEventListener('change', (e) => {
       this.colorMode = e.target.value === 'gender' ? 'gender' : 'pitch';
-      localStorage.setItem('vox:colorMode', this.colorMode);
+      safeStorage.setItem('vox:colorMode', this.colorMode);
       if (!this.isRunning) this.drawIdleScene();
     });
 
     goalModeSelect?.addEventListener('change', (e) => {
       this.goalMode = e.target.value === 'masculinization' ? 'masculinization' : 'feminization';
-      localStorage.setItem('vox:goalMode', this.goalMode);
+      safeStorage.setItem('vox:goalMode', this.goalMode);
     });
 
     for (const [cue, input] of Object.entries(genderCueInputs)) {
       input?.addEventListener('change', (e) => {
         this.genderCues[cue] = !!e.target.checked;
-        localStorage.setItem(`vox:genderCue:${cue}`, String(this.genderCues[cue]));
+        safeStorage.setItem(`vox:genderCue:${cue}`, String(this.genderCues[cue]));
         if (!this.isRunning) this.drawIdleScene();
       });
     }
 
     echoCancelToggle?.addEventListener('change', (e) => {
       this.micInputPreferences.echoCancellation = !!e.target.checked;
-      localStorage.setItem('vox:echoCancellation', String(this.micInputPreferences.echoCancellation));
+      safeStorage.setItem('vox:echoCancellation', String(this.micInputPreferences.echoCancellation));
     });
 
     noiseSuppressToggle?.addEventListener('change', (e) => {
       this.micInputPreferences.noiseSuppression = !!e.target.checked;
-      localStorage.setItem('vox:noiseSuppression', String(this.micInputPreferences.noiseSuppression));
+      safeStorage.setItem('vox:noiseSuppression', String(this.micInputPreferences.noiseSuppression));
     });
 
     autoGainToggle?.addEventListener('change', (e) => {
       this.micInputPreferences.autoGainControl = !!e.target.checked;
-      localStorage.setItem('vox:autoGainControl', String(this.micInputPreferences.autoGainControl));
+      safeStorage.setItem('vox:autoGainControl', String(this.micInputPreferences.autoGainControl));
     });
 
     speechGateToggle?.addEventListener('change', (e) => {
       this.speechGateEnabled = !!e.target.checked;
-      localStorage.setItem('vox:speechGate', String(this.speechGateEnabled));
+      safeStorage.setItem('vox:speechGate', String(this.speechGateEnabled));
       // Applies live — no restart needed. Reset so a stale open/closed state
       // from earlier in the session doesn't carry over.
       if (this.analyzer) {
@@ -6904,7 +6979,7 @@ export class VoxBallGame {
       const order = ['auto', 'low', 'full'];
       const idx = order.indexOf(this.userMotionPreference);
       this.userMotionPreference = order[(idx + 1) % order.length];
-      localStorage.setItem('vox:motionPreference', this.userMotionPreference);
+      safeStorage.setItem('vox:motionPreference', this.userMotionPreference);
       this._applyMotionPreferences();
       syncMotionToggleLabel();
     });
@@ -7052,7 +7127,7 @@ export class VoxBallGame {
       if (settingsDataStatus) settingsDataStatus.textContent = message;
     };
     document.getElementById('exportSettingsBtn')?.addEventListener('click', () => {
-      const bundle = exportPortableSettings(localStorage);
+      const bundle = exportPortableSettings(safeStorage);
       const blobUrl = URL.createObjectURL(new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' }));
       const link = Object.assign(document.createElement('a'), {
         href: blobUrl,
@@ -7068,7 +7143,7 @@ export class VoxBallGame {
       try {
         const file = importSettingsInput.files?.[0];
         if (!file) return;
-        const imported = importPortableSettings(localStorage, JSON.parse(await file.text()));
+        const imported = importPortableSettings(safeStorage, JSON.parse(await file.text()));
         setSettingsDataStatus(`Imported ${imported} preferences. Reloading…`);
         window.setTimeout(() => window.location.reload(), 500);
       } catch (error) {
@@ -7079,7 +7154,7 @@ export class VoxBallGame {
     });
     document.getElementById('resetSettingsBtn')?.addEventListener('click', () => {
       if (!window.confirm('Reset all ProsodyBall preferences and calibrations on this device?')) return;
-      const removed = resetPortableSettings(localStorage);
+      const removed = resetPortableSettings(safeStorage);
       setSettingsDataStatus(`Reset ${removed} saved values. Reloading…`);
       window.setTimeout(() => window.location.reload(), 500);
     });
@@ -7128,7 +7203,7 @@ export class VoxBallGame {
 
     const persistVibrationPreferences = () => {
       try {
-        localStorage.setItem(VIBRATION_STORAGE_KEY, serializeVibrationPreferences(this.vibration));
+        safeStorage.setItem(VIBRATION_STORAGE_KEY, serializeVibrationPreferences(this.vibration));
       } catch {
         // Alerts still work for this session when storage is unavailable.
       }
@@ -7415,7 +7490,7 @@ export class VoxBallGame {
 
     document.getElementById('dafOutputSelect')?.addEventListener('change', async (e) => {
       this.dafOutputDeviceId = e.target.value || '';
-      localStorage.setItem('vox:daf:outputDeviceId', this.dafOutputDeviceId);
+      safeStorage.setItem('vox:daf:outputDeviceId', this.dafOutputDeviceId);
       const hint = document.getElementById('dafOutputHint');
       const ok = await this.daf.setOutputDevice(this.dafOutputDeviceId);
       if (hint && !ok) {
@@ -7447,7 +7522,7 @@ export class VoxBallGame {
 
     document.getElementById('dafEnableToggle')?.addEventListener('change', (e) => {
       this.dafEnabled = e.target.checked;
-      localStorage.setItem('vox:daf:enabled', String(this.dafEnabled));
+      safeStorage.setItem('vox:daf:enabled', String(this.dafEnabled));
       dafBtn?.classList.toggle('active', this.dafEnabled);
       if (this.isRunning) {
         if (this.dafEnabled) this.startDAF();
@@ -7458,7 +7533,7 @@ export class VoxBallGame {
 
     document.getElementById('dafDelaySlider')?.addEventListener('input', (e) => {
       this.dafDelayMs = parseInt(e.target.value);
-      localStorage.setItem('vox:daf:delayMs', String(this.dafDelayMs));
+      safeStorage.setItem('vox:daf:delayMs', String(this.dafDelayMs));
       document.getElementById('dafDelayLabel').textContent = `${this.dafDelayMs}ms`;
       this.daf.setDelayMs(this.dafDelayMs);
       this._updateDafLatencyReadout();
@@ -7466,7 +7541,7 @@ export class VoxBallGame {
 
     document.getElementById('dafBassFilterToggle')?.addEventListener('change', (e) => {
       this.dafBassFilter = e.target.checked;
-      localStorage.setItem('vox:daf:bassFilter', String(this.dafBassFilter));
+      safeStorage.setItem('vox:daf:bassFilter', String(this.dafBassFilter));
       this.daf.setBassFilter(this.dafBassFilter);
     });
 
@@ -7522,7 +7597,7 @@ export class VoxBallGame {
       const result = await this.calibrationWizard.runVowelSetCalibration(this.analyzer, {
         onProfile: (profile) => {
           try {
-            localStorage.setItem(RESONANCE_PROFILE_KEY, serializeResonanceProfile(profile));
+            safeStorage.setItem(RESONANCE_PROFILE_KEY, serializeResonanceProfile(profile));
             this.resonanceProfileStatus = 'ok';
             // They are on their own range now, so the notice has nothing left to say.
             this.resonanceSpanNotice = null;
@@ -7682,7 +7757,7 @@ export class VoxBallGame {
     if (!affected.length) return;
     this.resonanceRulesNeedingReprompt = affected;
     try {
-      localStorage.setItem(VIBRATION_STORAGE_KEY, serializeVibrationPreferences(this.vibration));
+      safeStorage.setItem(VIBRATION_STORAGE_KEY, serializeVibrationPreferences(this.vibration));
     } catch { /* storage may be unavailable */ }
     this._renderVibRules?.();
   }
@@ -9170,7 +9245,7 @@ export class VoxBallGame {
   // above keeps saying which range they are on, which is where a reminder belongs.
   _acknowledgeResonanceSpanNotice() {
     this.resonanceSpanNoticeDismissed = true;
-    try { localStorage.setItem(RESONANCE_NOTICE_KEY, '1'); } catch { /* session-only is fine */ }
+    try { safeStorage.setItem(RESONANCE_NOTICE_KEY, '1'); } catch { /* session-only is fine */ }
   }
 
   _formatAdaptiveStatus(profile, learnedFormatter) {

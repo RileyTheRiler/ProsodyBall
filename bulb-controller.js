@@ -10,6 +10,8 @@
 //    which keeps ProsodyBall a static, backend-free app.
 //  - DOM and network access are guarded so this module is unit-testable in Node.
 
+import { safeStorage } from './safe-storage.js';
+
 const STORAGE_PREFIX = 'vox:bulb:';
 const DEFAULT_THROTTLE_MS = 150;   // max one wire command per this interval
 const SMOOTH_PER_SEC = 7;          // extra exponential smoothing on top of the analyzer
@@ -483,7 +485,7 @@ export class BulbController {
   } = {}) {
     const hasWindow = typeof window !== 'undefined';
     const hasDoc = typeof document !== 'undefined';
-    this.storage = storage !== undefined ? storage : (hasWindow ? window.localStorage : null);
+    this.storage = storage !== undefined ? storage : (hasWindow ? safeStorage : null);
     this.now = now || (typeof performance !== 'undefined' ? () => performance.now() : () => Date.now());
     this.fetchImpl = fetchImpl !== undefined
       ? fetchImpl

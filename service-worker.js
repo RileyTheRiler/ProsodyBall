@@ -1,4 +1,5 @@
-const CACHE_NAME = 'prosodyball-shell-v8';
+const CACHE_PREFIX = 'prosodyball-shell-';
+const CACHE_NAME = `${CACHE_PREFIX}v9`;
 const APP_SHELL = [
   './',
   './index.html',
@@ -27,6 +28,7 @@ const APP_SHELL = [
   './pitch-analysis-worker.js',
   './pwa.js',
   './scroll-cue.js',
+  './safe-storage.js',
   './manifest.webmanifest',
   './icons/app-icon.svg',
   './icons/icon-192.png',
@@ -43,7 +45,10 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))))
+      // Retire only this app's older shells. Other caches on the origin belong to someone else.
+      .then((keys) => Promise.all(keys
+        .filter((key) => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME)
+        .map((key) => caches.delete(key))))
       .then(() => self.clients.claim())
   );
 });
