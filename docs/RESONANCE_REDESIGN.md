@@ -1524,6 +1524,37 @@ precision over all frames, wrong 3.1% either way; 20 dB pink 87.8 → 88.1%, wro
 only the quarantined 12 dB conditions fail. Rainbow Passage: vowel yield 90.7% as before, displayed
 mean 0.4737 → 0.4704.
 
+**Tier 2: real recordings, and the tracker carry-over they found.** `tools/real-audio-benchmark.mjs`
+plays each of the 139 Hillenbrand speakers' twelve /hVd/ recordings (vowel-only cuts, 16 kHz, from
+the MLSpeech/hillenbrand_vowels dataset; not redistributable, so fetched into a git-ignored
+`.cache/` and never committed) through a fresh analyzer, one vowel after another with 150 ms gaps,
+and scores every voiced frame against the corpus's own formant tracks. The scale is right: 139/139
+speakers, median |error| 1.6%, p90 4.4%, every group within 1.6% median. Vowel identity was not:
+45.5% of frames. The loss was mostly the canonical tracker. On frames whose window lies inside the
+vowel, F2 within 10% of the reference was 83.3% raw and 87.4% after the gates, but 68.7% tracked;
+by frame since voicing resumed it climbed 13 → 35 → 43 → … → 77% over ten frames while the raw
+estimate sat flat at 84%. The filters kept their state through any gap shorter than the 12-frame
+stale bound and, never predicting while unmeasured, kept full confidence in it — so every vowel
+after a pause started as the one before it. A canonical formant unmeasured for more than
+`FORMANT_REACQUIRE_FRAMES` (4, ~67 ms) now restarts its filter at the next measurement
+(`_reacquireIfLost`); 2 and 8 frames measured within 0.4 points of 4.
+
+| Hillenbrand, 139 speakers | Before | After |
+|---|---:|---:|
+| Tracked F1 / F2 / F3 within 10% | 79.9 / 68.7 / 79.8% | 90.4 / 82.3 / 82.6% |
+| Vowel per frame: correct / wrong / abstain | 45.5 / 45.1 / 9.4% | 50.8 / 36.4 / 12.8% |
+| Vowel per token (majority of frames) | 53.8% | 59.5% |
+| Scale median absolute error (p90) | 1.6% (4.7%) | 1.6% (4.4%) |
+| Scale shown on voiced frames | 95.9% | 93.4% |
+
+Live check 97.5 / 97.2 / 96.3% at F0 110 / 130 / 180 (was 96.1% at 180). Frame-validity: clean
+unchanged; 20 dB white 87.1 → 87.5% precision, pink 88.1 → 88.5%, wrong 3.0% and 3.6%. Rainbow
+Passage: displayed-value yield 92.2% either way, vowel yield 90.7 → 87.6%, displayed mean 0.4704 →
+0.4667 (cost only; no ground truth). What is left is the classifier, not the tracker: on the
+corpus's published steady-state formants the templates score 58% on the nine non-rhotic vowels,
+with /i/→/ɪ/, /u/→/ʊ/ and /æ/→/ɛ/ the main confusions (/æ/ 17%). Those pairs differ in duration and
+formant movement, which a single-frame spectral pattern cannot see; adding those cues is open.
+
 ### Phase 6 — Port alignment — **C++ LANDED; Kotlin still open**
 
 - **C++ extended from ΔF-only to the scale/pattern split.** `voxFitFormantScale`,

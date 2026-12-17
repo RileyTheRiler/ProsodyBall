@@ -98,3 +98,46 @@ test('live: a held /ʌ/ straight after /u/ is read as /ʌ/, not /ɑ/', async () 
   assert.ok(!(got['ɑ'] > 0), `/ʌ/ read as /ɑ/ on ${got['ɑ']} of ${n} frames: ${JSON.stringify(got)}`);
   assert.ok((got['ʌ'] || 0) / n >= 0.9, JSON.stringify(got));
 });
+
+// A vowel after a pause starts from that vowel, not from the one before the pause.
+//
+// The canonical filters used to keep their state through any gap shorter than the 12-frame stale
+// bound (~0.2 s), and kept full confidence in it while nothing was measured, so the next vowel
+// was read for several frames as the previous one. On the Hillenbrand recordings (139 speakers,
+// tools/real-audio-benchmark.mjs) that cut tracked F2 within 10% of the corpus tracks to 68.7%
+// against 87.4% for the accepted measurements it was fed, and per-frame vowel identity from
+// 49.7% (raw) to 45.5%. "Settled" below is the tracker's own reading late in the vowel, so the
+// check is the tracker's carry-over alone, not any bias in the LPC estimate underneath it.
+test('live: a vowel after a 150 ms pause is tracked from its own first frames', async () => {
+  const SR = 44100, W = 4096, HOP = Math.round(SR / 60);
+  const fails = [];
+  for (const [before, after] of [['i', 'ɑ'], ['u', 'æ'], ['ɑ', 'i'], ['æ', 'u']]) {
+    for (const f0 of [110, 180]) {
+      const v = new VoiceAnalyzer();
+      await v.start(null, { deviceId: 'mock' });
+      v.audioCtx.sampleRate = SR;
+      v.isCalibrated = true; v.noiseFloor = 0.005; v.hfNoiseFloor = 0.001; v.micTiltBaselineDb = 0;
+      v.resonanceMethod = 'lpc';
+      const a = synthVowel({ f0, formants: stimulusFormants(before), seconds: 1.0, sampleRate: SR });
+      const b = synthVowel({ f0, formants: stimulusFormants(after), seconds: 1.0, sampleRate: SR });
+      const onset = a.length + Math.round(0.15 * SR);
+      const sig = new Float32Array(onset + b.length);
+      sig.set(a); sig.set(b, onset);
+      const tracked = [];
+      for (let i = 0; i + W <= sig.length; i += HOP) {
+        v.audioCtx._currentChunk = sig.subarray(i, i + W);
+        v.update(HOP / SR);
+        if (i >= onset && v._canF1Age === 0 && v._canF2Age === 0) tracked.push([v.canonicalF1, v.canonicalF2]);
+      }
+      assert.ok(tracked.length >= 20, `/${after}/ at F0 ${f0}: only ${tracked.length} measured frames`);
+      const settled = [0, 1].map((k) => tracked.slice(-10).map((t) => t[k]).sort((x, y) => x - y)[5]);
+      // The third measured frame: two updates to let go of the old vowel, no more.
+      const third = tracked[2];
+      [0, 1].forEach((k) => {
+        const off = third[k] / settled[k] - 1;
+        if (Math.abs(off) > 0.1) fails.push(`/${before}/→/${after}/ F0 ${f0}: F${k + 1} ${(100 * off).toFixed(0)}% off its settled ${settled[k].toFixed(0)} Hz`);
+      });
+    }
+  }
+  assert.deepEqual(fails, []);
+});
