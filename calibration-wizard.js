@@ -108,7 +108,7 @@ export class CalibrationWizard {
   }
 
   cancel() {
-    this.isWizardLoopActive = false;
+    this._cancelWait?.();
     this._hide();
   }
 
@@ -522,7 +522,9 @@ export class CalibrationWizard {
       let timer = null;
       const onNext = () => { cleanup(); resolve('next'); };
       const onSkip = () => { cleanup(); resolve('skip'); };
+      this._cancelWait = onSkip;
       const cleanup = () => {
+        this._cancelWait = null;
         if (timer) clearTimeout(timer);
         this.nextBtn?.removeEventListener('click', onNext);
         this.skipBtn?.removeEventListener('click', onSkip);
@@ -603,6 +605,7 @@ export class CalibrationWizard {
     this._showBtn(this.skipBtn, 'Skip');
 
     const welcomeChoice = await this._waitForClick();
+    if (!this.isWizardLoopActive) return { outcome: 'cancelled', skipped: true, reason: 'closed' };
     if (welcomeChoice === 'skip') {
       this._hide();
       return { outcome: 'skipped', skipped: true, reason: 'user-skip' };
@@ -614,6 +617,7 @@ export class CalibrationWizard {
     // do not, it listens again (at most ROOM_CHECK_MAX_RETRIES times).
     for (let attempt = 0; ; attempt++) {
       const calibrated = await this._measureRoom(analyzer, attempt);
+      if (!this.isWizardLoopActive) return { outcome: 'cancelled', skipped: true, reason: 'closed' };
       if (!calibrated) {
         this._setStep(
           'Room check incomplete',
@@ -644,6 +648,7 @@ export class CalibrationWizard {
       this._showBtn(this.nextBtn, 'Listen again');
       this._showBtn(this.skipBtn, 'Use it anyway');
       const speechChoice = await this._waitForClick(8000, 'next');
+      if (!this.isWizardLoopActive) return { outcome: 'cancelled', skipped: true, reason: 'closed' };
       if (speechChoice === 'skip') break;
       analyzer.resetCalibration?.();
     }
@@ -663,6 +668,7 @@ export class CalibrationWizard {
 
     // Auto-advance if user misses this step so gameplay never appears frozen.
     const roomDoneChoice = await this._waitForClick(4500, 'next');
+    if (!this.isWizardLoopActive) return { outcome: 'cancelled', skipped: true, reason: 'closed' };
     if (roomDoneChoice === 'skip') {
       this._hide();
       return { outcome: 'skipped', skipped: true, reason: 'user-skip-step-2' };
@@ -817,7 +823,8 @@ export class CalibrationWizard {
       this.skipBtn?.removeEventListener('click', onLoopSkip);
     }
 
-    if (!pendingChoice && !vowelPassed && this.isWizardLoopActive) {
+    if (!this.isWizardLoopActive) return { outcome: 'cancelled', skipped: true, reason: 'closed' };
+    if (!pendingChoice && !vowelPassed) {
       // Timed out without hearing a steady vowel. Say so plainly rather than "All set!".
       this._setStep(
         'Voice check: couldn\u2019t hear a steady vowel',

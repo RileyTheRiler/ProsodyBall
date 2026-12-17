@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'prosodyball-shell-';
-const CACHE_NAME = `${CACHE_PREFIX}v9`;
+const CACHE_NAME = `${CACHE_PREFIX}v11`;
 const APP_SHELL = [
   './',
   './index.html',
@@ -56,7 +56,13 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET' || new URL(event.request.url).origin !== self.location.origin) return;
   if (event.request.mode === 'navigate') {
-    event.respondWith(fetch(event.request).catch(() => caches.match('./index.html')));
+    event.respondWith(fetch(event.request).catch(async () => {
+      // Hosts commonly redirect index.html to the directory URL. A navigation in
+      // manual redirect mode rejects a cached response that followed a redirect.
+      const page = await caches.match('./index.html') || await caches.match('./');
+      if (!page?.redirected) return page;
+      return new Response(page.body, { status: page.status, statusText: page.statusText, headers: page.headers });
+    }));
     return;
   }
   event.respondWith(

@@ -64,9 +64,6 @@ function makeGame() {
     recordings: [],
     currentPlayback: null,
     currentSpeech: null,
-    _pendingClipLabel: null,
-    _pendingPhrase: null,
-    _pendingPhraseDef: null,
     prosodyScore: 0.5,
     goalMode: 'feminization',
     practice: { active: false },
@@ -142,4 +139,63 @@ test('worklet WAV contains each sample once and releases its listener', async ()
   assert.equal(bytes.byteLength, 44 + raw.length * 2);
   const pcm = new Int16Array(bytes, 44);
   for (let i = 0; i < raw.length; i++) assert.equal(pcm[i], Math.trunc(raw[i] * 32767));
+});
+
+async function startVoicedTake(game) {
+  game.practice = { active: true, stage: 'prompt', index: 0 };
+  game._renderPractice = () => {};
+  await game._practiceRecordToggle();
+  const attempt = game._recordingAttempt;
+  for (let i = 0; i < 25; i++) {
+    attempt.addMetric(attempt.id, attempt.startedAtMs + i * 40, {
+      hz: 180, conf: 0.95, voiced: true, energy: 0.1, syl: 0, res: 0.5, prosody: 0.5,
+    });
+  }
+}
+
+test('session stop scores the original Practice phrase and goal', async () => {
+  const game = makeGame();
+  await startVoicedTake(game);
+  game.goalMode = 'masculinization';
+  await game.stopRecording();
+  const clip = game.recordings[0];
+  assert.ok(clip.phrase && clip.phraseScore && clip.label.includes(clip.phrase));
+  assert.equal(clip.goalMode, 'feminization');
+});
+
+test('empty retry cannot substitute the previous score', async () => {
+  const game = makeGame();
+  await startVoicedTake(game);
+  await game._practiceRecordToggle();
+  assert.equal(game.practice.stage, 'results');
+  game._practiceRetry();
+  await game._practiceRecordToggle();
+  game._mediaRecorder.ondataavailable = null;
+  await game._practiceRecordToggle();
+  assert.equal(game.recordings.length, 1);
+  assert.equal(game.practice.stage, 'prompt');
+  assert.match(game.practice.notice, /save/i);
+});
+
+test('Practice keeps the selected clip across earlier deletions and resets on removal', async () => {
+  const game = makeGame();
+  game.recordings.push({ id: 'earlier' });
+  await startVoicedTake(game);
+  await game._practiceRecordToggle();
+  const selected = game.recordings[1];
+  game.deleteRecording(0);
+  assert.equal(game.practice.takeId, selected.id);
+  assert.equal(game.practice.stage, 'results');
+  game.deleteRecording(0);
+  assert.equal(game.practice.stage, 'prompt');
+  assert.equal(game.practice.takeId, null);
+});
+
+test('opening Practice during a regular recording cannot relabel it', async () => {
+  const game = makeGame();
+  game.startRecording();
+  game.practice = { active: true, stage: 'prompt', index: 0 };
+  await game.endPractice(false);
+  if (game.isRecording) await game.stopRecording();
+  assert.equal(game.recordings[0].phrase, null);
 });

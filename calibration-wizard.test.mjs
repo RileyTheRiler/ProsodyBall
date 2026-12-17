@@ -485,3 +485,13 @@ test('the vowel step says when it cannot hear anyone, and does not report succes
   assert.equal(result.outcome, 'partial');
   assert.equal(result.reason, 'vowel-not-heard');
 });
+
+test('Escape settles the current calibration wait and removes both listeners', async () => {
+  const { wizard, els } = buildWizard();
+  const pending = wizard.run({});
+  wizard.cancel();
+  for (const btn of [els.calNextBtn, els.calSkipBtn]) {
+    assert.equal(btn.listeners.get('click')?.length ?? 0, 0);
+  }
+  assert.equal((await pending).outcome, 'cancelled');
+});

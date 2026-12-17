@@ -1,0 +1,99 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+globalThis.document = { getElementById: () => null };
+globalThis.window = {};
+const { VoiceAnalyzer, VoxBallGame } = await import('./app.js');
+
+function session(seconds = 0) {
+  const a = new VoiceAnalyzer();
+  Object.assign(a, {
+    isSpeechFrame: true, frameConfidence: 1, lastPitch: 180, pitchConfidence: 1,
+    resonancePresent: true, resonanceControl: 0.8, resonanceAbsolute: 0.6,
+    resonanceConfidenceV2: 1, formantScaleFitQuality: 1, spectralTiltConfidence: 1,
+  });
+  a.metrics.attack = 0.5;
+  return Object.assign(Object.create(VoxBallGame.prototype), {
+    analyzer: a, isRunning: true, prosodyScore: 0, pitchDisplayMode: 'hz',
+    _avgFrame: 0, _avgWindowSecs: seconds, _avgWindowMaxSecs: 10, _avgRefreshSecs: 0,
+    _avgLastRefresh: 0, _avgCache: {}, _voiceMapPoints: [], _voiceMapLastPush: Infinity,
+    _avgBuffers: { pitch: [], resonance: [], attack: [], weight: [] },
+    session: {
+      duration: 5, pitchCount: 0, pitchSum: 0, pitchMin: Infinity, pitchMax: 0,
+      resonanceSpanId: a.resonanceSpanId, resonanceSum: 0, resonanceWeight: 0,
+      resonanceCount: 0, resonanceSuppressedCount: 0, absoluteSum: 0, absoluteCount: 0,
+      prosodyIntegral: 0, prosodySeconds: 0, prosodyHistory: [], prosodySampleTimer: 0,
+    },
+  });
+}
+
+test('Live readouts drop missing measurements and recover even within a paint frame', () => {
+  const game = session();
+  const a = game.analyzer;
+  game._accumulateMeasurement(1 / 60);
+  assert.equal(game._pitchReadout(), '180 Hz');
+  assert.equal(game._resonanceReadout(), '80%');
+  for (const key of Object.keys(game._avgBuffers)) assert.ok(game._avgSummary(key));
+  Object.assign(a, { lastPitch: 0, pitchConfidence: 0, resonancePresent: false, spectralTiltConfidence: 0 });
+  a.metrics.attack = 0;
+  game._accumulateMeasurement(1 / 60);
+  assert.equal(game._pitchReadout(), '— Hz');
+  assert.equal(game._pitchReadout(true), '— Hz');
+  for (const key of Object.keys(game._avgBuffers)) assert.equal(game._avgSummary(key), null, key);
+  Object.assign(a, { lastPitch: 220, pitchConfidence: 1 });
+  game._accumulateMeasurement(1 / 60);
+  assert.equal(game._pitchReadout(), '220 Hz');
+  a._invalidateInput('gap');
+  assert.equal(game._pitchReadout(), '— Hz');
+});
+
+test('Live expires a stalled measurement without waiting for a new audio callback', () => {
+  const game = session();
+  game._accumulateMeasurement(1 / 60);
+  game._avgBuffers.pitch.at(-1).t -= 1;
+  assert.equal(game._pitchReadout(), '— Hz');
+});
+
+test('gated frames blank Live but retain valid samples for timed averages', () => {
+  const game = session();
+  for (let i = 0; i < 6; i++) game._accumulateMeasurement(1 / 60);
+  game.analyzer.isSpeechFrame = false;
+  game._accumulateMeasurement(1 / 60);
+  assert.equal(game._pitchReadout(), '— Hz');
+  game._avgWindowSecs = 3;
+  assert.equal(game._pitchReadout(), '180 Hz');
+  game._recomputeAvgCache(performance.now() / 1000 + 4);
+  assert.equal(game._avgCache.pitch, null);
+});
+
+test('summary and window weight identical frames equally and reset control on span changes', t => {
+  const game = session(3);
+  const a = game.analyzer;
+  for (let i = 0; i < 10; i++) {
+    a.resonanceControl = i < 5 ? 0.2 : 0.8;
+    a.resonanceConfidenceV2 = i < 5 ? 0.25 : 1;
+    a.formantScaleFitQuality = i < 5 ? 0 : 1;
+    game._accumulateMeasurement(1 / 60);
+  }
+  const element = () => ({ style: {}, children: [], append(...nodes) { this.children.push(...nodes); },
+    classList: { add() {} } });
+  const grid = element();
+  t.mock.method(document, 'getElementById', id => id === 'summaryGrid' ? grid : element());
+  document.createDocumentFragment = document.createElement = element;
+  game._showSessionSummary();
+  const mean = game._avgSummary('resonance').meanRes;
+  assert.ok(Math.abs(mean - 0.82 / 1.1) < 1e-9);
+  assert.equal(grid.children[0].children[2].children[0].textContent, Math.round(mean * 100) + '%');
+  a.pitchConfidence = 0.2;
+  game._accumulateMeasurement(1 / 60);
+  a.pitchConfidence = 1;
+  a.resonancePresent = false;
+  game._accumulateMeasurement(1 / 60);
+  assert.equal(game._avgSummary('resonance').n, 10);
+  assert.equal(game.session.resonanceCount, 10);
+  a.resonanceSpanId = 'new';
+  game._accumulateMeasurement(1 / 60);
+  assert.equal(game.session.resonanceWeight, 0);
+  assert.equal(game._avgSummary('resonance'), null);
+  assert.equal(game.session.absoluteCount, 10);
+});

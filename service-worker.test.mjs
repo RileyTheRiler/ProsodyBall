@@ -58,6 +58,16 @@ test('service worker falls back to a cached asset while offline', async () => {
   assert.equal(await response.text(), 'cached');
 });
 
+test('offline navigation serves the cached page without replaying a server redirect', async () => {
+  globalThis.fetch = async () => { throw new Error('offline'); };
+  const redirected = new Response('redirected HTML');
+  Object.defineProperty(redirected, 'redirected', { value: true });
+  caches.match = async key => key === './' ? new Response('root HTML') : redirected;
+  const response = await dispatchFetch({ method: 'GET', mode: 'navigate', url: self.location.origin + '/' });
+  assert.equal(response.redirected, false);
+  assert.match(await response.text(), /HTML/);
+});
+
 test('every app-shell file the worker precaches exists (a missing one fails the whole install)', async () => {
   shellRequests.length = 0;
   let installed;
@@ -68,6 +78,28 @@ test('every app-shell file the worker precaches exists (a missing one fails the 
     if (url === './') continue;
     assert.ok(existsSync(new URL(url, import.meta.url)), `precached file missing: ${url}`);
   }
+});
+
+test('the installed shell covers local page assets, module imports, workers and worklets', async () => {
+  let install;
+  handlers.get('install')({ waitUntil: promise => { install = promise; } });
+  await install;
+  const root = new URL('./', import.meta.url);
+  const cached = new Set(shellRequests.map(path => new URL(path, root).href));
+  const pending = new Set(['index.html', 'pitch-analysis-worker.js'].map(path => new URL(path, root).href));
+  for (const href of pending) {
+    assert.ok(cached.has(href), 'Missing offline dependency: ' + href);
+    if (!/\.(html|js)$/.test(href)) continue;
+    const source = readFileSync(new URL(href), 'utf8');
+    const pattern = href.endsWith('.html')
+      ? /<(?:script|link)\b[^>]*?\b(?:src|href)=["']([^"']+)["']/g
+      : /(?:\bfrom\s*|\bimport\s*\(?\s*|new URL\(\s*)['"](\.\.?\/[^'"]+)['"]/g;
+    for (const [, path] of source.matchAll(pattern)) {
+      const dependency = new URL(path, href);
+      if (dependency.href.startsWith(root.href)) pending.add(dependency.href);
+    }
+  }
+  assert.ok(pending.has(new URL('capture-worklet.js', root).href));
 });
 
 test('manifest icons exist, are listed in the shell, and PNGs match their declared size', () => {
