@@ -1497,13 +1497,32 @@ d′ reads 0.237 instead of 0.105 because the blended templates centre real vowe
 across-vowel denominator halved (0.096 → 0.043). The oracle GAVT d′ rises 0.584 → 1.277 for the
 same reason; the classifier-driven one 0.910 → 1.032. Variance removal 3.4× → 4.0×.
 
-Live (synthetic, tools/rho-rhotic.mjs): 96.9 / 96.7 / 95.2% → 96.4 / 96.1 / 96.1% at F0 110 / 130
-/ 180. The loss at 110 and 130 is all /ʌ/ (≈96% → 86%): for about ten frames after onset the
-Kalman-tracked F1 overshoots the true 649 Hz by up to 7% (696 Hz), r₁ peaks at 1.42, and the
-blend's /ʌ/–/ɑ/ boundary now sits below that peak where P&B's sat just above it. The extracted
-formants are right; the tracker overshoot is pre-existing and is reported, not changed here.
-tools/frame-validity.mjs is unchanged (it does not read the classifier). On the Rainbow Passage
-the displayed mean is unchanged (0.4737) and vowel yield moves 90.7% → 88.4% (three frames).
+**The tracker overshoot it exposed, fixed in the same change.** With the blend alone, the live
+synthetic check fell from 96.9 / 96.7 / 95.2% to 96.4 / 96.1 / 96.1% at F0 110 / 130 / 180, all of
+it /ʌ/ (≈96% → 86%). The extracted formants were right (649 / 1198 / 2379 Hz). The canonical
+Kalman filters are constant-velocity, and on a step that model overshoots by 14–18% of the step at
+any measurement noise: after /u/ the tracked F1 peaked at 696 Hz for about ten frames, r₁ reached
+1.42, and the blend's /ʌ/–/ɑ/ boundary sits below that where P&B's sat just above. The canonical
+filters now drop their velocity once the estimate has passed the measurement in the direction it
+is moving (`noOvershoot` in `_kalmanUpdate`). Step overshoot falls to 2–4%; rise time and glide lag
+are identical, because a glide never trips it; steady-state noise is no higher. v1's filters are
+untouched. Two alternatives were measured and rejected: velocity damping (ρ 0.7–0.9) cured /ʌ/ but
+slowed every other onset and left the total below the old figure; re-acquiring the track on a
+persistent jump scored 98% on the stepped stimuli but fired 34 times in 129 Rainbow Passage frames
+and changed the vowel on 54 of them, with no ground truth to say that was better.
+
+| Live check (rho-rhotic) | F0 110 | F0 130 | F0 180 |
+|---|---:|---:|---:|
+| P&B templates (before) | 96.9% | 96.7% | 95.2% |
+| Blend, tracker unchanged | 96.4% | 96.1% | 96.1% |
+| **Blend + tracker fix (shipped)** | **97.5%** | **97.2%** | **96.1%** |
+
+`RHOTIC_LIVE_ACCEPTANCE` gains `minPerVowelCorrect: 90`: every vowel right on at least 90% of its
+67-frame hold. The /ʌ/ loss passed every existing criterion because the overall figure stayed at
+96%. Frame-validity: clean unchanged (96.5% precision, 2.9% wrong); 20 dB white 87.3 → 87.1%
+precision over all frames, wrong 3.1% either way; 20 dB pink 87.8 → 88.1%, wrong 3.8% either way;
+only the quarantined 12 dB conditions fail. Rainbow Passage: vowel yield 90.7% as before, displayed
+mean 0.4737 → 0.4704.
 
 ### Phase 6 — Port alignment — **C++ LANDED; Kotlin still open**
 

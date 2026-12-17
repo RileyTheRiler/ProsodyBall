@@ -242,8 +242,7 @@ export async function report() {
   console.log(`   ${(100 * metricShift).toFixed(1)} points (${cost.standard.meanAbsolute} → ${cost.rhotic.meanAbsolute}) and vowel yield by ` +
     `${(-yieldCost).toFixed(1)} points (${cost.standard.vowelYieldPct}% → ${cost.rhotic.vowelYieldPct}%),`);
   console.log('   for no measured gain in naming. A displayed shift with nothing to show for it, so it stays');
-  console.log('   off. (Since the December 2026 template blend the yield difference favours \'rhotic\' by');
-  console.log('   three frames of 129; under the P&B-only templates it favoured \'standard\' by the same.)');
+  console.log('   off.');
   console.log('');
   console.log('   Not yet established: every /ɝ/ above is a Klatt cascade. The band rule\'s two');
   console.log('   numbers come from Hillenbrand\'s measured tokens (no non-rhotic F3 in [1500, 2000) Hz;');

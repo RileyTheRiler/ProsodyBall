@@ -92,6 +92,22 @@ test('live rhotic acceptance prevents recall bought with false positives', () =>
   assert.deepEqual(failures, ['rhotic false positives 12%']);
 });
 
+test('live rhotic acceptance fails a vowel that loses its steady state, even at a high average', () => {
+  // The /ʌ/ case: 96% overall and every other criterion met, but one vowel right on 58 of 67.
+  const ok = { correct: 64, wrong: 2, abstain: 1 };
+  const result = {
+    correct: 96.1,
+    wrong: 3.3,
+    abstain: 0.6,
+    rhoticRecall: 100,
+    detectorFalsePositiveRate: 0,
+    perVowel: { i: ok, 'ʌ': { correct: 58, wrong: 8, abstain: 1 }, 'ɝ': { correct: 67, wrong: 0, abstain: 0 } },
+  };
+  assert.deepEqual(rhoticLiveFailures(result, RHOTIC_LIVE_ACCEPTANCE), ['/ʌ/ correct on 86.6% of its frames']);
+  result.perVowel['ʌ'] = ok;
+  assert.deepEqual(rhoticLiveFailures(result, RHOTIC_LIVE_ACCEPTANCE), []);
+});
+
 test('frame acceptance takes precision and wrong output from every frame, coverage from eligible frames', () => {
   const condition = {
     snrDb: 20,

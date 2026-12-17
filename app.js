@@ -476,10 +476,10 @@ export class VoiceAnalyzer {
     // canonical value depend on which estimator fed them, which is the whole thing this phase
     // removes; and the canonical filters carry F0 in their measurement noise, which v1's must
     // not, because v1's displayed output may not move.
-    this._kalmanCanF1 = initKalman();
-    this._kalmanCanF2 = initKalman();
-    this._kalmanCanF3 = initKalman();
-    this._kalmanCanF4 = initKalman();
+    this._kalmanCanF1 = { ...initKalman(), noOvershoot: true };
+    this._kalmanCanF2 = { ...initKalman(), noOvershoot: true };
+    this._kalmanCanF3 = { ...initKalman(), noOvershoot: true };
+    this._kalmanCanF4 = { ...initKalman(), noOvershoot: true };
 
     // Spectral tilt diagnostic (light vs heavy vocal weight)
     this.spectralTiltRawDb = -14;
@@ -888,10 +888,10 @@ export class VoiceAnalyzer {
     this._kalmanF2 = initKalman();
     this._kalmanF3 = initKalman();
     this._kalmanF4 = initKalman();
-    this._kalmanCanF1 = initKalman();
-    this._kalmanCanF2 = initKalman();
-    this._kalmanCanF3 = initKalman();
-    this._kalmanCanF4 = initKalman();
+    this._kalmanCanF1 = { ...initKalman(), noOvershoot: true };
+    this._kalmanCanF2 = { ...initKalman(), noOvershoot: true };
+    this._kalmanCanF3 = { ...initKalman(), noOvershoot: true };
+    this._kalmanCanF4 = { ...initKalman(), noOvershoot: true };
 
     this.spectralTiltRawDb = -14;
     this.spectralTiltSmoothedDb = -14;
@@ -1310,6 +1310,16 @@ export class VoiceAnalyzer {
       [(1 - K[0]) * P_pred[0][0], (1 - K[0]) * P_pred[0][1]],
       [-K[1] * P_pred[0][0] + P_pred[1][0], -K[1] * P_pred[0][1] + P_pred[1][1]]
     ];
+
+    // NO OVERSHOOT PAST THE EVIDENCE (canonical filters only). A constant-velocity model treats
+    // a step as the start of a ramp: on a vowel change it builds velocity on the way up and
+    // carries the estimate 14–18% of the step PAST the new value, whatever R is, and takes ten
+    // frames to come back (measured: held /ʌ/ after /u/, true F1 649 Hz, tracked F1 peaking at
+    // 696 Hz, read as /ɑ/ for six frames). Once the estimate has passed the measurement in the
+    // direction it is moving, the velocity that carried it there is not evidence of further
+    // motion, so it is dropped. A glide never trips this — the estimate trails the measurements
+    // — so rise time and glide lag are unchanged; only the overshoot goes (to 2–4% of a step).
+    if (filter.noOvershoot && (filter.x[0] - measurement) * filter.x[1] > 0) filter.x[1] = 0;
 
     return filter.x[0];
   }
