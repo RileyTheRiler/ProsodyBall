@@ -1551,9 +1551,70 @@ Live check 97.5 / 97.2 / 96.3% at F0 110 / 130 / 180 (was 96.1% at 180). Frame-v
 unchanged; 20 dB white 87.1 → 87.5% precision, pink 88.1 → 88.5%, wrong 3.0% and 3.6%. Rainbow
 Passage: displayed-value yield 92.2% either way, vowel yield 90.7 → 87.6%, displayed mean 0.4704 →
 0.4667 (cost only; no ground truth). What is left is the classifier, not the tracker: on the
-corpus's published steady-state formants the templates score 58% on the nine non-rhotic vowels,
+corpus's published steady-state formants the templates score 61.6% on the nine non-rhotic vowels
+(this paragraph first said 58%, which is the "Blend, children only" row above; corrected below),
 with /i/→/ɪ/, /u/→/ʊ/ and /æ/→/ɛ/ the main confusions (/æ/ 17%). Those pairs differ in duration and
-formant movement, which a single-frame spectral pattern cannot see; adding those cues is open.
+formant movement, which a single-frame spectral pattern cannot see. The next entry measures what
+those cues are worth.
+
+#### Phase 5 follow-up: vowel pairs (December 17, 2026)
+
+**Diagnosis first.** Scratch scripts and the full report live outside the repo; the numbers that
+matter are here. "Oracle" means a Gaussian classifier (pooled covariance) trained and tested 5-fold
+held out by speaker: a measure of how much a feature set carries, not a proposed classifier.
+
+- *61.6%, not 58%.* Shipped templates on the published steady states, nine non-rhotic vowels, all
+  1251 tokens: 61.6% correct, /æ/ 17%.
+- *The static gap is template placement, not the metric.* Oracle on steady-state r′: Hillenbrand
+  means 76.6%, shipped means 67.6%; swapping the distance metric changes neither by more than a
+  point. /æ/ goes 33% → 70% with Hillenbrand means — the Michigan raised /æ/ again. That is the
+  dialect decision the blend already made, so it is left alone.
+- *Cue ceiling on the corpus's own tracks:* 76.6% static → 87.2% + speaker-relative duration →
+  85.5% + movement (r′ at 80% − 20%) → 91.7% with both; every pair confusion falls to ~2%. Raw
+  milliseconds buy only 3 points: duration has to be relative to the speaker.
+- *On live tracks it shrinks.* Token level: 74.0% static → 80.6% with live relative duration
+  (voiced span; r = 0.68 with the true duration), +3 points for movement against +9 on the
+  corpus tracks. The 93 ms window and the tracker smooth the excursion away.
+- *Causally it arrives late.* Using only frames up to τ after voicing onset, the cues add nothing
+  before 150 ms; the /æ/–/ɛ/ gain needs the vowel's end, because it is the duration cue.
+- *In a hold the cues are poison.* A steady vowel at its corpus mean r′, read with duration in the
+  model: a 1 s /ɪ/ or /ɛ/ becomes /æ/, /ʌ/ becomes /ɔ/, /ʊ/ and /u/ become /ɔ/.
+- *What a confusion costs is f2Position*, and it scales with the pair's r′₂ gap: /æ/–/ɛ/ 0.6%,
+  /i/–/ɪ/ 4.6%, /u/–/ʊ/ 10.1%, against the +6.2% GAVT shift. The largest single bias in the live
+  data was /o/, which has no template: named /ʊ/ 50%, /u/ 22%, /ɔ/ 16% of its frames, moving
+  f2Position −13% on average.
+
+**Applied: /o/ as a decline-only template.** `VOWEL_REJECT_TEMPLATES` holds /o/'s mean
+scale-normalised residual over the 139 speakers (`rejectTemplateRecipe`). A frame nearer to it than
+to every named vowel returns `vowel: null, reason: 'out-of-inventory'`; it never enters the
+posterior, so no decision on a frame nearer a named vowel changes. /e/ was measured the same way
+and not added: its mislabel moves f2Position by ~2%, and declining it cost three points on the
+named vowels against one for /o/.
+
+| | Before | After |
+|---|---:|---:|
+| Published formants, /o/ declined (held out by speaker) | 5.8% | 71.2% |
+| Published formants, named vowels held out: correct / wrong / abstain | 61.2 / 29.1 / 9.7% | 59.4 / 28.3 / 12.4% |
+| Real audio, per frame: correct / wrong / abstain | 50.8 / 36.4 / 12.8% | 49.8 / 34.6 / 15.6% |
+| Real audio, per token correct | 59.5% | 59.6% |
+| Real audio, /o/ frames abstained | 7.9% (with /e/) | 72.5% |
+| Real audio, named frames with an f2Position label error > 3% (11 vowels) | 34.2% | 28.6% |
+| Live check (rho-rhotic) F0 110 / 130 / 180 | 97.5 / 97.2 / 96.3% | 97.3 / 97.0 / 96.0% |
+| Rainbow Passage: vowel yield / displayed mean | 87.6% / 0.4667 | 82.2% / 0.4667 |
+
+This is a trade, made knowingly: about one point of correct naming for fewer wrong names and a
+quarter fewer large f2Position errors. The live check's per-vowel floor (90%) still holds for every
+vowel; /ʊ/ is lowest at 94.0% (F0 180), with the lost frames declined, not misnamed.
+
+**Measured and not applied: relabelling a closed nucleus with duration and movement.** Restricted to
+the three pairs and trained on the corpus tracks, it lifts Hillenbrand tokens 49.0 → 54.8% and cuts
+large f2Position errors 29.8 → 27.2%. On the Rainbow Passage it would relabel 10 of the 15 voiced
+runs that carry a pair label, nearly all lax → tense. The reason is structural: in connected speech
+a voiced run is the vowel plus its voiced neighbours ("rain", "form"), so its length is not the
+vowel's duration, and the app has no vowel boundary to measure from. Every gain was measured on
+/hVd/ citation tokens. It would be active only in connected speech (it must be off in a homogeneous
+window), and that is the one place with no ground truth to check it. Not shipped until labelled
+connected speech exists to test it on.
 
 ### Phase 6 — Port alignment — **C++ LANDED; Kotlin still open**
 

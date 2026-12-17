@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 import {
   fitFormantDispersion, fitFormantScale, formantPatternResiduals,
   resonanceScoreV1, resonanceAbsoluteV2, RESONANCE_V2_REFERENCE_DELTA_F_HZ,
-  poolFormantScale, classifyVowel, f2PositionFromResidual, VOWEL_TEMPLATES, VOWEL_RESIDUAL_SD,
+  poolFormantScale, classifyVowel, f2PositionFromResidual, VOWEL_TEMPLATES, VOWEL_REJECT_TEMPLATES, VOWEL_RESIDUAL_SD,
   VOWEL_SPEAKER_SCATTER, findVowelNuclei, normalizeResidualScale, residualScaleFactor,
   clamp01,
 } from '../dsp-utils.js';
@@ -1093,20 +1093,41 @@ export function speakerHeldOutEval({
 // Vowels the shipped inventory has no template for — /e/ and /o/. Every decision here is by
 // construction either an abstention or an error; reported on its own so it can neither flatter
 // nor deflate the accuracy above.
-export function outOfInventoryEval({ vowels = HB_EXTRA, dims = null } = {}) {
+// The decline-only templates (VOWEL_REJECT_TEMPLATES): the per-vowel mean scale-normalised
+// residual over every Hillenbrand speaker, exactly as `realTemplates` builds a named template.
+// There is no P&B row to blend with — P&B did not record these vowels.
+export function rejectTemplateRecipe(vowels = Object.keys(VOWEL_REJECT_TEMPLATES), speakers = null) {
+  return realTemplates(speakers || realSpeakers({ vowels: HB_FULL }), { vowels, dims: 3 });
+}
+
+// How the out-of-inventory vowels fare, per vowel. With `rejectTemplates: 'heldout'` (default)
+// the decline-only templates are rebuilt 5-fold with each test speaker left out, the same fold
+// assignment as speakerHeldOutEval, so a speaker's own /o/ never helps decline it. Pass an
+// object to fix them (e.g. {} for the classifier as it was before December 2026).
+export function outOfInventoryEval({ vowels = HB_EXTRA, dims = null, rejectTemplates = 'heldout', folds = 5, seed = 1 } = {}) {
   const all = realSpeakers({ vowels: HB_FULL });
-  const got = {};
+  const foldOf = new Map();
+  all.slice().sort((a, b) => a.id.localeCompare(b.id)).forEach((s, i) => foldOf.set(s.id, (i + seed) % folds));
+  const rejectFor = (k) => (rejectTemplates === 'heldout'
+    ? rejectTemplateRecipe(undefined, all.filter((s) => foldOf.get(s.id) !== k))
+    : rejectTemplates);
+  const got = {}, perVowel = {};
   let abstain = 0, named = 0;
-  for (const sp of all) {
-    for (const v of vowels) {
-      const i = sp.index[v];
-      if (i == null) continue;
-      const c = classifyVowel(sp.residuals[i], { templates: VOWEL_TEMPLATES, dims, preNormalized: true });
-      if (c.vowel === null) abstain++;
-      else { named++; (got[v] ||= {}); got[v][c.vowel] = (got[v][c.vowel] || 0) + 1; }
+  for (let k = 0; k < folds; k++) {
+    const reject = rejectFor(k);
+    for (const sp of all.filter((s) => foldOf.get(s.id) === k)) {
+      for (const v of vowels) {
+        const i = sp.index[v];
+        if (i == null) continue;
+        const c = classifyVowel(sp.residuals[i], { templates: VOWEL_TEMPLATES, dims, preNormalized: true, rejectTemplates: reject });
+        const pv = (perVowel[v] ||= { n: 0, abstain: 0, named: 0 });
+        pv.n++;
+        if (c.vowel === null) { abstain++; pv.abstain++; } else { named++; pv.named++; (got[v] ||= {}); got[v][c.vowel] = (got[v][c.vowel] || 0) + 1; }
+      }
     }
   }
-  return { n: abstain + named, abstain, named, abstentionRate: (abstain + named) ? abstain / (abstain + named) : 0, got };
+  for (const pv of Object.values(perVowel)) pv.abstentionRate = pv.n ? pv.abstain / pv.n : 0;
+  return { n: abstain + named, abstain, named, abstentionRate: (abstain + named) ? abstain / (abstain + named) : 0, got, perVowel };
 }
 
 // ---------------------------------------------------------------------------------------------

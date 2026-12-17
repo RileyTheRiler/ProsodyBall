@@ -27,7 +27,7 @@ import {
   fitFormantDispersion, fitFormantScale, formantPatternResiduals,
   resonanceAbsoluteV2, RESONANCE_V2_REFERENCE_DELTA_F_HZ,
   classifyVowel, normalizeResidualScale, residualScaleFactor, f2PositionFromResidual,
-  VOWEL_TEMPLATES, VOWEL_RESIDUAL_SD, VOWEL_SPEAKER_SCATTER, VOWEL_TEMPLATE_FORMANTS,
+  VOWEL_TEMPLATES, VOWEL_REJECT_TEMPLATES, VOWEL_RESIDUAL_SD, VOWEL_SPEAKER_SCATTER, VOWEL_TEMPLATE_FORMANTS,
   vowelDimsFor, expectedF2Hz, f2Position, f2PositionToDisplay, VOWEL_ABSTAIN_MAX_DISTANCE,
 } from './dsp-utils.js';
 import {
@@ -629,7 +629,7 @@ import {
   F3_FLOOR_HZ, F3_RHOTIC_FLOOR_HZ,
   realSpeaker, realSpeakers, realTemplates, realResidualSd, realSpeakerScatter,
   ladderValues, dPrimeDenominators, MEASURE_LADDER,
-  speakerHeldOutEval, outOfInventoryEval, shippedTemplateRecipe,
+  speakerHeldOutEval, outOfInventoryEval, shippedTemplateRecipe, rejectTemplateRecipe,
   f4ScaleStability, r4TemplateEvidence, f4ClassifierEval,
   rhoticReal, f2PositionReal,
 } from './tools/resonance-benchmark.mjs';
@@ -937,17 +937,50 @@ test('f2Position on real speakers: the GAVT result survives, with a much smaller
   assert.ok(f2.varianceRemoved.ratio < 11.4, 'and it is well below the 11.4× measured on two mean speakers');
 });
 
-test('a vowel outside the shipped inventory is named rather than declined', () => {
+test('/o/ is declined as out-of-inventory; /e/ is still named, and that is measured, not missed', () => {
   // §6 asks the classifier to degrade to "no vowel this frame" rather than guess. /e/ and /o/
-  // are real vowels of the language with no template; the two abstention gates catch almost
-  // none of them, because a residual thrown squarely onto a neighbour is exactly what neither
-  // gate sees — the same hole §5's Phase 2 entry names at the frame level, now measured on real
-  // productions. Reported, not fixed: this phase does not tune.
+  // are real vowels of the language with no named template. Until December 2026 the two
+  // abstention gates caught almost none of either (5.8% of /o/ tokens, 6.5% of /e/), because a
+  // residual thrown squarely onto a neighbour is exactly what neither gate sees. That assertion
+  // used to stand here as a record of the hole; for /o/ it is now closed.
+  //
+  // /o/ has a decline-only template (VOWEL_REJECT_TEMPLATES). Rebuilt with each test speaker
+  // held out, so a speaker's own /o/ never helps decline it, it now abstains on most /o/
+  // tokens. On the old classifier (rejectTemplates: {}) this fails at 5.8%.
+  const before = outOfInventoryEval({ rejectTemplates: {} });
   const oo = outOfInventoryEval();
   assert.ok(oo.n > 250, `${oo.n} out-of-inventory tokens`);
-  assert.ok(oo.abstentionRate < 0.15,
-    `only ${(100 * oo.abstentionRate).toFixed(1)}% abstained — the gates do not catch an unmodelled vowel`);
-  assert.ok(Object.keys(oo.got).length === 2);
+  assert.ok(before.perVowel.o.abstentionRate < 0.15, 'the old hole, measured');
+  assert.ok(oo.perVowel.o.abstentionRate > 0.6,
+    `/o/ declined on ${(100 * oo.perVowel.o.abstentionRate).toFixed(1)}% of tokens held out`);
+  // /e/ is untouched, deliberately (VOWEL_REJECT_TEMPLATES says why): its mislabel moves
+  // f2Position by ~2%, and declining it cost three points on the named vowels. Pinned so the
+  // decision stays visible, not drifted into.
+  assert.equal(oo.perVowel.e.abstentionRate, before.perVowel.e.abstentionRate);
+  assert.ok(oo.perVowel.e.abstentionRate < 0.15);
+});
+
+test('the /o/ template is the Hillenbrand recipe, and it can only decline, never name', () => {
+  const rebuilt = rejectTemplateRecipe();
+  assert.deepEqual(Object.keys(VOWEL_REJECT_TEMPLATES), ['o']);
+  for (let i = 0; i < 3; i++) {
+    assert.ok(Math.abs(VOWEL_REJECT_TEMPLATES.o[i] - rebuilt.o[i]) < 5e-4,
+      `/o/ r${i + 1}: constant ${VOWEL_REJECT_TEMPLATES.o[i]}, fixture gives ${rebuilt.o[i].toFixed(4)}`);
+  }
+  // Exactly on the /o/ template: declined with its own reason, not named.
+  const onO = classifyVowel(VOWEL_REJECT_TEMPLATES.o, { preNormalized: true });
+  assert.equal(onO.vowel, null);
+  assert.equal(onO.reason, 'out-of-inventory');
+  // And every named template is still named as itself: a decline-only template changes no
+  // decision on a frame nearer a named vowel.
+  for (const [v, t] of Object.entries(VOWEL_TEMPLATES)) {
+    assert.equal(classifyVowel(t, { preNormalized: true }).vowel, v, `/${v}/ on its own template`);
+  }
+  // The cost on the named vowels, held out by speaker on published formants, is bounded and
+  // stated: 61.2% → 59.4% correct, with fewer wrong names (29.1% → 28.3%).
+  const withO = speakerHeldOutEval({ templates: 'blended' });
+  assert.ok(withO.accuracy > 0.58, `named vowels ${(100 * withO.accuracy).toFixed(1)}% correct held out`);
+  assert.ok(withO.wrong / withO.n < 0.291, `wrong ${(100 * withO.wrong / withO.n).toFixed(1)}%`);
 });
 
 test('nothing in Phase 5 moved the P&B benchmark it extends', () => {
