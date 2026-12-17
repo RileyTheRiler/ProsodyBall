@@ -1465,6 +1465,46 @@ negative ones: speaker-independence was substantially an artefact of averaging (
 and under an across-speaker denominator the §1.3 ladder does not hold its order. Neither is
 acted on here — this phase measures and does not tune.
 
+#### Phase 5 follow-up (December 17, 2026) — the vowel constants re-derived
+
+The proposal above is now applied, in the form the user chose: **P&B and Hillenbrand averaged with
+equal weight per corpus**. `VOWEL_TEMPLATES` is the per-vowel mean of the P&B template and the
+139-speaker Hillenbrand template; `VOWEL_RESIDUAL_SD` is the across-vowel SD of those blended rows.
+`VOWEL_SPEAKER_SCATTER` keeps its definition (the P&B male↔female distance) and is restated in
+the new SD units, 0.195 → **0.2098**, so the distance gate is 0.585 → **0.629**. It is the same
+measurement, not a looser one; re-deriving it from Hillenbrand (≈0.32, ≈24% abstention) is a
+separate decision and was not made. `shippedTemplateRecipe()` in tools/resonance-benchmark.mjs
+recomputes all three from the fixtures and resonance-dprime.test.mjs pins the constants to it.
+The figures quoted above under "Phase 5" and in §6 (0.585, 0.195, 50.9%, "/æ/ 0.635 past the gate")
+describe the P&B-only constants and stay as the record of what was measured.
+
+| Held out by speaker, 139 real speakers | correct | wrong | abstain |
+|---|---:|---:|---:|
+| P&B-only (shipped until this change) | 50.9% | 39.0% | 10.1% |
+| Hillenbrand-only, 5-fold | 69.6% | 21.3% | 9.1% |
+| **Blend (shipped), 5-fold** | **61.2%** | **29.1%** | **9.7%** |
+| Blend, children only | 58.0% | 30.4% | 11.5% |
+
+Why not Hillenbrand-only: the corpus is mostly southern Michigan, whose raised /æ/ sits on top of
+/ɛ/ (men's means /æ/ 583/1922 Hz vs /ɛ/ 584/1792 Hz), and Hillenbrand-only templates fail the live
+synthetic check (tools/rho-rhotic.mjs: /ɛ/ 0%, /æ/ ≈1%). The blend passes it. Every blended
+template sits inside the gate of its real centroid (worst /æ/ at 0.342), where P&B's /æ/ sat
+0.635 beyond its own. /æ/ is still the weakest vowel (17% correct held out). Out-of-inventory
+/e/ and /o/ still mostly land on a neighbour (6.1% abstention, was 5.8%).
+
+f2Position: the women−men shift is unchanged (0.0103 vs 0.0102 under P&B-only templates). Its
+d′ reads 0.237 instead of 0.105 because the blended templates centre real vowels better and the
+across-vowel denominator halved (0.096 → 0.043). The oracle GAVT d′ rises 0.584 → 1.277 for the
+same reason; the classifier-driven one 0.910 → 1.032. Variance removal 3.4× → 4.0×.
+
+Live (synthetic, tools/rho-rhotic.mjs): 96.9 / 96.7 / 95.2% → 96.4 / 96.1 / 96.1% at F0 110 / 130
+/ 180. The loss at 110 and 130 is all /ʌ/ (≈96% → 86%): for about ten frames after onset the
+Kalman-tracked F1 overshoots the true 649 Hz by up to 7% (696 Hz), r₁ peaks at 1.42, and the
+blend's /ʌ/–/ɑ/ boundary now sits below that peak where P&B's sat just above it. The extracted
+formants are right; the tracker overshoot is pre-existing and is reported, not changed here.
+tools/frame-validity.mjs is unchanged (it does not read the classifier). On the Rainbow Passage
+the displayed mean is unchanged (0.4737) and vowel yield moves 90.7% → 88.4% (three frames).
+
 ### Phase 6 — Port alignment — **C++ LANDED; Kotlin still open**
 
 - **C++ extended from ΔF-only to the scale/pattern split.** `voxFitFormantScale`,
@@ -1651,6 +1691,8 @@ all (/e/, /o/) the gates abstain on only **5.8%** of 278 tokens: an unmodelled v
 squarely on a neighbour, which is the one failure neither gate can see. The nucleus rule remains
 what satisfies this risk; the constants are §5's Phase 5 proposal and a versioned change under
 §3.5.
+*December 17, 2026:* the templates and SDs are now re-derived (P&B + Hillenbrand, equal weight;
+§5, Phase 5 follow-up): 61.2% correct, 29.1% wrong, 9.7% abstained held out by speaker.
 
 ---
 

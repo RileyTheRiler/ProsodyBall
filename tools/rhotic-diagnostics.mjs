@@ -19,7 +19,7 @@
 import fs from 'node:fs';
 import { MockAudioContext } from './run-eval-harness.mjs'; // eslint-disable-line no-unused-vars
 import { synthVowel } from './synth-vowel.mjs';
-import { classifyVowel, VOWEL_TEMPLATES } from '../dsp-utils.js';
+import { classifyVowel, VOWEL_TEMPLATES, VOWEL_RESIDUAL_SD } from '../dsp-utils.js';
 import { PB_MALE, HILLENBRAND_MALE_F4, stimulusFormants } from './rhotic-stimuli.mjs';
 
 const SR = 44100, W = 4096, HOP = Math.round(SR / 60), DT = HOP / SR;
@@ -86,7 +86,7 @@ export async function runSequence({ f0 = 130, f4Mode = 'hillenbrand', assignment
           const ranked = norm.length
             ? Object.entries(VOWEL_TEMPLATES).map(([tv, t]) => {
               let s = 0, n = 0;
-              for (let k = 0; k < 2; k++) if (norm[k] > 0) { const d = (norm[k] - t[k]) / [0.3325, 0.3092][k]; s += d * d; n++; }
+              for (let k = 0; k < 2; k++) if (norm[k] > 0) { const d = (norm[k] - t[k]) / VOWEL_RESIDUAL_SD[k]; s += d * d; n++; }
               return [tv, n ? +Math.sqrt(s / n).toFixed(3) : null];
             }).sort((x, y) => x[1] - y[1]).slice(0, 3)
             : [];

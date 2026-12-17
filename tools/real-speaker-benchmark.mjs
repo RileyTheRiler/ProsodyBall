@@ -11,9 +11,12 @@
 // so `pbSpeaker` and `realSpeaker` return the same shape and every routine runs on either corpus.
 // The assertions are in resonance-dprime.test.mjs.
 //
-// THIS PHASE MEASURES. It changes no threshold, template or weight. Where a shipped constant is
-// measurably wrong the report says so with the number and proposes; §3.5's versioning makes
-// changing it a separate change.
+// THIS PHASE MEASURED. It changed no threshold, template or weight. Where a shipped constant was
+// measurably wrong the report said so with the number and proposed; §3.5's versioning made
+// changing it a separate change. That change landed in December 2026: VOWEL_TEMPLATES and
+// VOWEL_RESIDUAL_SD are now P&B and Hillenbrand averaged with equal weight per corpus
+// (shippedTemplateRecipe in resonance-benchmark.mjs). The report keeps the P&B-only constants
+// ('pb') as the baseline the measurement was made against, and shows the blend beside them.
 //
 // Usage:
 //   node tools/real-speaker-benchmark.mjs          # the report
@@ -26,7 +29,7 @@ import {
   speakerHeldOutEval, outOfInventoryEval,
   f4ScaleStability, r4TemplateEvidence, f4ClassifierEval,
   rhoticReal, f2PositionReal,
-  templateDistance, mean, sd, FULL_SET,
+  templateDistance, mean, sd, FULL_SET, buildTemplates, residualSdFor,
 } from './resonance-benchmark.mjs';
 import { VOWEL_TEMPLATES, VOWEL_RESIDUAL_SD, VOWEL_SPEAKER_SCATTER } from '../dsp-utils.js';
 
@@ -51,16 +54,23 @@ export function runChecks() {
   note(HB.formantYield.f4.measured === 1425,
     `corpus: F4 measured on ${HB.formantYield.f4.measured}/${HB.formantYield.f4.total} tokens`);
 
-  // The shipped classifier on real speakers. Bounded from BELOW so a regression is caught, and
-  // from ABOVE so nobody can later claim the Phase 2 figure transfers: it does not.
-  const shipped = speakerHeldOutEval({ templates: 'shipped' });
-  note(shipped.accuracy > 0.45 && shipped.accuracy < 0.60,
-    `shipped templates on 139 real speakers: ${pct(shipped.accuracy)} correct ` +
+  // The P&B-only classifier (shipped until December 2026) on real speakers. Bounded from BELOW so
+  // a regression is caught, and from ABOVE so nobody can later claim the Phase 2 figure
+  // transfers: it does not.
+  const pb = speakerHeldOutEval({ templates: 'pb' });
+  note(pb.accuracy > 0.45 && pb.accuracy < 0.60,
+    `P&B-only templates on 139 real speakers: ${pct(pb.accuracy)} correct ` +
     `(Phase 2 measured 95% on 2 mean speakers; this must stay bracketed, not drift)`);
   const derived = speakerHeldOutEval({ templates: 'derived' });
-  note(derived.accuracy > shipped.accuracy + 0.10,
-    `real-speaker templates beat the shipped ones by ${pct(derived.accuracy - shipped.accuracy)} ` +
-    `(${pct(derived.accuracy)} vs ${pct(shipped.accuracy)}) — the method generalises further than the constants`);
+  note(derived.accuracy > pb.accuracy + 0.10,
+    `real-speaker templates beat the P&B ones by ${pct(derived.accuracy - pb.accuracy)} ` +
+    `(${pct(derived.accuracy)} vs ${pct(pb.accuracy)}) — the method generalises further than the constants`);
+  // The shipped recipe (P&B + Hillenbrand, equal weight), held out by speaker so it is not
+  // scored on the people it was fitted to.
+  const blended = speakerHeldOutEval({ templates: 'blended' });
+  note(blended.accuracy > pb.accuracy + 0.05 && blended.wrong < pb.wrong,
+    `the shipped blend, held out by speaker: ${pct(blended.accuracy)} correct, ` +
+    `${pct(blended.wrong / blended.n)} misclassified (P&B-only ${pct(pb.accuracy)}, ${pct(pb.wrong / pb.n)})`);
 
   // Children are reported as their own group and must not be silently dropped.
   const kids = speakerHeldOutEval({ templates: 'derived', trainGroups: HB_ADULT_GROUPS, testGroups: HB_CHILD_GROUPS });
@@ -206,9 +216,11 @@ function report() {
   console.log('  Phase 2 reports 95% correct at 0% abstention "held out across sexes". That is n = 20');
   console.log('  decisions over TWO mean speakers. Here the held-out unit is a PERSON.\n');
   const evals = [
-    ['SHIPPED VOWEL_TEMPLATES (P&B-derived) vs all 139 real speakers', { templates: 'shipped' }],
+    ['P&B-ONLY templates (shipped until December 2026) vs all 139 real speakers', { templates: 'pb' }],
     ['templates re-derived from real speakers, 5-fold held out BY SPEAKER', { templates: 'derived' }],
-    ['shipped templates, CHILDREN only', { templates: 'shipped', testGroups: HB_CHILD_GROUPS }],
+    ['SHIPPED recipe (P&B + Hillenbrand, equal weight), 5-fold held out BY SPEAKER', { templates: 'blended' }],
+    ['P&B-only templates, CHILDREN only', { templates: 'pb', testGroups: HB_CHILD_GROUPS }],
+    ['shipped recipe held out by speaker, CHILDREN only', { templates: 'blended', testGroups: HB_CHILD_GROUPS }],
     ['trained on ADULTS only, tested on CHILDREN (tract lengths outside the training range)',
       { templates: 'derived', trainGroups: HB_ADULT_GROUPS, testGroups: HB_CHILD_GROUPS }],
   ];
@@ -232,18 +244,24 @@ function report() {
   }
 
   console.log('  DOES SPEAKER-INDEPENDENCE SURVIVE CONTACT WITH 139 SPEAKERS? Largely no, and the 95%');
-  console.log('  was substantially an artefact of averaging. The shipped templates get ' + pct(shipped.accuracy));
+  console.log('  was substantially an artefact of averaging. The P&B-only templates get ' + pct(shipped.accuracy));
   console.log('  of real productions right. But the failure splits cleanly in two, and only one half is');
   console.log('  about the method:');
   const derived = speakerHeldOutEval({ templates: 'derived' });
-  console.log(`    - the shipped CONSTANTS are wrong: re-deriving templates from real speakers and`);
+  console.log(`    - the P&B CONSTANTS were wrong: re-deriving templates from real speakers and`);
   console.log(`      holding out by speaker gives ${pct(derived.accuracy)}, ` +
     `${(100 * (derived.accuracy - shipped.accuracy)).toFixed(1)} points better on the same test;`);
   console.log('    - the METHOD still degrades: 70% is not 95%, and real speakers scatter around a');
   console.log('      vowel template far more than two population means suggested (see the scatter');
   console.log('      constant below). Averaging two mean speakers hid both.');
+  const blendedEval = speakerHeldOutEval({ templates: 'blended' });
+  console.log(`\n  WHAT SHIPS (December 2026): P&B and Hillenbrand templates averaged, equal weight per`);
+  console.log(`  corpus — ${pct(blendedEval.accuracy)} held out by speaker. Not the ${pct(derived.accuracy)}: this corpus is mostly`);
+  console.log('  southern Michigan, whose raised /æ/ sits on top of /ɛ/, and Hillenbrand-only templates');
+  console.log('  fail the live synthetic rhotic suite (tools/rho-rhotic.mjs: /ɛ/ and /æ/ near 0%). The');
+  console.log('  blend passes it and keeps most of the gain; /æ/ stays the weakest vowel.');
 
-  console.log('\n  Confusion matrix — SHIPPED templates, rows = spoken, cols = reported, last col = abstained');
+  console.log('\n  Confusion matrix — P&B-ONLY templates, rows = spoken, cols = reported, last col = abstained');
   const cols = [...HB_SET, '—'];
   console.log('        ' + cols.map((c) => pad(c, 5)).join(''));
   for (const v of HB_SET) {
@@ -259,7 +277,7 @@ function report() {
   console.log('  scatter produces. It is not naming random vowels; it is failing to resolve neighbours.');
 
   const oo = outOfInventoryEval();
-  console.log(`\n  OUT-OF-INVENTORY: /e/ and /o/ are real vowels of the language with no shipped template.`);
+  console.log(`\n  OUT-OF-INVENTORY (shipped constants): /e/ and /o/ are real vowels with no shipped template.`);
   console.log(`  Over ${oo.n} such tokens the classifier abstains on only ${pct(oo.abstentionRate)} and confidently`);
   console.log(`  names something on the rest: ` +
     Object.entries(oo.got).map(([v, g]) => `/${v}/ → ${Object.entries(g).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k}×${n}`).join(' ')}`).join('   '));
@@ -269,35 +287,39 @@ function report() {
   console.log('  level. Reported, not fixed: this phase does not tune.');
 
   // --- (d) the shipped constants ---------------------------------------------------------
-  console.log('\n\n=== (d) THE SHIPPED CONSTANTS vs THE REAL CORPUS ===\n');
+  console.log('\n\n=== (d) THE P&B CONSTANTS vs THE REAL CORPUS ===\n');
   console.log('  Re-derived by the IDENTICAL definitions, from 139 speakers instead of two means.');
-  console.log('  NOTHING IS SWAPPED. §3.5\'s versioning applies to anything that moves a displayed');
-  console.log('  number, so this is a proposal with numbers attached.\n');
+  console.log('  Phase 5 swapped nothing: §3.5\'s versioning applies to anything that moves a displayed');
+  console.log('  number. December 2026 swapped templates and SDs to the blend (last column).\n');
   const all = realSpeakers();
   const T = realTemplates(all);
+  const pbT = buildTemplates(), pbSd = residualSdFor('invariant'), pbGate = 3 * 0.195;
   console.log('  VOWEL_TEMPLATES  (r₁, r₂, r₃)');
-  console.log('   vowel      shipped (P&B)              real (139 speakers)        distance');
+  console.log('   vowel      P&B-only                   real (139 speakers)        P&B dist   shipped dist');
   let worst = 0, tot = 0, n = 0;
   for (const v of HB_SET) {
-    const a = VOWEL_TEMPLATES[v], b = T[v];
+    const a = pbT[v], b = T[v];
     if (!b) continue;
-    const d = templateDistance(a, b, 2, VOWEL_RESIDUAL_SD);
+    const d = templateDistance(a, b, 2, pbSd);
+    const ds = templateDistance(VOWEL_TEMPLATES[v], b, 2, VOWEL_RESIDUAL_SD);
     worst = Math.max(worst, d); tot += d; n++;
     console.log(`   /${v}/`.padEnd(11) + a.map((x) => x.toFixed(4)).join(' ') + '    ' +
-      b.map((x) => x.toFixed(4)).join(' ') + '    ' + d.toFixed(3) +
-      (d > 0.585 ? '  ← beyond the abstention gate' : ''));
+      b.map((x) => x.toFixed(4)).join(' ') + '    ' + d.toFixed(3) + '      ' + ds.toFixed(3) +
+      (d > pbGate ? '  ← P&B beyond its abstention gate' : ''));
   }
-  console.log(`\n   mean distance ${(tot / n).toFixed(3)} across-vowel SDs, worst ${worst.toFixed(3)}.`);
-  console.log('   For scale: VOWEL_ABSTAIN_MAX_DISTANCE is 0.585. The shipped /æ/ template sits');
-  console.log('   FURTHER from the real /æ/ centroid than the classifier\'s own "this is not a vowel"');
-  console.log('   threshold — which is most of why /æ/ scores 6% above.');
+  console.log(`\n   P&B-only: mean distance ${(tot / n).toFixed(3)} across-vowel SDs, worst ${worst.toFixed(3)}.`);
+  console.log(`   For scale: the P&B-only abstention gate was ${pbGate.toFixed(3)} (now ${(3 * VOWEL_SPEAKER_SCATTER).toFixed(3)}). The P&B /æ/`);
+  console.log('   template sat FURTHER from the real /æ/ centroid than the classifier\'s own "this is not');
+  console.log('   a vowel" threshold — which is most of why /æ/ scored 6% above. Every shipped (blended)');
+  console.log('   template is inside the gate.');
 
   const rsd = realResidualSd(T);
   console.log('\n  VOWEL_RESIDUAL_SD');
-  console.log(`   shipped  [${VOWEL_RESIDUAL_SD.map((x) => x.toFixed(4)).join(', ')}]`);
+  console.log(`   P&B-only [${pbSd.map((x) => x.toFixed(4)).join(', ')}]`);
   console.log(`   real     [${rsd.map((x) => x.toFixed(4)).join(', ')}]`);
-  console.log(`   ratio     ${rsd.map((x, i) => (x / VOWEL_RESIDUAL_SD[i]).toFixed(3)).join('   ')}`);
-  console.log('   The shipped SDs are 12–18% WIDE. Distances are divided by these, so every measured');
+  console.log(`   shipped  [${VOWEL_RESIDUAL_SD.map((x) => x.toFixed(4)).join(', ')}]  (the blend's own spread)`);
+  console.log(`   ratio     ${rsd.map((x, i) => (x / pbSd[i]).toFixed(3)).join('   ')}  (real / P&B)`);
+  console.log('   The P&B SDs are 12–18% WIDE. Distances are divided by these, so every measured');
   console.log('   distance is reported ~13% smaller than it is, and both abstention gates are that');
   console.log('   much looser than they were specified to be.');
 
@@ -309,19 +331,19 @@ function report() {
   console.log(`   real, against the SHIPPED templates      ${scShip.mean.toFixed(4)}`);
   console.log('   by group (real templates): ' +
     Object.entries(scReal.byGroup).map(([g, o]) => `${g} ${o.mean.toFixed(3)}`).join('   '));
-  console.log('\n   The shipped 0.195 is ONE difference — the P&B male norm against the P&B female norm');
+  console.log('\n   The shipped value is ONE difference — the P&B male norm against the P&B female norm');
   console.log('   for the same vowel. Measured as what it is meant to be (how far a genuine production');
   console.log(`   sits from the template because the speaker is a different person) it is ${scReal.mean.toFixed(3)},`);
   console.log(`   ${((scReal.mean / VOWEL_SPEAKER_SCATTER - 1) * 100).toFixed(0)}% larger. The posterior gate and the 3-scatter distance gate are both`);
   console.log('   calibrated on it, so both are tighter than the constant claims. Children scatter');
   console.log('   most — the population the constant was never shown.');
+  console.log('   (The shipped value is 0.195\'s P&B male↔female measurement restated in the blend\'s SD');
+  console.log('   units. Re-deriving it from this corpus would make the classifier abstain on ~24% of');
+  console.log('   real vowels; that is a separate decision and has not been made.)');
 
-  console.log('\n  PROPOSAL (this phase does not apply it): all three constants are measurably wrong in');
-  console.log('  the same direction — the P&B means understate how far real speakers sit from a');
-  console.log('  template. Re-deriving them from this corpus is worth ~19 points of classifier');
-  console.log('  accuracy on real speakers. It moves `f2Position`, therefore the vowel-nucleus');
-  console.log('  statistics, therefore a displayed metric, so it is a versioned change under §3.5 and');
-  console.log('  the user\'s call, not this phase\'s.');
+  console.log('\n  DONE (December 2026): templates and SDs re-derived as P&B + Hillenbrand, equal weight.');
+  console.log('  It moves `f2Position`, therefore the vowel-nucleus statistics, therefore a displayed');
+  console.log('  metric — a versioned change under §3.5. See docs/RESONANCE_REDESIGN.md.');
 
   // --- F4 --------------------------------------------------------------------------------
   console.log('\n\n=== F4 — THE FIRST MEASURED ONE ===\n');
@@ -407,9 +429,9 @@ function report() {
     `recall ${pct(rh.rhoDetector.recall)}   false positives ${pct(rh.rhoDetector.falsePositiveRate)}`);
   console.log('    Phase 3\'s strict criterion is ≥50% recall and ≤5% false positives. On real formants');
   console.log('    it CLEARS BOTH, on a threshold that was derived from two published norms and never');
-  console.log('    tuned. The shipped classifier also names real /ɝ/ correctly on ' +
-    (() => { const e = speakerHeldOutEval({ templates: 'shipped' }); const p = e.perVowel['ɝ']; return pct(p.correct / (p.correct + p.wrong + p.abstain)); })() + ' of tokens —');
-  console.log('    against 0% on the live path.');
+  console.log('    tuned. The shipped recipe, held out by speaker, names real /ɝ/ correctly on ' +
+    (() => { const e = speakerHeldOutEval({ templates: 'blended' }); const p = e.perVowel['ɝ']; return pct(p.correct / (p.correct + p.wrong + p.abstain)); })() + ' of tokens —');
+  console.log('    (the live path\'s /ɝ/ is handled by the band rule since #760).');
   console.log('\n  WHAT THIS DOES NOT SETTLE, stated rather than implied. Every number above starts from');
   console.log('  the AUTHOR\'S hand-corrected formants. The live path\'s 0% /ɝ/ recall is not a');
   console.log('  thresholding failure, it is an extraction failure: the question is whether a root-');
@@ -428,32 +450,37 @@ function report() {
   console.log('\n\n=== f2Position, RE-MEASURED ON REAL SPEAKERS ===\n');
   const f2 = f2PositionReal();
   const f2o = f2PositionReal({ oracle: true });
+  const f2pb = f2PositionReal({ oracle: true, templates: buildTemplates() });
   const line = (label, o) => `  ${label.padEnd(34)} d′ across-vowel ${pad(o.dAcrossVowel.toFixed(3), 7)}   ` +
     `across-speaker ${pad(o.dAcrossSpeaker.toFixed(3), 7)}   AUC ${o.aucSpeaker.toFixed(3)}`;
   console.log('  CONTRAST 1 — women vs men. Phase 4 demoted this from a gate to a descriptive figure.');
   console.log(line('raw F2', f2.sex.rawF2));
   console.log(line('f2Position (shipped classifier)', f2.sex.f2Position));
   console.log(line('f2Position (oracle vowel)', f2o.sex.f2Position));
-  console.log(`\n  The P&B figure is 0.105; with an oracle vowel the real-speaker figure is ` +
-    `${f2o.sex.f2Position.dAcrossVowel.toFixed(3)} — the`);
-  console.log('  same number. f2Position carries no tract size on real speakers either, which is what');
-  console.log('  it is designed not to carry. The criterion as originally written is still missed, and');
-  console.log('  still deliberately.\n');
+  console.log(line('f2Position (oracle, P&B-only tmpl)', f2pb.sex.f2Position));
+  console.log(`\n  The women−men SHIFT in f2Position is ${f2o.sex.f2Position.shift.toFixed(4)} (P&B-only templates: ` +
+    `${f2pb.sex.f2Position.shift.toFixed(4)}).`);
+  console.log('  f2Position carries no tract size on real speakers either, which is what it is designed');
+  console.log('  not to carry. The d′ rose from P&B\'s 0.105 only because the blended templates centre');
+  console.log('  real vowels better, halving the across-vowel denominator; the numerator did not move.');
+  console.log('  The criterion as originally written is still missed, and still deliberately.\n');
   console.log('  CONTRAST 2 — §1.5\'s published GAVT within-speaker shift (F2 1847 → 1961 Hz, +6.2%),');
   console.log('  applied to every real speaker at their own fixed tract length.');
   console.log(line('raw F2', f2.training.rawF2));
   console.log(line('f2Position (shipped classifier)', f2.training.f2Position));
   console.log(line('f2Position (oracle vowel)', f2o.training.f2Position));
+  console.log(line('f2Position (oracle, P&B-only tmpl)', f2pb.training.f2Position));
   console.log(`\n  DOES THE GAVT RESULT SURVIVE? YES, WITH A MUCH SMALLER MARGIN, and here is the number:`);
   console.log(`  on P&B f2Position beat raw F2 by 13× (2.085 vs 0.158). On 139 real speakers it is`);
   console.log(`  ${(f2.training.f2Position.dAcrossVowel / f2.training.rawF2.dAcrossVowel).toFixed(1)}× (${f2.training.f2Position.dAcrossVowel.toFixed(3)} vs ${f2.training.rawF2.dAcrossVowel.toFixed(3)}), and ${(f2o.training.f2Position.dAcrossVowel / f2o.training.rawF2.dAcrossVowel).toFixed(1)}× with an oracle vowel. The direction and the`);
   console.log('  conclusion hold; the effect size does not. Two reasons, both worth stating:');
-  console.log('    - the classifier is right on about half of real tokens, so f2Position is often');
+  console.log('    - the classifier is right on well under all real tokens, so f2Position is often');
   console.log('      computed against the wrong template;');
-  console.log('    - and the shipped, classifier-driven number is partly SELF-FULFILLING — picking the');
-  console.log('      nearest template makes the observed r₂ close to the template r₂ by construction,');
-  console.log('      which narrows f2Position\'s own spread. That is why the oracle column is lower');
-  console.log(`      (${f2o.training.f2Position.dAcrossVowel.toFixed(3)}) and why it is the one to quote when comparing to a future estimator.`);
+  console.log('    - and the classifier-driven number is partly SELF-FULFILLING — picking the nearest');
+  console.log('      template makes the observed r₂ close to the template r₂ by construction. The oracle');
+  console.log('      column is the one to quote against a future estimator. With P&B-only templates it');
+  console.log(`      was the LOWER figure (${f2pb.training.f2Position.dAcrossVowel.toFixed(3)}); with the blend it is ${f2o.training.f2Position.dAcrossVowel.toFixed(3)} — templates that centre`);
+  console.log('      real vowels shrink f2Position\'s vowel noise, and the GAVT shift stands out more.');
   console.log(`\n  §3.1\'s across-vowel variance removal: raw F2 ${f2.varianceRemoved.rawPct.toFixed(1)}% of its mean → ` +
     `f2Position ${f2.varianceRemoved.positionPct.toFixed(2)}%,`);
   console.log(`  a ${f2.varianceRemoved.ratio.toFixed(1)}× reduction (oracle: ${f2o.varianceRemoved.ratio.toFixed(1)}×). On P&B this was 11.4×. The conditioning`);

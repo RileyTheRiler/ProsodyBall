@@ -238,9 +238,12 @@ export async function report() {
   console.log('');
   console.log('   What \'rhotic\' still changes is every OTHER frame with a pole under 2000 Hz: it hands');
   console.log('   that pole to the scale fit and the classifier as F3. On the stimuli above that buys');
-  console.log('   nothing. On the Rainbow Passage it costs');
-  console.log(`   ${yieldCost.toFixed(1)} points of vowel yield (${cost.standard.vowelYieldPct}% → ${cost.rhotic.vowelYieldPct}%) and ${(100 * metricShift).toFixed(1)} points of movement in the`);
-  console.log(`   mean displayed value (${cost.standard.meanAbsolute} → ${cost.rhotic.meanAbsolute}). So it stays off.`);
+  console.log('   nothing. On the Rainbow Passage it moves the mean displayed value by');
+  console.log(`   ${(100 * metricShift).toFixed(1)} points (${cost.standard.meanAbsolute} → ${cost.rhotic.meanAbsolute}) and vowel yield by ` +
+    `${(-yieldCost).toFixed(1)} points (${cost.standard.vowelYieldPct}% → ${cost.rhotic.vowelYieldPct}%),`);
+  console.log('   for no measured gain in naming. A displayed shift with nothing to show for it, so it stays');
+  console.log('   off. (Since the December 2026 template blend the yield difference favours \'rhotic\' by');
+  console.log('   three frames of 129; under the P&B-only templates it favoured \'standard\' by the same.)');
   console.log('');
   console.log('   Not yet established: every /ɝ/ above is a Klatt cascade. The band rule\'s two');
   console.log('   numbers come from Hillenbrand\'s measured tokens (no non-rhotic F3 in [1500, 2000) Hz;');
