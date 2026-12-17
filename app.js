@@ -5106,6 +5106,15 @@ export class VoxBallGame {
     }
   }
 
+  // Which input a room measurement belongs to. A live input that reports no device ID (the
+  // phone mic over WebRTC) cannot show that the microphone changed, so it shares one key for
+  // the page: one room check per page, reused by later sessions, and a skip that sticks.
+  _roomCalibrationKey() {
+    const a = this.analyzer;
+    if (a.audioElement || !a.audioCtx) return null;
+    return a.roomCalibrationInputKey() ?? `unidentified-input|${a.audioCtx.sampleRate}`;
+  }
+
   static hasChosenGoal() {
     try {
       return safeStorage.getItem('vox:goalMode') != null;
@@ -6341,7 +6350,7 @@ export class VoxBallGame {
       populateMicDevices();
 
       // A deliberate skip applies only to the same identifiable input.
-      const roomKey = this.analyzer.roomCalibrationInputKey();
+      const roomKey = this._roomCalibrationKey();
       const restored = roomKey && this._roomCalibration?.key === roomKey &&
         this.analyzer.restoreRoomCalibration(this._roomCalibration.snap);
       if (!result.audioElement && !restored && !(roomKey && roomKey === this._skippedRoomKey)) {
@@ -6486,7 +6495,7 @@ export class VoxBallGame {
       this.wakeLock.release();
       // Keep this input's room calibration for the next session (stop() resets the analyzer).
       const roomSnap = this.analyzer.exportRoomCalibration();
-      const roomKey = this.analyzer.roomCalibrationInputKey();
+      const roomKey = this._roomCalibrationKey();
       if (roomKey) this._roomCalibration = roomSnap ? { key: roomKey, snap: roomSnap } : null;
       this.session.roomSpeechSuspected = this.analyzer.noiseCalibrationSpeechSuspected;
       this.analyzer.stop();

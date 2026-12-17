@@ -382,6 +382,41 @@ async function checkSessionTransitions(browser) {
   }
 }
 
+// An input that reports no device ID (the phone mic over WebRTC) cannot show that the
+// microphone changed, so it gets one room check per page, and later sessions reuse it.
+async function checkUnidentifiedInput(browser) {
+  const p = await browser.newPage();
+  try {
+    await p.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+    await installTestMicrophone(p);
+    await p.evaluate(() => { window.testDevice = undefined; });
+    const click = id => p.evaluate(key => document.getElementById(key).click(), id);
+    const startedOrAsked = () => p.waitForFunction(() => window.voxGame.isRunning ||
+      document.getElementById('calibrationOverlay').classList.contains('show'), { timeout: 8000 });
+    await click('playBtn');
+    await p.waitForSelector('#calibrationOverlay.show', { timeout: 8000 });
+    await click('calNextBtn');
+    await p.waitForFunction(() => window.voxGame.analyzer.noiseSpectralProfile &&
+      window.voxGame.analyzer.isCalibrated && document.getElementById('calSkipBtn').style.display !== 'none',
+      { timeout: 8000 });
+    await click('calSkipBtn');
+    await p.waitForFunction(() => window.voxGame.isRunning, { timeout: 8000 });
+    await click('startBtn');
+    await p.waitForFunction(() => !window.voxGame.isRunning, { timeout: 8000 });
+    await click('playBtn');
+    await startedOrAsked();
+    const state = await p.evaluate(() => ({
+      asked: document.getElementById('calibrationOverlay').classList.contains('show'),
+      measured: !!window.voxGame.analyzer.noiseSpectralProfile,
+    }));
+    if (state.asked) throw new Error('Room check ran again for the same unidentified input');
+    if (!state.measured) throw new Error('Second session lost the room measurement');
+    console.log('Unidentified input: one room check per page, measurement reused');
+  } finally {
+    await p.close();
+  }
+}
+
 // Run last. Stop the origin itself so neither browser can silently use the network.
 async function checkOfflinePractice(browser) {
   const p = await browser.newPage();
@@ -466,6 +501,7 @@ try {
 
   browser = await puppeteer.launch(launchArgs);
   await checkSessionTransitions(browser);
+  await checkUnidentifiedInput(browser);
   const page = await browser.newPage();
 
   page.on('console', msg => console.log('PAGE LOG:', msg.text()));
