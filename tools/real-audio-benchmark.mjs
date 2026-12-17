@@ -367,8 +367,13 @@ function report(condition, results) {
     const tot = Object.values(row).reduce((p, q) => p + q, 0) || 1;
     console.log(`     /${v}/`.padEnd(10) + cols.map((c) => (row[c] ? (100 * row[c] / tot).toFixed(0) : '·').padStart(5)).join(''));
   }
-  const oo = vowelScore(frames, { vowels: ['e', 'o'] });
-  console.log(`    /e/ and /o/ (no template): abstain ${pct(oo.abstain / (oo.n || 1))} of ${oo.n} frames`);
+  // /o/ has a decline-only template (VOWEL_REJECT_TEMPLATES), /e/ has none: reported apart.
+  for (const v of ['e', 'o']) {
+    const oo = vowelScore(frames, { vowels: [v] });
+    const named = Object.entries(oo.confusion[v] || {}).filter(([k]) => k !== '—').sort((p, q) => q[1] - p[1])
+      .slice(0, 3).map(([k, n]) => `/${k}/ ${pct(n / (oo.n || 1))}`).join(', ');
+    console.log(`    /${v}/ (${v === 'o' ? 'decline-only template' : 'no template'}): abstain ${pct(oo.abstain / (oo.n || 1))} of ${oo.n} frames; named as ${named}`);
+  }
 
   console.log('\n  THE SCALE (the displayed quantity) vs the corpus\'s own pooled ΔF for each speaker');
   const errs = results.filter((r) => r.scaleAtTokenEnd.length && r.reference > 0)

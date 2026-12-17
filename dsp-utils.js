@@ -1621,6 +1621,36 @@ export const VOWEL_TEMPLATES = {
   'ɝ': [1.3238, 1.3100, 0.9660],
 };
 
+// --- Out-of-inventory templates: places a frame may land but is never named ------------------
+//
+// /o/ ("hoed") is a vowel of the language with no template here, because Peterson & Barney did
+// not record it. Without one, the classifier names it as its nearest neighbour: on Hillenbrand's
+// recordings through the live path, /o/ was named on 94% of its frames — /ʊ/ 50%, /u/ 22%,
+// /ɔ/ 16% — and neither gate fired, because a residual sitting squarely on a neighbour is exactly
+// what the distance and posterior gates cannot see.
+//
+// Naming it wrongly is not harmless. f2Position is r′₂ divided by the NAMED vowel's r′₂, and
+// /o/'s r′₂ (0.630) sits 18% below /ʊ/'s and 8% below /u/'s, so a mislabelled /o/ moved the
+// trainable readout by −13% on average — twice the +6.2% GAVT training shift it exists to see.
+//
+// So /o/ gets a template that can only DECLINE: when a frame is nearer to it than to every named
+// vowel, the result is `vowel: null, reason: 'out-of-inventory'`. It never enters the posterior
+// and is never returned as a vowel, so it cannot win anything the old inventory could not, and
+// it changes no decision on a frame that is nearer to a named vowel.
+//
+// Hillenbrand alone, because there is no P&B /o/ to blend with: the mean over all 139 speakers
+// of the scale-normalised residual, the same recipe `realTemplates` applies to the named vowels.
+// `rejectTemplateRecipe` in tools/resonance-benchmark.mjs recomputes it and
+// resonance-dprime.test.mjs pins it.
+//
+// /e/ ("hayed") was measured the same way and is deliberately NOT here. It lands on /ɪ/ (77% of
+// frames), but /e/'s r′₂ is within 2% of /ɪ/'s, so the mislabel barely moves f2Position, while
+// declining it cost three points of correct naming on the nine non-rhotic vowels. /o/ costs one.
+// docs/RESONANCE_REDESIGN.md §5, "Phase 5 follow-up: vowel pairs", has the measurements.
+export const VOWEL_REJECT_TEMPLATES = {
+  o: [1.0115, 0.6297, 1.0157],
+};
+
 // Per-dimension across-vowel SD over the template set. Distances are divided by these, so one
 // unit of distance is one across-vowel SD whichever dimension it is in.
 //
@@ -1689,8 +1719,9 @@ function residualDistance(r, template, dims) {
 //
 // The input is normalised onto the scale-invariant frame first (`preNormalized: true` skips
 // that when the caller has already done it). Returns `vowel: null` — never a guess — whenever
-// either gate fires, with `reason` naming which, so the abstention RATE can be reported next
-// to the accuracy and the two failure modes told apart.
+// either gate fires, or the frame is nearest an out-of-inventory vowel (VOWEL_REJECT_TEMPLATES),
+// with `reason` naming which ('not-a-vowel', 'out-of-inventory', 'ambiguous'), so the abstention
+// RATE can be reported next to the accuracy and the failure modes told apart.
 export function classifyVowel(residuals, {
   templates = VOWEL_TEMPLATES,
   maxDistance = VOWEL_ABSTAIN_MAX_DISTANCE,
@@ -1698,6 +1729,7 @@ export function classifyVowel(residuals, {
   scatter = VOWEL_SPEAKER_SCATTER,
   dims = null,
   preNormalized = false,
+  rejectTemplates = VOWEL_REJECT_TEMPLATES,
 } = {}) {
   const none = (reason) => ({ vowel: null, posterior: 0, distance: Infinity, runnerUp: null, dims: 0, scaleFactor: 0, reason });
   if (!Array.isArray(residuals)) return none('no-residuals');
@@ -1723,6 +1755,13 @@ export function classifyVowel(residuals, {
   const common = { distance: bestD, dims: useDims, scaleFactor: norm.scaleFactor };
   if (bestD > maxDistance) {
     return { vowel: null, posterior: 0, runnerUp: best, reason: 'not-a-vowel', ...common };
+  }
+  // Out-of-inventory: nearer to a decline-only template than to any named vowel. Checked after
+  // the distance gate, so a frame that is no vowel at all keeps that reason.
+  for (const t of Object.values(rejectTemplates || {})) {
+    if (residualDistance(r, t, useDims).d < bestD) {
+      return { vowel: null, posterior: 0, runnerUp: best, reason: 'out-of-inventory', ...common };
+    }
   }
   let z = 0;
   for (const [, d] of ranked) z += Math.exp(-(d * d) / (2 * scatter * scatter));
