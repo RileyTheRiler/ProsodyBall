@@ -34,3 +34,6 @@ wear/app/src/main/assets/web/
 # T-Watch (ESP32) firmware build outputs
 hardware/twatch_voxball/build/
 hardware/twatch_voxball/dsp_host_test
+
+# Local cache of third-party audio (e.g. Hillenbrand recordings: no redistribution licence, never commit)
+.cache/
