@@ -129,6 +129,19 @@ const F4_MAX_BW_HZ = 500;
 // slot may take one: at a high F0 a low F1 sits on a harmonic and the fit returns it this narrow.
 // It is the old blanket admission floor (`bw > 30`), now applied to the slots above F1 only.
 const F1_LOCK_MAX_BW_HZ = 30;
+// THE RHOTIC BAND RULE (`_rhoticBandFrame`). A frame is read as /ɝ/ when the rhotic-capable
+// assignment puts F3 in [F3_RHOTIC_FLOOR_HZ, F3_FLOOR_HZ) and close above F2. Both numbers are
+// read off Hillenbrand et al. (1995), all 139 speakers:
+//   - 0 of 1,493 non-rhotic tokens has F3 in [1500, 2000) Hz; the lowest is 2013 Hz (/u/).
+//   - /ɝ/'s F3/F2 never exceeds 1.48. The ratio bound sits above that, and below the
+//     1.6–2.5 a spurious sub-2000 pole sits at over a back vowel's F2.
+const RHOTIC_MAX_F3_F2_RATIO = 1.6;
+// And the standard assignment must not have found a non-rhotic F3. On a real /ɝ/ the standard
+// pass skips the sub-2000 pole and takes F4 (≥ 3000 Hz, the F4 slot's own floor) as its F3, or
+// finds nothing. A standard F3 between 2000 and 3000 Hz is an ordinary vowel's F3, and the
+// sub-2000 pole beside it is spurious (measured: clean /ɛ/ at tract scale 0.9, F0 260, a
+// 1969 Hz pole 579 Hz wide, which would otherwise be named /ɝ/ on 18 frames).
+const RHOTIC_STANDARD_F3_MIN_HZ = 3000;
 
 // Rolling window the v2 formant scale is pooled over (RESONANCE_REDESIGN.md §5). 100 frames
 // is ~1.7 s at the app's 60 fps update rate: several vowel nuclei of connected speech, so the
@@ -350,24 +363,23 @@ export class VoiceAnalyzer {
     // 'rhotic'   — the widened floor (F3_RHOTIC_FLOOR_HZ) AS THE MEASUREMENT. Same solve, same
     //              pole list, second slot assignment, so no extra LPC.
     //
-    // MEASURED IN tools/rhotic-assignment.mjs, AND THE RESULT IS NOT WHAT PHASE 3 PREDICTED.
-    // Phase 3 recorded that widening the slot "manufactures rhotics at F0 180 (/ɔ/ → /ɝ/ on 47
-    // of 67)". As the measurement rather than as Phase 3's ρ-corroborated detector, it does not:
-    // false positives are 0% on /ɔ/ and /ɪ/ at F0 110/130/180 and 0.2-0.3% over all non-rhotic
-    // frames, /ɝ/ recall goes 0% → 92.5% / 25.4% / 31.3%, and overall correctness RISES at every
-    // F0 (86.7→96.0, 86.6→89.1, 64.5→67.5). The manufacturing was the detector's, not the slot's.
+    // /ɝ/ IS NO LONGER THIS SETTING'S JOB (December 2026). The band rule (`_rhoticBandFrame`)
+    // names /ɝ/ under either setting: a frame whose rhotic-capable F3 lies in [1500, 2000) Hz
+    // close above F2, with no ordinary F3 in the standard pass, is /ɝ/, keeps its F3 out of the
+    // scale fit and holds the shown scale. On tools/rho-rhotic.mjs's live stimuli (P&B F1–F3,
+    // Hillenbrand men's F4) that names /ɝ/ on 100% of frames at F0 110/130/180 and no other
+    // vowel as /ɝ/.
     //
-    // IT STILL SHIPS OFF, for reasons that are not "it fabricates rhotics":
-    //   - above F0 110 the rhotic reads as /æ/ instead of /ʊ/ — a different wrong answer, so
-    //     §6's confidently-wrong-vowel failure is reduced rather than removed;
-    //   - on the Rainbow Passage it costs 3.8 points of vowel yield (85.3% → 81.5%) and moves
-    //     the mean displayed value 2.1 points (0.4718 → 0.4507), so it is not free;
-    //   - and every one of those numbers is from a Klatt cascade whose /ɝ/ F3 is placed by
-    //     construction. Phase 3 said this fix needs an assignment v1 no longer constrains —
-    //     which Phase 4 has now provided and measured — "validated against real rhotic
-    //     recordings rather than a Klatt cascade, which is Phase 5". That validation is the
-    //     remaining blocker, and half-building Phase 5 to reach it would be worse than leaving
-    //     a measured, exposed, unused option here.
+    // What 'rhotic' still changes is every other frame with a pole under 2000 Hz: it feeds that
+    // pole to the scale fit and the classifier as F3. On the stimuli that buys nothing; on the
+    // Rainbow Passage it costs 2.3 points of vowel yield (90.7% → 88.4%) and moves the mean
+    // displayed value 2.4 points (0.4737 → 0.4501). So it ships OFF. tools/rhotic-assignment.mjs
+    // measures both settings and its --check asserts this one.
+    //
+    // History: before the band rule, measured with the old 3.5·ΔF fixture F4, 'rhotic' took /ɝ/
+    // recall from 0% to 92.5% / 25.4% / 31.3% with 0.2–0.3% false positives, but read /ɝ/ as
+    // /æ/ above F0 110. Phase 3's "manufactures rhotics at F0 180 (/ɔ/ → /ɝ/ on 47 of 67)" was
+    // the ρ-corroborated detector's failure, not the slot's.
     this.canonicalAssignment = 'standard';
 
     // ---- The personal span, and the versioned profile it came from (§3.5, §5 Phase 4) ----
@@ -420,7 +432,11 @@ export class VoiceAnalyzer {
     // ρ, and whether this window makes it readable (Phase 2's hand-off).
     this.windowHomogeneityCv = 0;
     this.windowIsHomogeneous = true;
-    this.rhoticDetected = false;
+    this.rhoticDetected = false;         // the ρ detector's verdict (instrumented, not displayed)
+    // Did the band rule read THIS frame as a rhotic (`_rhoticBandFrame`)? When it did and the
+    // frame was shown, vowelId is 'ɝ'.
+    this.rhoticFrame = false;
+    this._lastFitQuality = 0;            // the last non-rhotic frame's scale-fit quality
     this.rhoRelative = 0;
     this.rhoReason = 'no-rho';
     this._rhoWindow = [];                // recent (rho, vowel) for the running median
@@ -842,6 +858,8 @@ export class VoiceAnalyzer {
     this.windowHomogeneityCv = 0;
     this.windowIsHomogeneous = true;
     this.rhoticDetected = false;
+    this.rhoticFrame = false;
+    this._lastFitQuality = 0;
     this.rhoRelative = 0;
     this.rhoReason = 'no-rho';
     this._rhoWindow = [];
@@ -2606,15 +2624,33 @@ export class VoiceAnalyzer {
     return widened ? rhotic : standard;
   }
 
+  // Is this frame a rhotic, by the band rule? See RHOTIC_MAX_F3_F2_RATIO and
+  // RHOTIC_STANDARD_F3_MIN_HZ for where each condition comes from. A noise-masked rhotic F3 is
+  // never one: the noise mask exists so a noise pole is not read as a formant.
+  _rhoticBandFrame(canonical) {
+    const rr = (canonical && canonical.measuredRhotic) || [0, 0, 0, 0];
+    const std = (canonical && canonical.measured) || [0, 0, 0, 0];
+    return rr[0] > 0 && rr[1] > 0
+      && rr[2] >= F3_RHOTIC_FLOOR_HZ && rr[2] < F3_FLOOR_HZ
+      && rr[2] / rr[1] <= RHOTIC_MAX_F3_F2_RATIO
+      && !(std[2] > 0 && std[2] < RHOTIC_STANDARD_F3_MIN_HZ)
+      && !this._noiseMaskedFormants(rr)[2];
+  }
+
   _updateResonanceV2(canonical, pitchHz, pitchDevSt, frameSec) {
-    // The MEASUREMENT runs on the standard assignment. The rhotic-capable one (same solve, same
-    // poles, an F3 floor low enough for a rhotic to occupy the slot) is used further down as a
-    // DETECTOR only, and only where ρ corroborates it — see the rhotic block. Using it as the
-    // measurement is what the first attempt did and it does not survive measurement: it names
-    // /ɝ/ where /ɝ/ is, but at F0 180 it also reads /ɔ/ as /ɝ/ on 47 frames in 67 and /ɪ/ on 35,
-    // because at high F0 the pole set is sparse enough that something lands in the widened slot.
-    // A confidently wrong vowel is the failure §6 names by name.
-    const measured = this._selectCanonicalAssignment(canonical);
+    // The MEASUREMENT runs on the standard assignment, except on a frame the band rule reads as
+    // a rhotic. Using the rhotic-capable assignment as the measurement on EVERY frame names /ɝ/
+    // where /ɝ/ is, but its F3 then feeds the scale fit and the classifier, and the rhotic F3
+    // is not a tract-length formant: on the live check it read /ɝ/ as /æ/ on up to a quarter of
+    // frames and moved the displayed value on the Rainbow Passage. So a rhotic frame keeps F1,
+    // F2 and F4 from the rhotic assignment, drops F3, names the vowel /ɝ/ directly, and holds
+    // the pooled scale where the surrounding vowels put it (see the scale pool below).
+    let measured = this._selectCanonicalAssignment(canonical);
+    this.rhoticFrame = this._rhoticBandFrame(canonical);
+    if (this.rhoticFrame) {
+      const rr = canonical.measuredRhotic;
+      measured = [rr[0], rr[1], 0, rr[3]];
+    }
     const bandwidths = (canonical && canonical.bandwidths) || [];
     // F3 and F4 whose band the calibrated room noise already fills (formantMaskedByNoise).
     // They are withheld here, as a per-formant gate, so the Kalman filters, the scale fit and
@@ -2737,8 +2773,15 @@ export class VoiceAnalyzer {
     const scaleFit = hasUpperFormant
       ? fitFormantScale(scaleInputs)
       : { deltaF: 0, n: 0, residualHz: 0, fitQuality: 0, leverage: [] };
-    this.formantScaleFrameHz = scaleFit.deltaF;
-    this.formantScaleFitQuality = scaleFit.fitQuality;
+    // A rhotic frame's own fit is not a tract length. Its F3 is gone and a Kalman F3 coasting
+    // from the vowel before stands in, while its F4 (Hillenbrand men's /ɝ/: 3347 Hz, the lowest
+    // of any vowel) reads short of the tract's. Measured with a realistic F4: the frame ΔF on
+    // /ɝ/ came out ~1300 Hz against the speaker's ~1010, and the shown scale climbed 7–30% over
+    // the vowel. So a rhotic frame reports no frame scale, keeps the last ordinary frame's fit
+    // quality, and adds nothing to the pool.
+    this.formantScaleFrameHz = this.rhoticFrame ? 0 : scaleFit.deltaF;
+    if (!this.rhoticFrame) this._lastFitQuality = scaleFit.fitQuality;
+    this.formantScaleFitQuality = this.rhoticFrame ? this._lastFitQuality : scaleFit.fitQuality;
     this.formantScaleFormantsUsed = scaleFit.n;
 
     // While the room noise is masking F3/F4, only a frame that MEASURED an upper formant itself
@@ -2750,7 +2793,8 @@ export class VoiceAnalyzer {
     // this changes nothing without a calibrated noise profile.
     const noiseMaskingNow = this._noiseMaskedAge <= FORMANT_STALE_FRAMES;
     const freshUpperFormant = accepted[2] > 0 || accepted[3] > 0;
-    if (scaleFit.deltaF > 0 && this.frameValid && (freshUpperFormant || !noiseMaskingNow)) {
+    if (scaleFit.deltaF > 0 && this.frameValid && !this.rhoticFrame
+        && (freshUpperFormant || !noiseMaskingNow)) {
       this._scalePool.push({
         deltaF: scaleFit.deltaF,
         weight: Math.max(1e-3, this.canonicalConfidence * this.canonicalSteadiness * scaleFit.fitQuality),
@@ -2952,7 +2996,9 @@ export class VoiceAnalyzer {
     const hom = windowHomogeneity(this._scalePool);
     this.windowHomogeneityCv = hom.cv;
     this.windowIsHomogeneous = hom.homogeneous;
-    if (vc.vowel && pattern.scaleFactor > 0) {
+    // A rhotic frame's pattern has no measured F3, so its ρ and its template match describe a
+    // vowel that was not spoken. It does not enter the ρ window under a wrong name.
+    if (vc.vowel && pattern.scaleFactor > 0 && !this.rhoticFrame) {
       this._rhoWindow.push({ rho: pattern.scaleFactor, vowel: vc.vowel });
       if (this._rhoWindow.length > FORMANT_SCALE_POOL_FRAMES) this._rhoWindow.shift();
     }
@@ -3004,44 +3050,35 @@ export class VoiceAnalyzer {
     this.rhoRelative = rh.rhoRelative;
     this.rhoReason = rh.reason;
 
-    // THE RHOTIC READING IS INSTRUMENTED AND NOT ACTED ON. That is the measured answer to
-    // Phase 2's hand-off, and it is a "no" with three numbers behind it — see the block above
-    // this method and tools/rho-rhotic.mjs.
+    // WHO NAMES /ɝ/: THE BAND RULE, NOT ρ. `rhoticDetected` above is ρ's verdict and it stays
+    // instrumented only. On the live check (tools/rho-rhotic.mjs, measured Hillenbrand F4) it
+    // fires on 94–100% of /ɝ/ frames but also on 5–16% of non-rhotic frames, because the live
+    // window rarely holds enough distinct vowels for its median ρ to mean anything.
     //
-    // ρ does what Phase 2 said it would ON THE NORMS: held out across P&B's two populations it
-    // takes the classifier from 95% to 100% correct at 0% abstention, removes the /ɝ/→/æ/
-    // confusion without introducing another, improves at every noise level tested, and survives
-    // window composition down to three distinct vowels.
+    // The band rule (`_rhoticBandFrame`) reads the F3 directly, which is what makes a rhotic a
+    // rhotic. It names /ɝ/ on 100% of /ɝ/ frames at F0 110/130/180, and no non-rhotic frame of
+    // the check is named /ɝ/. It does not depend on the classifier either: without an F3 the
+    // pattern has no axis that separates /ɝ/, and the template match read it as /u/ or /ʊ/.
     //
-    // It does NOT survive the live path, and the failure is not marginal. Driven over
-    // synthesized vowels whose identity is known by construction, admitting ρ reads /ɪ/ as /ɝ/
-    // on 26 of 67 frames and, at F0 180, /ɔ/ as /ɝ/ on 47 of 67 — while recovering /ɝ/ itself on
-    // 0–12%. Two things cause it, and neither is a threshold that could be moved:
-    //
-    //   1. The live pooling window is ~1.7 s and rarely holds enough DISTINCT vowels for its
-    //      running median ρ to mean anything. ρ is defined relative to what the window held,
-    //      and a window holding two vowels has a median that is simply one of them.
-    //   2. The extractor cannot see the excursion ρ is supposed to read. The LPC assignment
-    //      admits a pole as F3 only above 2000 Hz and P&B's adult-male /ɝ/ has F3 = 1690 Hz, so
-    //      before Phase 3 the live path named a synthesized /ɝ/ correctly on 0.0% of frames — it
-    //      read as /ʊ/ on 64 of 67. Widening the slot (measuredRhotic, computed and exposed
-    //      here) makes /ɝ/ reachable — 92.5% at F0 110 — but at F0 180 the sparse pole set puts
-    //      something in the widened slot on most frames and manufactures rhotics.
-    //
-    // So the honest answer to "is ρ now usable for /ɝ/" is NO, and the blocker is not ρ. It is
-    // that the formant assignment has one policy, shared with v1, that cannot admit a rhotic F3
-    // without admitting spurious ones. Fixing it means a rhotic-aware assignment that v1 no
-    // longer constrains — which is Phase 4, when v1 retires — validated against real rhotic
-    // recordings rather than a Klatt cascade, which is Phase 5's ladder. Everything needed to do
-    // that is measured and exposed here; none of it is switched on.
-    this.vowelId = vc.vowel;
-    this.vowelPosterior = vc.posterior;
-    this.vowelDistance = Number.isFinite(vc.distance) ? vc.distance : 0;
-    this.vowelAbstainReason = this.vowelId ? 'ok' : vc.reason;
-
-    this.f2PositionRatio = this.vowelId
-      ? f2PositionFromResidual(pattern.residuals, this.vowelId)
-      : 0;
+    // On a rhotic frame the posterior is 1 because the identity is a rule, not a template
+    // distance, and there is no f2Position: f2Position is F2 against the F2 a vowel's template
+    // expects at this scale, and the /ɝ/ template's F2 position is set by an F3 the frame does
+    // not carry. A 0 closes the f2Position nucleus, the same as a frame with no vowel.
+    if (this.rhoticFrame) {
+      this.vowelId = 'ɝ';
+      this.vowelPosterior = 1;
+      this.vowelDistance = 0;
+      this.vowelAbstainReason = 'ok';
+      this.f2PositionRatio = 0;
+    } else {
+      this.vowelId = vc.vowel;
+      this.vowelPosterior = vc.posterior;
+      this.vowelDistance = Number.isFinite(vc.distance) ? vc.distance : 0;
+      this.vowelAbstainReason = this.vowelId ? 'ok' : vc.reason;
+      this.f2PositionRatio = this.vowelId
+        ? f2PositionFromResidual(pattern.residuals, this.vowelId)
+        : 0;
+    }
 
     const aggWeight = Math.max(0, this.canonicalConfidence * this.canonicalSteadiness);
     const aggSample = { weight: aggWeight, vowel: this.vowelId, index: this._v2FrameIndex };
@@ -3086,6 +3123,7 @@ export class VoiceAnalyzer {
     this.vowelAbstainReason = 'not-voiced';
     this.f2PositionRatio = 0;
     this.rhoticDetected = false;
+    this.rhoticFrame = false;
     this.rhoRelative = 0;
     this.rhoReason = 'not-voiced';
     this.v2Aggregator.push({ value: 0, weight: 0, vowel: null, index: this._v2FrameIndex });

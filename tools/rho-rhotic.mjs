@@ -199,11 +199,15 @@ export function report() {
 // where real speakers have it at 3347; the numbers below are on the measured F4.
 //
 // The rhotic-capable assignment (app.js F3_RHOTIC_FLOOR_HZ) is a second pass over the poles the
-// same solve already produced. It is instrumented only: the standard classifier names /ɝ/ on 0%
-// of frames at every tested F0 (it reads /u/). The ρ detector fires on 100% / 100% / 94% of /ɝ/
-// frames at F0 110/130/180, but also on 6% / 5% / 15.9% of non-rhotic frames, so it cannot be
-// what names the vowel. The strict check remains red until the live path clears both recall and
-// false-positive criteria; the published-norm calculation cannot cover that failure.
+// same solve already produced. On the measured F4 and before December 2026's fixes, the template
+// classifier named /ɝ/ on 0% of frames at every tested F0 (it read /u/), and the ρ detector
+// fired on 94–100% of /ɝ/ frames but also on 5–16% of non-rhotic frames.
+//
+// What names /ɝ/ now is the band rule (app.js `_rhoticBandFrame`): rhotic-capable F3 in
+// [1500, 2000) Hz, F3/F2 ≤ 1.6, and no ordinary F3 in the standard pass. A rhotic frame keeps its
+// F3 out of the scale fit, so the shown scale holds through the vowel. With the harmonic-locked
+// F1 fix (F0 180 /ɛ/ and /ɑ/), this check passes at every F0: /ɝ/ 100% correct, ρ detector false
+// positives 0 / 0 / 0.5%. The ρ detector (`rhoticDetected`) is still reported, not displayed.
 import { MockAudioContext } from './run-eval-harness.mjs';
 import { synthVowel } from './synth-vowel.mjs';
 import { PB_MALE, stimulusFormants } from './rhotic-stimuli.mjs';
