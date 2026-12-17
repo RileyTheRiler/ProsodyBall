@@ -606,3 +606,36 @@ test('the rhotic-capable assignment exists, costs no extra solve, and is not v1s
   assert.notEqual(r.measured[2], r.measuredRhotic[2],
     'the two assignments found the same F3 — the rhotic pole was not the one being withheld');
 });
+
+// ---------------------------------------------------------------------------
+// A harmonic-locked F1 is still F1.
+// ---------------------------------------------------------------------------
+
+test('at a high F0 a harmonic-locked F1 pole is taken as F1, not skipped', async () => {
+  // At F0 180 the all-pole fit locks /ɑ/'s F1 onto the 4th harmonic (720 Hz) with a bandwidth
+  // under 30 Hz. The old blanket `bw > 30` admission dropped that pole and the loop took F2
+  // (1079 Hz) as F1 on 67 windows of 67, so /ɑ/ read as /æ/. /ɛ/'s F1 (536 Hz, bw 27) was
+  // dropped the same way and, with nothing else in the F1 band, the slot stayed empty.
+  // Stimuli: P&B adult-male F1–F3, Hillenbrand men's F4 (tools/rhotic-stimuli.mjs).
+  const cases = [
+    { v: 'ɑ', f0: 180, formants: [730, 1090, 2440, 3684] },
+    { v: 'ɛ', f0: 180, formants: [530, 1840, 2480, 3699] },
+    { v: 'ɑ', f0: 110, formants: [730, 1090, 2440, 3684] },   // control: never harmonic-locked
+  ];
+  for (const { v, f0, formants } of cases) {
+    const a = await newAnalyzer('lpc');
+    const signal = synthVowel({ f0, formants, seconds: 1.2, sampleRate: SAMPLE_RATE });
+    let windows = 0, onF1 = 0, narrowAbove = 0;
+    for (let i = 0; i + WINDOW <= signal.length; i += HOP) {
+      a.timeDomainData = signal.subarray(i, i + WINDOW);
+      const r = a._resonanceLPC();
+      windows++;
+      if (Math.abs(r.measured[0] - formants[0]) <= 0.05 * formants[0]) onF1++;
+      // A narrow pole is admitted to the F1 slot ONLY: F2 must still be the real F2.
+      if (r.measured[1] > 0 && Math.abs(r.measured[1] - formants[1]) > 0.05 * formants[1]) narrowAbove++;
+    }
+    assert.ok(onF1 >= 0.95 * windows,
+      `/${v}/ at F0 ${f0}: F1 within 5% on ${onF1} of ${windows} windows`);
+    assert.equal(narrowAbove, 0, `/${v}/ at F0 ${f0}: F2 off by more than 5% on ${narrowAbove} windows`);
+  }
+});

@@ -21,7 +21,7 @@
 // Usage: node tools/rhotic-assignment.mjs [--check]
 import { MockAudioContext } from './run-eval-harness.mjs';
 import { synthVowel } from './synth-vowel.mjs';
-import { fitFormantScale } from '../dsp-utils.js';
+import { PB_MALE, stimulusFormants } from './rhotic-stimuli.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -34,13 +34,6 @@ const WINDOW = 4096;
 const HOP = Math.round(SR / 60);
 const DT = HOP / SR;
 
-// Peterson & Barney adult-male means. Identical to the table tools/rho-rhotic.mjs drives its
-// live path from, so the two reports describe the same stimuli.
-const PB_MALE = {
-  i: [270, 2290, 3010], 'ɪ': [390, 1990, 2550], 'ɛ': [530, 1840, 2480], 'æ': [660, 1720, 2410],
-  'ɑ': [730, 1090, 2440], 'ɔ': [570, 840, 2410], 'ʊ': [440, 1020, 2240], u: [300, 870, 2240],
-  'ʌ': [640, 1190, 2390], 'ɝ': [490, 1350, 1690],
-};
 export const LIVE_F0S = [110, 130, 180];
 export const ASSIGNMENTS = ['standard', 'rhotic'];
 // The two vowels Phase 3 measured the widened slot turning into rhotics: at F0 180 it read /ɔ/
@@ -64,11 +57,11 @@ async function analyzer(assignment) {
 export async function livePath({ f0, assignment, seconds = 1.2 } = {}) {
   const a = await analyzer(assignment);
   const order = Object.keys(PB_MALE);
-  const clips = order.map((v) => {
-    const base = PB_MALE[v];
-    const df = fitFormantScale([...base, 0]).deltaF;
-    return { v, sig: synthVowel({ f0, formants: [...base, 3.5 * df], seconds, sampleRate: SR }) };
-  });
+  // F1–F3 P&B, F4 the measured Hillenbrand adult-male mean (tools/rhotic-stimuli.mjs, the
+  // table tools/rho-rhotic.mjs drives its live path from, so the two reports describe the same
+  // stimuli).
+  const clips = order.map((v) => (
+    { v, sig: synthVowel({ f0, formants: stimulusFormants(v), seconds, sampleRate: SR }) }));
   const perVowel = {};
   // Two passes: the first fills the ~1.7 s pooling window, the second is scored. Scoring the
   // first would be scoring the warm-up. Same protocol as tools/rho-rhotic.mjs.
@@ -236,27 +229,23 @@ export async function report() {
   const yieldCost = cost.standard.vowelYieldPct - cost.rhotic.vowelYieldPct;
   const metricShift = Math.abs(cost.standard.meanAbsolute - cost.rhotic.meanAbsolute);
   console.log('');
-  console.log('   READING THIS — and it is NOT what Phase 3 predicted.');
-  console.log('   Phase 3 recorded that widening the slot "manufactures rhotics at F0 180 (/ɔ/ → /ɝ/');
-  console.log('   on 47 of 67)". Measured with the widened slot as the MEASUREMENT rather than as a');
-  console.log('   ρ-corroborated detector, it does not: false positives are 0% on /ɔ/ and /ɪ/ at every');
-  console.log(`   tested F0 and 0.2-0.3% over all non-rhotic frames, and overall correctness RISES at`);
-  console.log('   every F0. The manufacturing was a property of Phase 3\'s detector, not of the slot.');
+  console.log('   READING THIS (December 2026).');
+  console.log('   Both assignments now name /ɝ/, through the band rule (app.js _rhoticBandFrame): when');
+  console.log('   the rhotic-capable pass puts F3 in [1500, 2000) Hz close above F2 and the standard');
+  console.log('   pass found no ordinary F3, the frame is /ɝ/, its F3 is kept out of the scale fit and');
+  console.log('   the shown scale holds. The rule runs whichever assignment is selected, which is why');
+  console.log('   the /ɝ/ columns match.');
   console.log('');
-  console.log('   It still stays off, for two reasons that are not "it fabricates rhotics":');
-  console.log(`     1. It reaches ${rows.filter((r) => r.assignment === 'rhotic').map((r) => r.rhoticCorrectPct + '%').join(' / ')} /ɝ/ recall at F0 110/130/180. Above 110 the`);
-  console.log('        rhotic reads as /æ/ rather than as /ʊ/ — a different wrong answer, not a right');
-  console.log('        one — so the confidently-wrong-vowel failure §6 names is reduced, not removed.');
-  console.log(`     2. It is not free on ordinary speech: ${yieldCost.toFixed(1)} points of vowel yield`);
-  console.log(`        (${cost.standard.vowelYieldPct}% → ${cost.rhotic.vowelYieldPct}%) and ${(100 * metricShift).toFixed(1)} points of movement in the mean`);
-  console.log(`        displayed value (${cost.standard.meanAbsolute} → ${cost.rhotic.meanAbsolute}) on the Rainbow Passage.`);
+  console.log('   What \'rhotic\' still changes is every OTHER frame with a pole under 2000 Hz: it hands');
+  console.log('   that pole to the scale fit and the classifier as F3. On the stimuli above that buys');
+  console.log('   nothing. On the Rainbow Passage it costs');
+  console.log(`   ${yieldCost.toFixed(1)} points of vowel yield (${cost.standard.vowelYieldPct}% → ${cost.rhotic.vowelYieldPct}%) and ${(100 * metricShift).toFixed(1)} points of movement in the`);
+  console.log(`   mean displayed value (${cost.standard.meanAbsolute} → ${cost.rhotic.meanAbsolute}). So it stays off.`);
   console.log('');
-  console.log('   And the decisive one: every number above is from a Klatt cascade whose /ɝ/ F3 is');
-  console.log('   placed by construction. Phase 3 said this fix needs "an assignment v1 no longer');
-  console.log('   constrains — Phase 4 — validated against real rhotic recordings rather than a Klatt');
-  console.log('   cascade, which is Phase 5". Phase 4 has removed the constraint and measured the');
-  console.log('   candidate. The remaining blocker is the validation, and half-building Phase 5 to');
-  console.log('   reach it would be worse than leaving a measured, exposed, unused option in place.');
+  console.log('   Not yet established: every /ɝ/ above is a Klatt cascade. The band rule\'s two');
+  console.log('   numbers come from Hillenbrand\'s measured tokens (no non-rhotic F3 in [1500, 2000) Hz;');
+  console.log('   /ɝ/ F3/F2 at most 1.48), but its live accuracy on recorded rhotics is still a Phase 5');
+  console.log('   measurement.');
   return { rows, reasons, cost, yieldCost, metricShift };
 }
 
@@ -275,8 +264,9 @@ if (process.argv[1] && process.argv[1].endsWith('rhotic-assignment.mjs')) {
       failed = true;
     }
     if (!reasons.length && shipped === 'standard') {
-      console.warn('NOTE: the widened assignment now clears every criterion and could be switched on.');
-      console.warn('      That is a deliberate code change plus a re-run of this report, not an automatic one.');
+      console.warn('NOTE: the widened assignment clears the stimulus criteria. The band rule already names');
+      console.warn('      /ɝ/ under \'standard\'; switching would change only the other sub-2000 Hz frames,');
+      console.warn('      at the Rainbow Passage cost above. That is a code change plus this report.');
     }
     process.exit(failed ? 1 : 0);
   }

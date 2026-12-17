@@ -26,9 +26,10 @@
 //   4. threshold sweep, so the cost of moving the threshold is visible without moving it
 //   5. the real VoiceAnalyzer at three F0s, with every vowel reported separately
 //
-// `--check` is strict and fails while the live target is broken. CI may name the temporary
-// quarantine explicitly with `--allow-known-live-rhotic-failure`; the failure still prints.
-// Usage: node tools/rho-rhotic.mjs [--check] [--allow-known-live-rhotic-failure]
+// `--check` is strict, and part of `npm run test:resonance-corpus`. Until December 2026 the live
+// criteria were quarantined behind `--allow-known-live-rhotic-failure`; they now pass, and the
+// flag is gone, so a live /ɝ/ regression fails CI.
+// Usage: node tools/rho-rhotic.mjs [--check]
 import {
   classifyVowel, rhoticFromRho, RHOTIC_RHO_THRESHOLD, VOWEL_POOLED_RHO,
   fitFormantScale, formantPatternResiduals, normalizeResidualScale, residualScaleFactor,
@@ -194,25 +195,29 @@ export function report() {
 // Barney's adult-male /ɝ/ has F3 = 1690 Hz. The extractor could not resolve a rhotic F3 at all.
 // The lowest F3 the canonical path ever reported on the Rainbow Passage was 2091 Hz.
 //
+// The stimuli (tools/rhotic-stimuli.mjs) are P&B F1–F3 with the measured Hillenbrand men's F4.
+// Until December 2026 F4 was 3.5·ΔF of each vowel's own fit, which put /ɝ/'s F4 at ~2457 Hz
+// where real speakers have it at 3347; the numbers below are on the measured F4.
+//
 // The rhotic-capable assignment (app.js F3_RHOTIC_FLOOR_HZ) is a second pass over the poles the
-// same solve already produced, so it leaves displayed v1 untouched. It is instrumented only:
-// the standard classifier still names /ɝ/ on 0% of frames at every tested F0. The detector
-// itself reaches 0%, 3%, and 11.9% recall at F0 110/130/180 while false positives rise from
-// 4.3% to 12.6%. Turning it on would therefore trade one systematic miss for wrong feedback on
-// other vowels. The strict check remains red until the live path clears both recall and false-
-// positive criteria; the published-norm calculation cannot cover that failure.
+// same solve already produced. On the measured F4 and before December 2026's fixes, the template
+// classifier named /ɝ/ on 0% of frames at every tested F0 (it read /u/), and the ρ detector
+// fired on 94–100% of /ɝ/ frames but also on 5–16% of non-rhotic frames.
+//
+// What names /ɝ/ now is the band rule (app.js `_rhoticBandFrame`): rhotic-capable F3 in
+// [1500, 2000) Hz, F3/F2 ≤ 1.6, and no ordinary F3 in the standard pass. A rhotic frame keeps its
+// F3 out of the scale fit, so the shown scale holds through the vowel. With the harmonic-locked
+// F1 fix (F0 180 /ɛ/ and /ɑ/), this check passes at every F0: /ɝ/ 100% correct, ρ detector false
+// positives 0 / 0 / 0.5%. The ρ detector (`rhoticDetected`) is still reported, not displayed.
 import { MockAudioContext } from './run-eval-harness.mjs';
 import { synthVowel } from './synth-vowel.mjs';
+import { PB_MALE, stimulusFormants } from './rhotic-stimuli.mjs';
 
-const PB_MALE = {
-  i: [270, 2290, 3010], 'ɪ': [390, 1990, 2550], 'ɛ': [530, 1840, 2480], 'æ': [660, 1720, 2410],
-  'ɑ': [730, 1090, 2440], 'ɔ': [570, 840, 2410], 'ʊ': [440, 1020, 2240], u: [300, 870, 2240],
-  'ʌ': [640, 1190, 2390], 'ɝ': [490, 1350, 1690],
-};
 
 const LIVE_F0S = [110, 130, 180];
-// Completion conditions for removing the quarantine. Fifty-percent /ɝ/ recall is deliberately
-// below the 92.5% produced by the unsafe widened assignment: it catches total target failure
+// The live acceptance criteria, unchanged from when they were the conditions for lifting the
+// quarantine. Fifty-percent /ɝ/ recall is deliberately below the 92.5% the widened assignment
+// produced at F0 110 on the old fixture: it catches total target failure
 // without demanding a tuned benchmark optimum. The 5% detector false-positive ceiling prevents
 // that recall from being bought by calling every low-F3 vowel rhotic. Every vowel must also
 // produce at least one correct frame at every F0 so an overall average cannot hide a dead class.
@@ -253,11 +258,9 @@ export async function livePath({ f0 = 130, seconds = 1.2 } = {}) {
   // One continuous pass over all ten vowels in sequence, so the pooling window holds several
   // vowels — which is the operating point ρ needs and the one connected speech actually is.
   const order = Object.keys(PB_MALE);
-  const clips = order.map((v) => {
-    const base = PB_MALE[v];
-    const df = fitFormantScale([...base, 0]).deltaF;
-    return { v, sig: synthVowel({ f0, formants: [...base, 3.5 * df], seconds, sampleRate: SR }) };
-  });
+  // F1–F3 P&B, F4 the measured Hillenbrand adult-male mean (tools/rhotic-stimuli.mjs).
+  const clips = order.map((v) => (
+    { v, sig: synthVowel({ f0, formants: stimulusFormants(v), seconds, sampleRate: SR }) }));
   // Two passes: the first fills the pooling window, the second is scored. Scoring the first
   // would be scoring the warm-up.
   for (const pass of [0, 1]) {
@@ -324,7 +327,6 @@ if (process.argv[1] && process.argv[1].endsWith('rho-rhotic.mjs')) {
   r.livePathRun = true;
   if (process.argv.includes('--check')) {
     let failed = false;
-    let quarantinedFailure = false;
     // The one claim this makes: on clean norms held out across speakers, admitting ρ removes
     // the /ɝ/→/æ/ confusion and introduces no other error. If it ever costs one, this fails and
     // the trade has to be re-argued rather than re-tuned.
@@ -350,15 +352,9 @@ if (process.argv[1] && process.argv[1].endsWith('rho-rhotic.mjs')) {
       const reasons = rhoticLiveFailures(lp);
       if (reasons.length) {
         console.error(`FAIL live path at F0 ${lp.f0} Hz: ${reasons.join('; ')}`);
-        quarantinedFailure = true;
+        failed = true;
       }
     }
-
-    const allowQuarantine = process.argv.includes('--allow-known-live-rhotic-failure');
-    if (quarantinedFailure && allowQuarantine) {
-      console.warn('QUARANTINED: VoiceAnalyzer does not meet the live /ɝ/ acceptance criteria.');
-      console.warn('Remove the quarantine only after every tested F0 reaches >=50% /ɝ/ recall, <=5% detector false positives, and no vowel has zero correct frames.');
-    }
-    process.exit(failed || (quarantinedFailure && !allowQuarantine) ? 1 : 0);
+    process.exit(failed ? 1 : 0);
   }
 }
