@@ -91,3 +91,23 @@ test('live rhotic acceptance prevents recall bought with false positives', () =>
   const failures = rhoticLiveFailures(result, RHOTIC_LIVE_ACCEPTANCE);
   assert.deepEqual(failures, ['rhotic false positives 12%']);
 });
+
+test('frame acceptance takes precision and wrong output from every frame, coverage from eligible frames', () => {
+  const condition = {
+    snrDb: 20,
+    // Every frame: a wrong reading on a buried F3 still counts against precision and wrong output.
+    live: { n: 100, precision: 60, recall: 12, wrongRate: 8, abstainRate: 80 },
+    // Eligible frames only.
+    coverage: { n: 40, precision: 90, recall: 30, wrongRate: 3, abstainRate: 67 },
+    intervention: { falsePositiveRate: 10 },
+    perVowel: { i: { n: 0, recall: 0 }, 'ɛ': { n: 40, recall: 30 } },
+    perF0: { 100: { n: 40, recall: 30 } },
+  };
+  assert.deepEqual(frameAcceptanceFailures(condition, FRAME_LIVE_ACCEPTANCE.get(20)), [
+    'precision 60% < 80%',
+  ]);
+  condition.live.precision = 85;
+  assert.deepEqual(frameAcceptanceFailures(condition, FRAME_LIVE_ACCEPTANCE.get(20)), []);
+  condition.coverage = { n: 0, precision: 0, recall: 0, wrongRate: 0, abstainRate: 0 };
+  assert.ok(frameAcceptanceFailures(condition, FRAME_LIVE_ACCEPTANCE.get(20)).includes('no eligible frames'));
+});

@@ -27,6 +27,7 @@ import wav from 'node-wav';
 import { MockAudioContext } from './run-eval-harness.mjs';
 import { synthVowel } from './synth-vowel.mjs';
 import { fitFormantScale } from '../dsp-utils.js';
+import { bandSnrDb } from './band-snr.mjs';
 
 const SAMPLE_RATE = 44100;
 const WINDOW = 4096;
@@ -36,6 +37,35 @@ export const BAD_DELTA_F_FRACTION = 0.05;
 // Raw gate discrimination is asserted through 12 dB. At 6 dB the whole analyzer is expected to
 // abstain, and that user-facing behavior has its own exact assertion below.
 const ASSERTED_SNR_DB = [Infinity, 20, 12];
+
+// ELIGIBILITY (docs/PROGRAM_REVIEW.md §1, "option C"). White noise at a nominal 20 dB leaves the F3
+// band of /i/, /ɑ/, /u/ and /ʌ/ 1-18 dB under the noise, because the synthesized vowels have no
+// energy above F3 and white noise is flat. F3 carries most of ΔF's weight, so on those frames there
+// is nothing an estimator can measure, and the readings that happened to land within 5% on main
+// were coincidence: the noisy estimator read /u/'s F3 near 2200 Hz whatever the true F3 was.
+//
+// So the two kinds of floor are counted over different frames:
+//   - precision and wrong output count EVERY frame, eligible or not: any reading the app shows
+//     is held to the tolerance, and a reading on a buried F3 is a wrong one;
+//   - coverage (recall, abstention, the per-vowel and per-F0 floors, and the cost of gates on
+//     good frames) counts only ELIGIBLE frames, whose F3 band holds at least as much speech as
+//     noise (a priori band SNR ≥ 0 dB, computed from the clean signal and the added noise,
+//     never from the estimator).
+// Clean frames are all eligible. Thresholds are unchanged.
+export const ELIGIBLE_F3_SNR_DB = 0;
+
+// Conditions. White noise is the existing worst case; pink (−3 dB/octave) is closer to room and
+// HVAC noise and is held to the same floors.
+const CONDITIONS = [
+  { snrDb: Infinity, color: 'white' },
+  { snrDb: 20, color: 'white' },
+  { snrDb: 12, color: 'white' },
+  { snrDb: 6, color: 'white' },
+  { snrDb: 20, color: 'pink' },
+  { snrDb: 12, color: 'pink' },
+];
+const conditionLabel = (c) => (Number.isFinite(c.snrDb)
+  ? `${c.snrDb} dB${c.color === 'white' ? '' : ` ${c.color}`}` : 'clean');
 
 // Five Peterson & Barney vowels at a range of tract scales, so the gates are measured across
 // vowel identity and speaker size rather than on one signal. Formants are the male P&B means
@@ -86,38 +116,58 @@ async function analyzerFor(calibrationNoise = null) {
 // Additive white noise at a given SNR, so the gates are exercised on frames that are actually
 // hard rather than only on frames that are easy. Deterministic generator: a reported curve has
 // to be reproducible.
-function gaussianNoise(length, rms, seed) {
+export function gaussianNoise(length, rms, seed, color = 'white') {
   let st = seed >>> 0;
   const uni = () => ((st = (st * 1664525 + 1013904223) >>> 0) + 1) / 4294967297;
   const out = new Float32Array(length);
   for (let i = 0; i < length; i++) {
     const g = Math.sqrt(-2 * Math.log(uni())) * Math.cos(2 * Math.PI * uni());
-    out[i] = rms * g;
+    out[i] = color === 'white' ? rms * g : g;
+  }
+  if (color === 'pink') {
+    // Paul Kellet's −3 dB/octave filter, then scaled to the requested RMS.
+    let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+    for (let i = 0; i < length; i++) {
+      const w = out[i];
+      b0 = 0.99886 * b0 + w * 0.0555179; b1 = 0.99332 * b1 + w * 0.0750759;
+      b2 = 0.96900 * b2 + w * 0.1538520; b3 = 0.86650 * b3 + w * 0.3104856;
+      b4 = 0.55000 * b4 + w * 0.5329522; b5 = -0.7616 * b5 - w * 0.0168980;
+      out[i] = b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362; b6 = w * 0.115926;
+    }
+    let p = 0;
+    for (let i = 0; i < length; i++) p += out[i] * out[i];
+    const gain = rms / Math.sqrt(p / length);
+    for (let i = 0; i < length; i++) out[i] *= gain;
+  } else if (color !== 'white') {
+    throw new Error(`unknown noise color ${color}`);
   }
   return out;
 }
 
-function addNoise(sig, snrDb, seed = 3) {
-  if (!Number.isFinite(snrDb)) return { signal: sig, calibrationNoise: null };
+export function addNoise(sig, snrDb, seed = 3, color = 'white') {
+  if (!Number.isFinite(snrDb)) return { signal: sig, calibrationNoise: null, noise: null };
   let p = 0;
   for (let i = 0; i < sig.length; i++) p += sig[i] * sig[i];
   const sigRms = Math.sqrt(p / sig.length);
   const noiseRms = sigRms / Math.pow(10, snrDb / 20);
-  const noise = gaussianNoise(sig.length, noiseRms, seed);
+  const noise = gaussianNoise(sig.length, noiseRms, seed, color);
   const signal = new Float32Array(sig.length);
   for (let i = 0; i < sig.length; i++) signal[i] = sig[i] + noise[i];
-  return { signal, calibrationNoise: gaussianNoise(sig.length, noiseRms, seed + 1009) };
+  return { signal, noise, calibrationNoise: gaussianNoise(sig.length, noiseRms, seed + 1009, color) };
 }
 
-export async function collect({ snrDb = Infinity } = {}) {
+export async function collect({ snrDb = Infinity, color = 'white' } = {}) {
   const rows = [];
   for (const [vowel, base] of Object.entries(VOWEL_FORMANTS)) {
     for (const k of SCALES) {
       const formants = base.map((f) => f * k);
       const trueDeltaF = fitFormantScale([...formants, 0]).deltaF;
       for (const f0 of F0S) {
-        const noisy = addNoise(synthVowel({ f0, formants, seconds: 1.2, sampleRate: SAMPLE_RATE }), snrDb);
+        const clean = synthVowel({ f0, formants, seconds: 1.2, sampleRate: SAMPLE_RATE });
+        const noisy = addNoise(clean, snrDb, 3, color);
         const signal = noisy.signal;
+        const f3SnrDb = bandSnrDb(clean, noisy.noise, formants[2], SAMPLE_RATE);
+        const eligible = f3SnrDb >= ELIGIBLE_F3_SNR_DB;
         const a = await analyzerFor(noisy.calibrationNoise);
         for (let i = 0; i + WINDOW <= signal.length; i += HOP) {
           a.audioCtx._currentChunk = signal.subarray(i, i + WINDOW);
@@ -135,7 +185,7 @@ export async function collect({ snrDb = Infinity } = {}) {
           const outputErr = outputDeltaF > 0
             ? Math.abs(outputDeltaF - trueDeltaF) / trueDeltaF : null;
           rows.push({
-            vowel, f0, scale: k, trueDeltaF, rawDeltaF, err,
+            vowel, f0, scale: k, trueDeltaF, rawDeltaF, err, f3SnrDb, eligible,
             bad: err == null ? null : err > BAD_DELTA_F_FRACTION,
             analyzerRan,
             valid: a.frameValid,
@@ -195,7 +245,7 @@ export function outputMetrics(rows, errorKey) {
   };
 }
 
-const GATES = ['order', 'residual', 'swap', 'bandwidth', 'continuity'];
+const GATES = ['order', 'residual', 'swap', 'bandwidth', 'continuity', 'noise'];
 const fires = (r, gate) => r.reasons.some((x) => x === gate || x.endsWith(`:${gate}`));
 const gateIntervened = (r) => !r.valid || [0, 1, 2, 3]
   .some((i) => (r.canonicalAccepted?.[i] || 0) !== (r.canonicalRaw?.[i] || 0));
@@ -217,23 +267,31 @@ export const FRAME_LIVE_ACCEPTANCE = new Map([
     maxInterventionFalsePositiveRate: 30, minSubgroupRecall: 5 }],
 ]);
 
+// `condition.live` is over every frame and supplies precision and wrong output. `condition.coverage`
+// is over the eligible frames (see ELIGIBLE_F3_SNR_DB) and supplies recall and abstention; without
+// it, `live` is used for both. Subgroups with no eligible frames have no coverage floor to meet,
+// but their wrong readings are already inside `live`.
 export function frameAcceptanceFailures(condition, floor = FRAME_LIVE_ACCEPTANCE.get(condition?.snrDb)) {
   if (!condition || !floor) return ['missing acceptance condition'];
   const failures = [];
   const live = condition.live || {};
+  const coverage = condition.coverage || live;
   if (live.precision < floor.minPrecision) failures.push(`precision ${live.precision}% < ${floor.minPrecision}%`);
-  if (live.recall < floor.minRecall) failures.push(`recall ${live.recall}% < ${floor.minRecall}%`);
+  if (coverage.n === 0) failures.push('no eligible frames');
+  if (coverage.recall < floor.minRecall) failures.push(`recall ${coverage.recall}% < ${floor.minRecall}%`);
   if (live.wrongRate > floor.maxWrongRate) failures.push(`wrong ${live.wrongRate}% > ${floor.maxWrongRate}%`);
-  if (live.abstainRate > floor.maxAbstainRate) failures.push(`abstain ${live.abstainRate}% > ${floor.maxAbstainRate}%`);
+  if (coverage.abstainRate > floor.maxAbstainRate) failures.push(`abstain ${coverage.abstainRate}% > ${floor.maxAbstainRate}%`);
   const interventionFp = condition.intervention?.falsePositiveRate;
   if (interventionFp == null) failures.push('missing intervention false-positive rate');
   else if (interventionFp > floor.maxInterventionFalsePositiveRate) {
     failures.push(`intervention false positives ${interventionFp}% > ${floor.maxInterventionFalsePositiveRate}%`);
   }
   for (const [vowel, m] of Object.entries(condition.perVowel || {})) {
+    if (m.n === 0) continue;
     if (m.recall < floor.minSubgroupRecall) failures.push(`/${vowel}/ recall ${m.recall}% < ${floor.minSubgroupRecall}%`);
   }
   for (const [f0, m] of Object.entries(condition.perF0 || {})) {
+    if (m.n === 0) continue;
     if (m.recall < floor.minSubgroupRecall) failures.push(`${f0} Hz recall ${m.recall}% < ${floor.minSubgroupRecall}%`);
   }
   return failures;
@@ -245,25 +303,35 @@ export async function report() {
   console.log(`A frame is BAD when its raw-formant ΔF is more than ${100 * BAD_DELTA_F_FRACTION}% from the`);
   console.log('synthesized truth. 5 vowels x 3 tract scales x 4 F0s per condition.\n');
 
-  for (const snrDb of [Infinity, 20, 12, 6]) {
-    const rows = await collect({ snrDb });
+  for (const { snrDb, color } of CONDITIONS) {
+    const rows = await collect({ snrDb, color });
     const labelled = rows.filter((r) => r.bad != null);
-    const label = Number.isFinite(snrDb) ? `${snrDb} dB SNR` : 'clean';
+    const label = conditionLabel({ snrDb, color });
+    const eligibleRows = rows.filter((r) => r.eligible);
+    const eligibleLabelled = labelled.filter((r) => r.eligible);
     const all = pr(labelled, (r) => !r.valid);
-    const intervention = pr(labelled, gateIntervened);
-    const good = labelled.filter((r) => !r.bad);
+    const allEligible = pr(eligibleLabelled, (r) => !r.valid);
+    // The cost of the gates on GOOD frames is a coverage cost, so it is counted where coverage is:
+    // on eligible frames. On a buried F3 a raw ΔF within 5% is a coincidence, not a good frame.
+    const intervention = pr(eligibleLabelled, gateIntervened);
+    const good = eligibleLabelled.filter((r) => !r.bad);
     intervention.falsePositiveRate = +(100 * good.filter(gateIntervened).length
       / Math.max(1, good.length)).toFixed(1);
     const accepted = outputMetrics(rows, 'acceptedErr');
     const live = outputMetrics(rows, 'outputErr');
+    const coverage = outputMetrics(eligibleRows, 'outputErr');
     const perVowel = Object.fromEntries(Object.keys(VOWEL_FORMANTS)
-      .map((vowel) => [vowel, outputMetrics(rows.filter((r) => r.vowel === vowel), 'outputErr')]));
+      .map((vowel) => [vowel, outputMetrics(eligibleRows.filter((r) => r.vowel === vowel), 'outputErr')]));
     const perF0 = Object.fromEntries(F0S
-      .map((f0) => [f0, outputMetrics(rows.filter((r) => r.f0 === f0), 'outputErr')]));
-    out.conditions.push({ snrDb, rows: rows.length, labelledRows: labelled.length,
-      all, intervention, accepted, live, perVowel, perF0, gates: {} });
+      .map((f0) => [f0, outputMetrics(eligibleRows.filter((r) => r.f0 === f0), 'outputErr')]));
+    const liveByVowel = Object.fromEntries(Object.keys(VOWEL_FORMANTS)
+      .map((vowel) => [vowel, outputMetrics(rows.filter((r) => r.vowel === vowel), 'outputErr')]));
+    out.conditions.push({ snrDb, color, label, rows: rows.length, labelledRows: labelled.length,
+      eligibleRows: eligibleRows.length, all, allEligible, intervention, accepted, live, coverage,
+      perVowel, perF0, liveByVowel, gates: {} });
     console.log(`--- ${label} — ${rows.length} target frames, ${labelled.length} with raw formants, `
-      + `${all.badRate}% of those bad ---`);
+      + `${all.badRate}% of those bad; ${eligibleRows.length} eligible (F3 band SNR ≥ `
+      + `${ELIGIBLE_F3_SNR_DB} dB) ---`);
     console.log('   gate         reject%  precision  recall');
     for (const gate of GATES) {
       const g = pr(labelled, (r) => fires(r, gate));
@@ -279,12 +347,16 @@ export async function report() {
       + `recall ${intervention.recall ?? '—'}%, false-positive rate ${intervention.falsePositiveRate}%`);
     console.log(`   post-gate accepted: precision ${accepted.precision}%, recall ${accepted.recall}%, `
       + `wrong ${accepted.wrongRate}%, abstain ${accepted.abstainRate}%`);
-    console.log(`   live pooled output: precision ${live.precision}%, recall ${live.recall}%, `
+    console.log(`   live pooled output, all frames: precision ${live.precision}%, recall ${live.recall}%, `
       + `wrong ${live.wrongRate}%, abstain ${live.abstainRate}%`);
-    console.log(`   live by vowel (correct/wrong/abstain): ${Object.entries(perVowel)
+    console.log(`   live pooled output, eligible frames: precision ${coverage.precision}%, `
+      + `recall ${coverage.recall}%, wrong ${coverage.wrongRate}%, abstain ${coverage.abstainRate}%`);
+    console.log(`   live by vowel, all frames (correct/wrong/abstain): ${Object.entries(liveByVowel)
       .map(([vowel, m]) => `/${vowel}/ ${m.recall}/${m.wrongRate}/${m.abstainRate}%`).join('  ')}`);
-    console.log(`   live by F0 (correct/wrong/abstain): ${Object.entries(perF0)
-      .map(([f0, m]) => `${f0} Hz ${m.recall}/${m.wrongRate}/${m.abstainRate}%`).join('  ')}`);
+    console.log(`   live by vowel, eligible (correct/wrong/abstain of n): ${Object.entries(perVowel)
+      .map(([vowel, m]) => (m.n ? `/${vowel}/ ${m.recall}/${m.wrongRate}/${m.abstainRate}% of ${m.n}` : `/${vowel}/ none eligible`)).join('  ')}`);
+    console.log(`   live by F0, eligible (correct/wrong/abstain of n): ${Object.entries(perF0)
+      .map(([f0, m]) => (m.n ? `${f0} Hz ${m.recall}/${m.wrongRate}/${m.abstainRate}% of ${m.n}` : `${f0} Hz none eligible`)).join('  ')}`);
 
     // Does the cross-estimator agreement term predict error? §5 is explicit that a gate which
     // costs more than it buys is reported and left off, and this is the number that decides it.
@@ -349,12 +421,18 @@ if (process.argv[1] && process.argv[1].endsWith('frame-validity.mjs')) {
     // base rate. That is not a gate failure, it is the SNR floor doing its job instead — below
     // it the app shows no resonance at all, so there is nothing for a validity gate to select
     // from. Asserting it anyway would be a knife-edge test dressed up as a claim.
+    // Judged on ELIGIBLE frames: where F3 is buried, "bad" vs "good" raw ΔF is coincidence, and
+    // a gate cannot be asked to tell coincidences apart.
     for (const c of r.conditions) {
       if (!ASSERTED_SNR_DB.includes(c.snrDb)) continue;
-      if (c.all.rejected < 10) continue;
-      if (!(c.all.precision > c.all.badRate + 2)) {
-        console.error(`FAIL at ${c.snrDb} dB: gates reject at ${c.all.precision}% precision `
-          + `against a ${c.all.badRate}% base rate — no better than at random`);
+      const g = c.allEligible;
+      // A precision-above-base-rate claim needs both classes: with fewer than ten good frames
+      // (12 dB white has ~4 of 268 eligible) there is nothing to discriminate between.
+      const goodFrames = Math.round(g.n * (1 - g.badRate / 100));
+      if (g.rejected < 10 || goodFrames < 10) continue;
+      if (!(g.precision > g.badRate + 2)) {
+        console.error(`FAIL at ${c.label}: gates reject at ${g.precision}% precision `
+          + `against a ${g.badRate}% base rate — no better than at random`);
         failed = true;
       }
     }
@@ -363,6 +441,11 @@ if (process.argv[1] && process.argv[1].endsWith('frame-validity.mjs')) {
     // bandwidth is most of its own frequency is not a resonance) and the one most likely to be
     // quietly loosened by a future change.
     const clean = r.conditions.find((c) => !Number.isFinite(c.snrDb));
+    // Every clean frame is eligible: the coverage definition must not shrink the clean baseline.
+    if (clean && clean.eligibleRows !== clean.rows) {
+      console.error(`FAIL: only ${clean.eligibleRows} of ${clean.rows} clean frames are eligible`);
+      failed = true;
+    }
     if (clean && clean.gates.bandwidth.rejected >= 10 && !(clean.gates.bandwidth.precision >= 90)) {
       console.error(`FAIL: bandwidth gate precision on clean audio is `
         + `${clean.gates.bandwidth.precision}%, expected >= 90%`);
@@ -385,11 +468,11 @@ if (process.argv[1] && process.argv[1].endsWith('frame-validity.mjs')) {
       if (!floor) continue;
       const failures = frameAcceptanceFailures(c, floor);
       if (failures.length) {
-        const label = Number.isFinite(c.snrDb) ? `${c.snrDb} dB` : 'clean';
-        console.error(`FAIL live output at ${label}: ${failures.join('; ')}`);
-        // Clean regressions are never quarantined. The existing 20/12 dB failures are allowed
-        // only by the explicit CI quarantine flag below, so the strict command stays red.
-        if (c.snrDb === 20 || c.snrDb === 12) quarantinedFailure = true;
+        console.error(`FAIL live output at ${c.label}: ${failures.join('; ')}`);
+        // Clean and 20 dB regressions are never quarantined: 20 dB passes in white and pink noise
+        // since the noise-masking and upper-formant rules. The 12 dB failures are allowed only by
+        // the explicit CI quarantine flag below, so the strict command stays red.
+        if (c.snrDb === 12) quarantinedFailure = true;
         else failed = true;
       }
     }
@@ -397,7 +480,8 @@ if (process.argv[1] && process.argv[1].endsWith('frame-validity.mjs')) {
     const allowQuarantine = process.argv.includes('--allow-known-validity-failures');
     if (quarantinedFailure && allowQuarantine) {
       console.warn('QUARANTINED: noisy-speech ΔF output is below the documented acceptance floors.');
-      console.warn('Remove the quarantine only when every 20/12 dB aggregate and vowel/F0 subgroup passes.');
+      console.warn('Remove the quarantine only when every 12 dB aggregate and vowel/F0 subgroup passes, by a');
+      console.warn('measurement change (F3 placed within 5% at 0-6 dB band SNR), not by moving a threshold.');
     }
     process.exit(failed || (quarantinedFailure && !allowQuarantine) ? 1 : 0);
   }

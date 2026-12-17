@@ -32,6 +32,18 @@ The real-speaker benchmark passed its regression checks. On 1,668 vowel tokens f
 
 Sources include tools/frame-validity.mjs, tools/rho-rhotic.mjs, tools/real-speaker-benchmark.mjs, resonance-metric.js and .github/workflows/ci.yml.
 
+**Status, December 17, 2026 (noise).** Per-frame diagnostics (tools/resonance-noise-diagnostics.mjs) found the first divergence at F3. At the nominal 20 dB white-noise SNR the F3 band of /i/, /ɑ/, /u/ and /ʌ/ lies 1–18 dB under the noise, because the synthesized vowels have no energy above F3 and white noise is flat. LPC still returns a pole there. Noise widened the true pole past the bandwidth limit, or a noise pole took the F3 slot, and the scale was then fitted from F1 and F2 alone and shown. Two changes followed. F3 and F4 are withheld when their band of the unsubtracted spectrum is within 3 dB of the calibrated room profile, and the app reports `formants-masked-by-noise`. A tract scale is never shown without F3 or F4. The checks now count precision and wrong output over every frame, and coverage only over frames whose true F3-band SNR is at least 0 dB. They also add a pink-noise condition.
+
+| Condition | Precision | Wrong (all frames) | Correct / no reading (eligible frames) |
+|---|---:|---:|---:|
+| Clean | 95.0% (was 91.7%) | 4.2% (was 7.1%) | 79.2% / 16.6% |
+| 20 dB white | 87.3% (was 37.3%) | 3.1% (was 48.7%) | 42.3% / 48.4% |
+| 20 dB pink | 88.0% (was 61.7%) | 3.8% (was 29.9%) | 68.5% / 24.1% |
+| 12 dB white | 38.3% (was 43.6%) | 3.9% (was 25.9%) | 0% / 100% |
+| 12 dB pink | 90.1% (was 49.0%) | 0.5% (was 26.4%) | 10.1% / 84.3% |
+
+20 dB passes strictly in both noise colours and is no longer quarantined. 12 dB still fails and stays quarantined by decision. Counting near-total abstention as a pass there would mean waiving coverage floors as well. The quarantine should be lifted only by a measurement change: a test set whose vowels carry energy above F3 (F4/F5 resonators), or an estimator that places F3 within 5% at 0–6 dB band SNR. A threshold change must not lift it. Single-frame LPC places F3 within 5% on only 15–20% of stimuli whose F3 band is 0–6 dB above the noise. No 12 dB white stimulus has an F3 band more than 3 dB above it. The rhotic failure is mostly separate: the classifier never names /ɝ/ by design, and only the fixed 2000 Hz F3 floor is shared.
+
 ## 2. Capture, pitch and timing
 
 The analyzer has a pitch worker and a fallback. The game still calls analyzer.update from requestAnimationFrame, caps elapsed time at 50 ms and derives session duration from wall time (app.js 7739–7804). A hidden tab can suspend animation callbacks. The hidden branch cannot guarantee continuous analysis. A stalled display also underreports elapsed time to the FPS monitor.

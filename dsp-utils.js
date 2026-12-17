@@ -2081,13 +2081,21 @@ export function frameValidity(formants, {
   frameSec = FORMANT_FRAME_SEC,
   maxResidual = LPC_MAX_RESIDUAL,
   swapMargin = FORMANT_SWAP_MARGIN,
+  // Per formant: true where the pole sits in a band the room noise already fills
+  // (formantMaskedByNoise). Such a pole is withheld as 'noise' and left out of the frame-level
+  // checks: a noise pole is not evidence that the formants around it were assigned wrongly.
+  masked = null,
 } = {}) {
   const maxStepHz = maxStepHzPerSec * Math.max(1e-6, frameSec);
   const failed = [];
   const perFormant = [[], [], [], []];
   const f = Array.isArray(formants) ? formants : [];
   const present = [];
-  for (let i = 0; i < f.length; i++) if (f[i] > 0) present.push(i);
+  for (let i = 0; i < f.length; i++) {
+    if (!(f[i] > 0)) continue;
+    if (masked && masked[i]) { perFormant[i].push('noise'); continue; }
+    present.push(i);
+  }
 
   // ORDER — frame level. Over whichever formants are present, in formant-number order.
   for (let k = 1; k < present.length; k++) {
@@ -2154,6 +2162,47 @@ export function frameValidity(formants, {
     // is exactly what a pole that failed its gate is.
     accepted: [0, 1, 2, 3].map((i) => (f[i] > 0 && perFormant[i].length === 0 ? f[i] : 0)),
   };
+}
+
+// --- Formants masked by room noise (docs/PROGRAM_REVIEW.md §1) ---------------
+//
+// LPC always returns poles. When a formant's band holds no more energy than the room noise the
+// user calibrated, the pole the solve puts there is not a measurement of the tract: noise widens
+// it past the bandwidth limit, or a noise pole takes its slot. Measured on the frame-validity
+// corpus at a nominal 20 dB white-noise SNR, the F3 band of /i/, /ɑ/, /u/ and /ʌ/ sits 1-18 dB
+// UNDER the noise, and the live path read F3 ≈ 2200 Hz for /u/ whatever the true F3 was
+// (2016, 2240 or 2509 Hz). The voice-band SNR (300-3400 Hz) cannot see this: F1 and F2 carry
+// that band, so it reads ~20 dB while F3 is buried.
+//
+// The test is per formant and a posteriori: power in the formant's own band of this frame's
+// UNSUBTRACTED spectrum over the calibrated noise profile's power in the same band. A ratio of
+// 2 (3 dB) means the speech in the band is no stronger than the noise, which is the point below
+// which no estimator can place the peak. The profile holds mean magnitudes, which under-read
+// Gaussian noise power by about 1 dB (π/4), so the effective a priori cut sits near −1 dB.
+// Returns Infinity when there is nothing to judge against (no calibrated profile): absence of a
+// noise measurement is never read as noise.
+export const FORMANT_MASK_HALF_BAND_HZ = 150;
+export const FORMANT_MASK_MIN_SNR_DB = 3;
+
+export function formantBandSnrDb(signalMag, noiseMag, freqHz, binHz,
+  halfBandHz = FORMANT_MASK_HALF_BAND_HZ) {
+  if (!signalMag || !noiseMag || !(freqHz > 0) || !(binHz > 0)) return Infinity;
+  const last = Math.min(signalMag.length, noiseMag.length) - 1;
+  const lo = Math.max(0, Math.floor((freqHz - halfBandHz) / binHz));
+  const hi = Math.min(last, Math.ceil((freqHz + halfBandHz) / binHz));
+  let sp = 0, np = 0;
+  for (let k = lo; k <= hi; k++) {
+    sp += signalMag[k] * signalMag[k];
+    np += noiseMag[k] * noiseMag[k];
+  }
+  if (!(np > 0)) return Infinity;
+  if (!(sp > 0)) return -Infinity;
+  return 10 * Math.log10(sp / np);
+}
+
+export function formantMaskedByNoise(signalMag, noiseMag, freqHz, binHz,
+  minSnrDb = FORMANT_MASK_MIN_SNR_DB) {
+  return formantBandSnrDb(signalMag, noiseMag, freqHz, binHz) < minSnrDb;
 }
 
 // --- F0 in the measurement noise (§5) ---------------------------------------

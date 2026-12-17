@@ -1,6 +1,6 @@
 import { attachCapture, clippedWindow, captureSuffix } from './audio-capture.js';
 import { safeStorage } from './safe-storage.js';
-import { computeProsodyScore, computeRawProsody, pitchHzToPosition, getMicDiagnostics, ensureAudioContextRunning, clamp01, computeFrameReliability, normalizeAgainstPercentiles, normalizeAgainstRange, computeWeightTarget, computeAttackHardness, computeGenderScore, genderScoreToHue, computeSpectralCentroid, fitFormantDispersion, formantEstimateConfidence, computeCepstrum, computeCPP, computeGenderScoreMulti, computeModalF0Femininity, computeSibilantFemininity, dispersionToFemininity, cppToFemininity, aPosterioriSnrDb, snrToConfidence, snrTier, adaptiveOverSubtraction, NOISE_PROFILE_UPDATE_RATE, steadyStateWeight, selectResonanceMethod, FEMINIZATION_CUE_WEIGHTS, MASCULINIZATION_CUE_WEIGHTS, pitchHzToLogPosition, semitoneSpread, noiseCalibrationKeepMask, roomCheckLooksLikeSpeech, summarizeVoiceCloud, voiceMapZoneFromRules, fitPersonalRange, rangeFromExtremeSamples, summarizeClipMetrics, summarizePhraseTake, fitFormantScale, formantPatternResiduals, resonanceAbsoluteV2, poolFormantScale, resonanceScoreV1, classifyVowel, f2PositionFromResidual, normalizeResidualScale, VOWEL_TEMPLATE_FORMANTS, ResonanceAggregator, frameValidity, formantMeasurementNoise, crossEstimatorAgreement, resonanceConfidence, RESONANCE_CONFIDENCE_FLOOR, spectralBrightness, windowHomogeneity, rhoticFromRho, residualScaleFactor, selectLpcCeiling, LPC_DEFAULT_CEILING_HZ, LPC_CEILING_CANDIDATES_HZ, LPC_CEILING_MIN_FRAMES, FORMANT_NOISE_F0_REF_HZ } from './dsp-utils.js';
+import { computeProsodyScore, computeRawProsody, pitchHzToPosition, getMicDiagnostics, ensureAudioContextRunning, clamp01, computeFrameReliability, normalizeAgainstPercentiles, normalizeAgainstRange, computeWeightTarget, computeAttackHardness, computeGenderScore, genderScoreToHue, computeSpectralCentroid, fitFormantDispersion, formantEstimateConfidence, computeCepstrum, computeCPP, computeGenderScoreMulti, computeModalF0Femininity, computeSibilantFemininity, dispersionToFemininity, cppToFemininity, aPosterioriSnrDb, snrToConfidence, snrTier, adaptiveOverSubtraction, NOISE_PROFILE_UPDATE_RATE, steadyStateWeight, selectResonanceMethod, FEMINIZATION_CUE_WEIGHTS, MASCULINIZATION_CUE_WEIGHTS, pitchHzToLogPosition, semitoneSpread, noiseCalibrationKeepMask, roomCheckLooksLikeSpeech, summarizeVoiceCloud, voiceMapZoneFromRules, fitPersonalRange, rangeFromExtremeSamples, summarizeClipMetrics, summarizePhraseTake, fitFormantScale, formantPatternResiduals, resonanceAbsoluteV2, poolFormantScale, resonanceScoreV1, classifyVowel, f2PositionFromResidual, normalizeResidualScale, VOWEL_TEMPLATE_FORMANTS, ResonanceAggregator, frameValidity, formantMeasurementNoise, crossEstimatorAgreement, resonanceConfidence, RESONANCE_CONFIDENCE_FLOOR, spectralBrightness, windowHomogeneity, rhoticFromRho, residualScaleFactor, selectLpcCeiling, LPC_DEFAULT_CEILING_HZ, LPC_CEILING_CANDIDATES_HZ, LPC_CEILING_MIN_FRAMES, FORMANT_NOISE_F0_REF_HZ, formantMaskedByNoise, FORMANT_MASK_MIN_SNR_DB } from './dsp-utils.js';
 import {
   RESONANCE_METRIC_VERSION, RESONANCE_SCALE_ABSOLUTE, RESONANCE_SCALE_CONTROL,
   RESONANCE_POPULATION_SPAN, RESONANCE_PROFILE_KEY,
@@ -388,6 +388,8 @@ export class VoiceAnalyzer {
     this.frameInvalidReasons = [];
     this.canonicalRaw = [0, 0, 0, 0];      // this frame's raw LPC solve, pre-gate
     this.canonicalAccepted = [0, 0, 0, 0]; // what survived the gates
+    this._noiseMaskedAge = Infinity;       // canonical frames since an F3/F4 was masked by noise
+    this.formantMaskMinSnrDb = FORMANT_MASK_MIN_SNR_DB; // a posteriori band SNR below which F3/F4 is noise
     this.validityRate = 0;
     this._validityHistory = [];
     // The last VALID observation of EACH formant, so one rejected frame does not become the
@@ -817,6 +819,7 @@ export class VoiceAnalyzer {
     this.frameInvalidReasons = [];
     this.canonicalRaw = [0, 0, 0, 0];
     this.canonicalAccepted = [0, 0, 0, 0];
+    this._noiseMaskedAge = Infinity;
     this.validityRate = 0;
     this._validityHistory = [];
     this._lastValidRef = [0, 0, 0, 0];
@@ -1479,8 +1482,16 @@ export class VoiceAnalyzer {
     const profileRate = rms < this.noiseFloor * 1.5 ? NOISE_PROFILE_UPDATE_RATE : 0; // pause → update
     if (this.isCalibrated && this.noiseSpectralProfile) {
       let snrSigPow = 0, snrNoisePow = 0;
+      // This frame's spectrum BEFORE subtraction, kept for the per-formant noise test in the
+      // canonical path (formantMaskedByNoise). After subtraction every band looks clean, which
+      // is exactly what that test must not be fooled by.
+      if (!this._rawSpectrumMag || this._rawSpectrumMag.length !== this.frequencyData.length) {
+        this._rawSpectrumMag = new Float32Array(this.frequencyData.length);
+      }
+      this._rawSpectrumFrame = this._resFrameSeq + 1;
       for (let i = 0; i < this.frequencyData.length; i++) {
         let signalMag = Math.pow(10, this.frequencyData[i] / 20);
+        this._rawSpectrumMag[i] = signalMag;
         if (profileRate > 0) {
           // A pause frame is a fresh ambient sample: nudge the per-bin profile toward it.
           this.noiseSpectralProfile[i] += (signalMag - this.noiseSpectralProfile[i]) * profileRate;
@@ -2568,6 +2579,19 @@ export class VoiceAnalyzer {
   // SPEAKER's scale, which is what one tract length means) is defensible on its own, but doing
   // it in order to make a candidate pass is the thing this plan forbids. It is a Phase 5
   // question, on material where F4 is where a mouth put it.
+  // Which of this frame's F3/F4 sit in a band the calibrated room noise already fills. All false
+  // when there is no calibrated noise profile or no unsubtracted spectrum for THIS frame: the
+  // absence of a noise measurement is never read as noise.
+  _noiseMaskedFormants(formants) {
+    const none = [false, false, false, false];
+    if (!this.isCalibrated || !this.noiseSpectralProfile || !this._rawSpectrumMag) return none;
+    if (this._rawSpectrumFrame !== this._resFrameSeq || !Array.isArray(formants)) return none;
+    const binHz = this.audioCtx.sampleRate / this.analyser.fftSize;
+    return [0, 1, 2, 3].map((i) => i >= 2 && formants[i] > 0
+      && formantMaskedByNoise(this._rawSpectrumMag, this.noiseSpectralProfile, formants[i], binHz,
+        this.formantMaskMinSnrDb));
+  }
+
   _selectCanonicalAssignment(canonical) {
     const standard = (canonical && canonical.measured) || [0, 0, 0, 0];
     if (this.canonicalAssignment !== 'rhotic') return standard;
@@ -2588,6 +2612,13 @@ export class VoiceAnalyzer {
     // A confidently wrong vowel is the failure §6 names by name.
     const measured = this._selectCanonicalAssignment(canonical);
     const bandwidths = (canonical && canonical.bandwidths) || [];
+    // F3 and F4 whose band the calibrated room noise already fills (formantMaskedByNoise).
+    // They are withheld here, as a per-formant gate, so the Kalman filters, the scale fit and
+    // the vowel never see a noise pole as a formant. F1 and F2 are not tested: they are the
+    // strongest part of a vowel and the voice-band SNR already covers their band.
+    const masked = this._noiseMaskedFormants(measured);
+    if (masked[2] || masked[3]) this._noiseMaskedAge = 0;
+    else if (this._noiseMaskedAge < Infinity) this._noiseMaskedAge++;
 
     // ---- 1. FRAME VALIDITY (§5) ------------------------------------------------------
     // Five gates, each answering a different question, evaluated against the last VALID
@@ -2605,6 +2636,7 @@ export class VoiceAnalyzer {
       // the rAF loop runs at on a 44.1 kHz context. Assuming 1/60 made the gate twice as strict
       // as intended on every fixture measurement.
       frameSec: frameSec > 0 ? frameSec : undefined,
+      masked,
     });
     // Fewer than two formants is ABSENCE, not invalidity, and is kept as its own category: a
     // gate that counted "nothing to check" as "checked and failed" would report a precision it
@@ -2692,12 +2724,29 @@ export class VoiceAnalyzer {
       this._canF3Age <= FORMANT_STALE_FRAMES ? this.canonicalF3 : 0,
       this._canF4Age <= FORMANT_STALE_FRAMES ? this.canonicalF4 : 0,
     ];
-    const scaleFit = fitFormantScale(scaleInputs);
+    // NO UPPER FORMANT, NO SCALE. The weights give F1 and F2 almost no say because they are set
+    // by the vowel, not the tract (CV 32% and 38%); a fit with neither F3 nor F4 is therefore a
+    // vowel-shaped number, not a tract length. Measured before this rule: clean /u/ at tract scale
+    // 0.9 has F3 = 2016 Hz, LPC places it just under the 2000 Hz floor, and the F1+F2 fit showed
+    // ΔF ≈ 557 Hz against a true 780 Hz on 59 of 67 frames. Such a frame is absence, not a reading.
+    const hasUpperFormant = scaleInputs[2] > 0 || scaleInputs[3] > 0;
+    const scaleFit = hasUpperFormant
+      ? fitFormantScale(scaleInputs)
+      : { deltaF: 0, n: 0, residualHz: 0, fitQuality: 0, leverage: [] };
     this.formantScaleFrameHz = scaleFit.deltaF;
     this.formantScaleFitQuality = scaleFit.fitQuality;
     this.formantScaleFormantsUsed = scaleFit.n;
 
-    if (scaleFit.deltaF > 0 && this.frameValid) {
+    // While the room noise is masking F3/F4, only a frame that MEASURED an upper formant itself
+    // adds evidence to the pool. The scale inputs above may carry an F3 the Kalman filter is
+    // coasting from up to 0.2 s ago; in clean audio that bridges a frame or two where the F3 pole
+    // came out too broad, but in noise it let one stray frame whose noise pole scraped past the
+    // mask feed the pool for the next twelve (measured: /u/ at 20 dB, 34 of 67 frames wrong). A
+    // held value is not fresh evidence there (PROGRAM_REVIEW §8). Clean audio never masks, so
+    // this changes nothing without a calibrated noise profile.
+    const noiseMaskingNow = this._noiseMaskedAge <= FORMANT_STALE_FRAMES;
+    const freshUpperFormant = accepted[2] > 0 || accepted[3] > 0;
+    if (scaleFit.deltaF > 0 && this.frameValid && (freshUpperFormant || !noiseMaskingNow)) {
       this._scalePool.push({
         deltaF: scaleFit.deltaF,
         weight: Math.max(1e-3, this.canonicalConfidence * this.canonicalSteadiness * scaleFit.fitQuality),
@@ -2830,7 +2879,11 @@ export class VoiceAnalyzer {
       // is handled by suppressing feedback rather than by silently switching to a brightness
       // number that is computable from noise but wrong.
       this.resonanceSuppressed = true;
-      this.resonanceSuppressReason = !(pooled.deltaF > 0) ? 'no-pooled-scale' : this._weakestConfidenceTerm(pitchHz);
+      // When the pool is empty because the room noise has been masking F3/F4, say so: "too noisy
+      // for resonance" calls for different advice than "no formant structure".
+      this.resonanceSuppressReason = !(pooled.deltaF > 0)
+        ? (this._noiseMaskedAge <= FORMANT_STALE_FRAMES ? 'formants-masked-by-noise' : 'no-pooled-scale')
+        : this._weakestConfidenceTerm(pitchHz);
       this.resonanceAbsolute = null;
       this.resonanceControl = null;
       this.resonancePresent = false;
@@ -2929,7 +2982,9 @@ export class VoiceAnalyzer {
     };
     let rh = rhoticFromRho(pattern.scaleFactor, rhoOpts);
     if (!rh.rhotic) {
-      const rhoticRaw = (canonical && canonical.measuredRhotic) || [0, 0, 0, 0];
+      const rhoticMeasured = (canonical && canonical.measuredRhotic) || [0, 0, 0, 0];
+      const rhoticMasked = this._noiseMaskedFormants(rhoticMeasured);
+      const rhoticRaw = rhoticMeasured.map((f, i) => (rhoticMasked[i] ? 0 : f));
       // Only when the widened slot actually found something the standard pass did not: a pole
       // below the standard F3 floor. Otherwise the two assignments are the same vector and
       // re-testing it is just the same test again.
