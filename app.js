@@ -125,6 +125,10 @@ const RESONANCE_FADE_OUT_SEC = 0.09;
 const RESONANCE_FADE_IN_SEC = 0.06;
 const F3_RHOTIC_FLOOR_HZ = 1500;
 const F4_MAX_BW_HZ = 500;
+// Below this bandwidth an LPC pole is a harmonic-locked line rather than a resonance. Only the F1
+// slot may take one: at a high F0 a low F1 sits on a harmonic and the fit returns it this narrow.
+// It is the old blanket admission floor (`bw > 30`), now applied to the slots above F1 only.
+const F1_LOCK_MAX_BW_HZ = 30;
 
 // Rolling window the v2 formant scale is pooled over (RESONANCE_REDESIGN.md §5). 100 frames
 // is ~1.7 s at the app's 60 fps update rate: several vowel nuclei of connected speech, so the
@@ -3410,8 +3414,15 @@ export class VoiceAnalyzer {
       const freq = Math.atan2(im, re) * dsRate / (2 * Math.PI);
       const mag = Math.sqrt(re * re + im * im);
       const bw = -dsRate * Math.log(Math.max(mag, 1e-12)) / Math.PI;
-      if (freq >= 90 && freq <= 5000 && bw > 30 && bw < 600) {
-        formants.push({ freq, bw });
+      // A pole narrower than F1_LOCK_MAX_BW_HZ is admitted, but flagged, and only the F1 slot may
+      // take it (see `assign`). At a high F0 a low formant sits close to one harmonic and the
+      // all-pole fit locks onto that harmonic: the pole lands on the formant's frequency with a
+      // bandwidth of 20–30 Hz. A blanket `bw > 30` dropped it, and the loop then took the next
+      // pole up as F1. /ɑ/ at F0 180 reached the F1 slot as 1079 Hz on every frame and read as
+      // /æ/; /ɛ/ lost its 536 Hz F1 entirely and abstained. Above F1 a pole that narrow is
+      // still treated as a line, not a resonance, so nothing else changes.
+      if (freq >= 90 && freq <= 5000 && bw > 0 && bw < 600) {
+        formants.push({ freq, bw, narrow: bw <= F1_LOCK_MAX_BW_HZ });
       }
     }
 
@@ -3431,6 +3442,7 @@ export class VoiceAnalyzer {
       // which would corrupt the multi-ceiling comparison the search depends on.
       const minSep = 200;
       for (const fm of formants) {
+        if (fm.narrow && !(f1 === 0 && fm.freq >= 150 && fm.freq <= 1200)) continue;
         if (f1 === 0 && fm.freq >= 150 && fm.freq <= 1200) {
           f1 = fm.freq; f1Bw = fm.bw;
         } else if (f2 === 0 && fm.freq >= 600 && fm.freq <= 3500 && fm.freq > f1 + minSep) {
