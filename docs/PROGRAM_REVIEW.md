@@ -42,7 +42,7 @@ Sources include tools/frame-validity.mjs, tools/rho-rhotic.mjs, tools/real-speak
 | 12 dB white | 38.3% (was 43.6%) | 3.9% (was 25.9%) | 0% / 100% |
 | 12 dB pink | 90.1% (was 49.0%) | 0.5% (was 26.4%) | 10.1% / 84.3% |
 
-20 dB passes strictly in both noise colours and is no longer quarantined. 12 dB still fails and stays quarantined. Single-frame LPC places F3 within 5% on only 15–20% of stimuli whose F3 band is 0–6 dB above the noise. No 12 dB white stimulus has an F3 band more than 3 dB above it. The rhotic failure is mostly separate: the classifier never names /ɝ/ by design, and only the fixed 2000 Hz F3 floor is shared.
+20 dB passes strictly in both noise colours and is no longer quarantined. 12 dB still fails and stays quarantined by decision. Counting near-total abstention as a pass there would mean waiving coverage floors as well. The quarantine should be lifted only by a measurement change: a test set whose vowels carry energy above F3 (F4/F5 resonators), or an estimator that places F3 within 5% at 0–6 dB band SNR. A threshold change must not lift it. Single-frame LPC places F3 within 5% on only 15–20% of stimuli whose F3 band is 0–6 dB above the noise. No 12 dB white stimulus has an F3 band more than 3 dB above it. The rhotic failure is mostly separate: the classifier never names /ɝ/ by design, and only the fixed 2000 Hz F3 floor is shared.
 
 ## 2. Capture, pitch and timing
 

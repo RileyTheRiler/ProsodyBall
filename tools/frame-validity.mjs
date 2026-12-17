@@ -480,7 +480,8 @@ if (process.argv[1] && process.argv[1].endsWith('frame-validity.mjs')) {
     const allowQuarantine = process.argv.includes('--allow-known-validity-failures');
     if (quarantinedFailure && allowQuarantine) {
       console.warn('QUARANTINED: noisy-speech ΔF output is below the documented acceptance floors.');
-      console.warn('Remove the quarantine only when every 12 dB aggregate and vowel/F0 subgroup passes.');
+      console.warn('Remove the quarantine only when every 12 dB aggregate and vowel/F0 subgroup passes, by a');
+      console.warn('measurement change (F3 placed within 5% at 0-6 dB band SNR), not by moving a threshold.');
     }
     process.exit(failed || (quarantinedFailure && !allowQuarantine) ? 1 : 0);
   }
