@@ -1709,6 +1709,32 @@ live check, frame validity and the scale are untouched by construction: the adap
 inside a calibration profile. The regression check (vowel-adaptation.test.mjs) is a synthetic
 southern-Michigan man: before, his held /æ/ read /ɛ/ on 59 of 67 frames after calibrating.
 
+#### Phase 5 follow-up: connected speech with ground truth (December 18, 2026)
+
+`tools/connected-speech-benchmark.mjs` runs LibriSpeech dev-clean (40 speakers, 5.4 h of read
+speech, CC BY 4.0) through the live path and scores it against Montreal Forced Aligner phone
+alignments (CC BY 4.0). The audio is fetched into the git-ignored `.cache/`. Truth is the dictionary
+vowel with primary stress, and the boundaries are forced, not hand-labelled, so read the numbers as
+a regression baseline rather than an absolute accuracy. It is the first connected-speech number
+with ground truth; the Rainbow Passage has none.
+
+| Primary-stressed vowels, content words (20,393) | |
+|---|---:|
+| Per vowel (majority of its voiced frames): correct / wrong / no label | 26.2 / 47.1 / 26.7% |
+| Per voiced frame: correct / wrong / abstain | 27.6 / 49.5 / 22.9% |
+| The three pairs: named as the other member / another vowel / no label | 13.1 / 32.8 / 25.1% |
+
+On Hillenbrand's isolated vowels the same path names 61.4% of tokens. Most of the connected-speech
+loss is not the pairs.
+
+**The duration relabel is closed.** The segments the app can find around a vowel do not measure
+it: a voiced run is a median 1.8× the aligned vowel and correlates r = 0.10 with its length (label
+nuclei: 0.07), against 0.68 on Hillenbrand. On these tokens the relabel described above, trained on
+Hillenbrand, takes within-pair accuracy from 66.3% to 60.9% on voiced runs and to 62.1% on label
+nuclei. No segment-length gate brings it above 66.3%. Even with the aligned boundaries it gains
+only 1.3 points, and blurring them to r = 0.7 already falls below shipped. Most of its changes
+are lax → tense, as on the Rainbow Passage, and most of those are wrong.
+
 ### Phase 6 — Port alignment — **C++ LANDED; Kotlin still open**
 
 - **C++ extended from ΔF-only to the scale/pattern split.** `voxFitFormantScale`,
