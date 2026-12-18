@@ -1668,6 +1668,47 @@ inverts a hold, and on the Rainbow Passage a duration relabel would change 13 of
 voiced runs (mean run 39 ms, so a run is not a vowel). No /e/ template: with a static template /e/
 takes 18% of /ɪ/, and its mislabel moves f2Position by ~2%.
 
+#### Phase 5 follow-up: the user's own /æ/ (December 18, 2026)
+
+The /æ/–/ɛ/ gap is template placement: the corpora disagree about /æ/ by dialect, and no
+population template fits both. The calibration wizard already records a held /æ/, so a calibrated
+user's /æ/ template now moves toward it (`adaptVowelTemplates` in dsp-utils.js). Nothing else
+moves: not the other templates, not the norm f2Position divides by (that stays the population's,
+or the user's habitual /æ/ would read 1.0 by construction), and nothing at all for a user who has
+not calibrated.
+
+*How far*: per dimension, w = speaker variance / (speaker variance + retest variance), from the
+corpora (`tools/vowel-adaptation.mjs`). P&B recorded each vowel twice, so it gives retest directly
+(SD 0.26 and 0.16 across-vowel SDs on r′₁, r′₂); speakers spread 0.73 and 0.29. w = 0.89, 0.75.
+*Whether*: the hold must lie in the 99% region of the corpora's own /æ/ productions (keeps 287 of
+291). That refuses "ahh" for "aaa" (/ɑ/, /ʌ/ and the back vowels), but not /e/ or /ɪ/ ("ay"):
+a raised /æ/ sits there too.
+
+*Evaluation.* Hillenbrand has one token per vowel per speaker, so calibrating on a speaker's /æ/
+and scoring it is in-sample. Three ways round it: P&B retest (calibrate on one repetition, score
+the other, fully held out); Hillenbrand with P&B's measured retest difference added to the
+calibration (20 draws per speaker; every vowel but /æ/ fully held out); and the live path with the
+same noise. The tokens are /hVd/ citation forms, not the wizard's multi-second holds.
+
+| | Shipped | Adapted |
+|---|---:|---:|
+| P&B retest, 10 vowels: correct / abstain | 61.1 / 15.4% | 65.5 / 11.6% |
+| P&B retest: /æ/, /ɛ/, /ɝ/ | 36.2, 59.2, 65.1% | 79.6, 65.1, 59.9% |
+| Hillenbrand + retest noise, 9 vowels | 60.8% | 65.8% |
+| Same: /æ/, /ɛ/, /ɪ/ | 16.5, 62.6, 92.1% | 66.4, 61.0, 89.3% |
+| Live, calibrated, + retest noise: per frame / per token | 52.2 / 60.7% | 53.2 / 62.5% |
+| Same: /æ/, /ɛ/, /ɪ/ frames | 29.8, 55.1, 83.4% | 42.5, 50.4, 81.5% |
+| Live, /æ/ in-sample (upper bound): per frame / per token | 52.2 / 60.7% | 54.7 / 64.0% |
+| Wrong hold, Hillenbrand: "ay" (/e/) / /ɪ/ / /ɑ/ for "aaa" | 60.8% | 58.9 / 51.0 / 59.5% |
+| Rainbow Passage, 138 plausible calibrations: frames relabelled (of 129) | — | median 6, p90 33, max 43 |
+| Rainbow Passage displayed mean | 0.4679 | 0.4679 |
+
+It is a trade. /æ/ gains far more than /ɛ/ loses, but /ɛ/ and /ɪ/ do lose on the live path, and a
+user who says "ay" for "aaa" loses about 2 points (an /ɪ/ hold, 10). The uncalibrated path, the
+live check, frame validity and the scale are untouched by construction: the adaptation exists only
+inside a calibration profile. The regression check (vowel-adaptation.test.mjs) is a synthetic
+southern-Michigan man: before, his held /æ/ read /ɛ/ on 59 of 67 frames after calibrating.
+
 ### Phase 6 — Port alignment — **C++ LANDED; Kotlin still open**
 
 - **C++ extended from ΔF-only to the scale/pattern split.** `voxFitFormantScale`,

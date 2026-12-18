@@ -1782,6 +1782,93 @@ export function classifyVowel(residuals, {
   return { vowel: best, posterior, runnerUp, reason: 'ok', ...common };
 }
 
+// --- Per-user /æ/: the one template the speaker's own calibration moves ----------------------
+//
+// /æ/ is where the two corpora disagree by DIALECT, not by measurement. Hillenbrand's talkers
+// are mostly from southern Michigan, where /æ/ is raised to /ɛ/'s height; Peterson & Barney's
+// are not. The blended template sits between the two and fits neither: on Hillenbrand's
+// published formants it names /æ/ on 17% of tokens, most of the rest as /ɛ/, and no single
+// population template can fix that, because moving it toward one dialect breaks the other
+// (Hillenbrand-only means fail the P&B live check).
+//
+// The calibration wizard already records a held /æ/ ("aaa, as in cat"). So a calibrated user's
+// /æ/ template moves toward THEIR /æ/ — and only /æ/: no other vowel the wizard records is in
+// a pair the classifier confuses, and the wizard records no /ɛ/ to move.
+//
+// HOW FAR it moves is a shrinkage estimate, not a knob. One calibration hold is one production,
+// and the next production of the same vowel by the same speaker lands somewhere else. Peterson &
+// Barney recorded every vowel twice, which gives that test-retest spread directly; the corpora
+// together give how far speakers' own /æ/ sit from the template. Per dimension,
+//
+//     w = speaker variance / (speaker variance + retest variance)
+//     template′ = template + w · (measured − template)
+//
+// tools/vowel-adaptation.mjs derives both from the corpora (P&B tokens: tools/pb52-tokens.mjs)
+// and checks these numbers against them. w is high (0.89, 0.75) because speakers differ far
+// more than one speaker differs from themselves: retest SD is 0.26 and 0.16 across-vowel SDs,
+// against 0.73 and 0.29 across speakers.
+//
+// r′₃ is not adapted separately: with three formants it is r′₁ and r′₂ rearranged
+// (Σ L_i r′_i ≡ 1, see residualScaleFactor), so it is recomputed from them and the adapted
+// template stays on the same constraint surface every frame is normalised onto.
+//
+// A hold that is not plausibly an /æ/ moves nothing. "Plausible" is the 99% region (χ², two
+// dimensions) of the corpora's own /æ/ productions around the template, with their measured
+// covariance: it keeps 287 of 291 genuine /æ/ tokens across both corpora, and it refuses a
+// hold that landed on /ɑ/, /ʌ/ or the back vowels, which is what a user saying "ahh" for
+// "aaa" produces. It cannot refuse an /e/ or /ɪ/ said instead (the letter name "A"): a raised
+// Michigan /æ/ sits there too, and nothing in one hold can tell the two apart.
+//
+// f2Position is NOT read from the adapted template. It is r′₂ relative to the population norm
+// for the named vowel, and a norm that has moved to the user's own habitual /æ/ would read 1.0
+// for whatever they habitually do, which is exactly what a training readout must not do. The
+// adaptation changes which vowel is named, never what the norm is.
+export const VOWEL_ADAPT_VOWEL = 'æ';
+export const VOWEL_ADAPT_WEIGHT = [0.8903, 0.7535];
+// Covariance of the corpora's /æ/ productions about the template, in r′ units (r′₁, r′₂).
+export const VOWEL_ADAPT_POPULATION_COV = [[0.052021, -0.008674], [-0.008674, 0.009126]];
+export const VOWEL_ADAPT_MAX_D2 = 9.2103;   // χ²₂ at 99%: −2·ln(0.01)
+
+function constrainedR3(r1, r2, weights = FORMANT_SCALE_WEIGHTS) {
+  const L = [0, 1, 2].map((i) => weights[i] * ((2 * i + 1) / 2) ** 2);
+  const s = L[0] + L[1] + L[2];
+  return (1 - (L[0] / s) * r1 - (L[1] / s) * r2) / (L[2] / s);
+}
+
+// Squared Mahalanobis distance of a measured r′ from the /æ/ population about `template`.
+export function vowelAdaptDistance2(measured, template, cov = VOWEL_ADAPT_POPULATION_COV) {
+  const d0 = measured[0] - template[0], d1 = measured[1] - template[1];
+  const det = cov[0][0] * cov[1][1] - cov[0][1] * cov[1][0];
+  if (!(det > 0)) return Infinity;
+  return (d0 * d0 * cov[1][1] - 2 * d0 * d1 * cov[0][1] + d1 * d1 * cov[0][0]) / det;
+}
+
+// `measured` is the speaker's /æ/ in the scale-invariant frame (r′₁, r′₂[, r′₃]), as
+// VoiceAnalyzer.measureVowelSetPatterns returns it. Returns the template set the classifier
+// should use, and why. Never mutates `templates`; with nothing to adapt from it returns them as
+// they are, so an uncalibrated user runs exactly the shipped inventory.
+export function adaptVowelTemplates(measured, {
+  templates = VOWEL_TEMPLATES,
+  vowel = VOWEL_ADAPT_VOWEL,
+  weight = VOWEL_ADAPT_WEIGHT,
+  cov = VOWEL_ADAPT_POPULATION_COV,
+  maxD2 = VOWEL_ADAPT_MAX_D2,
+} = {}) {
+  const t = templates[vowel];
+  if (!t) return { templates, applied: false, reason: 'no-template', d2: null };
+  if (!Array.isArray(measured) || !(measured[0] > 0) || !(measured[1] > 0)) {
+    return { templates, applied: false, reason: 'no-measurement', d2: null };
+  }
+  const d2 = vowelAdaptDistance2(measured, t, cov);
+  if (!(d2 <= maxD2)) return { templates, applied: false, reason: 'implausible', d2 };
+  const r1 = t[0] + weight[0] * (measured[0] - t[0]);
+  const r2 = t[1] + weight[1] * (measured[1] - t[1]);
+  return {
+    templates: { ...templates, [vowel]: [r1, r2, constrainedR3(r1, r2)] },
+    applied: true, reason: 'ok', d2,
+  };
+}
+
 // --- f2Position -------------------------------------------------------------
 //
 // §5: "`f2Position` = F2 relative to the expected F2 for that vowel at that speaker's scale."

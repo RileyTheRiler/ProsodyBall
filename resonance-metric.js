@@ -242,6 +242,7 @@ export const RESONANCE_PROFILE_KEY = 'vox:resonance:profile:v1';   // v1 = STORA
 // intelligently rather than just discarding it.
 export function makeResonanceProfile({
   span = null, ceilingHz = null, calibratedAt = null, postureSamples = null, phraseAbsolute = null,
+  vowelPatterns = null,
 } = {}) {
   const id = spanIdFor(span, calibratedAt);
   return {
@@ -261,7 +262,22 @@ export function makeResonanceProfile({
     calibratedAt: calibratedAt || null,
     postureSamples: postureSamples || null,
     phraseAbsolute: Number.isFinite(phraseAbsolute) ? phraseAbsolute : null,
+    // Each calibration vowel's measured pattern in the classifier's scale-invariant frame
+    // ({ vowel: [r′₁, r′₂, r′₃] }). A MEASUREMENT, not a template: the analyzer derives the
+    // user's /æ/ template from it when the profile is installed (adaptVowelTemplates).
+    vowelPatterns: cleanVowelPatterns(vowelPatterns),
   };
+}
+
+// Only entries that are three positive finite numbers survive, so a damaged store degrades to
+// "no measurement" (the shipped template) rather than to a template built from garbage.
+export function cleanVowelPatterns(patterns) {
+  if (!patterns || typeof patterns !== 'object' || Array.isArray(patterns)) return null;
+  const out = {};
+  for (const [v, r] of Object.entries(patterns)) {
+    if (Array.isArray(r) && r.length === 3 && r.every((x) => Number.isFinite(x) && x > 0)) out[v] = r.slice();
+  }
+  return Object.keys(out).length ? out : null;
 }
 
 // The span's identity, so a threshold set against one calibration can tell that a LATER
@@ -285,6 +301,7 @@ export function serializeResonanceProfile(profile) {
     calibratedAt: profile && profile.calibratedAt,
     postureSamples: profile && profile.postureSamples,
     phraseAbsolute: profile && profile.phraseAbsolute,
+    vowelPatterns: profile && profile.vowelPatterns,
   }));
 }
 
@@ -328,6 +345,7 @@ export function parseResonanceProfile(raw) {
       calibratedAt: value.calibratedAt,
       postureSamples: value.postureSamples,
       phraseAbsolute: value.phraseAbsolute,
+      vowelPatterns: value.vowelPatterns,
     }),
     reason: 'ok',
     storedVersion,
