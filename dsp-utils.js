@@ -1602,14 +1602,22 @@ export const VOWEL_TEMPLATE_FORMANTS = 3;
 // against 584): with those templates a P&B /ɛ/ reads as /æ/ on every frame of the live check.
 // Weighting the two corpora equally, rather than by speaker count, keeps either dialect from
 // owning the inventory. Held out by speaker the blend names 61.2% correctly (29.1% wrong), and
-// the live P&B check still passes. The recipe is `shippedTemplateRecipe` in
+// the live P&B check still passes.
+//
+// EXCEPT /i/ (December 18, 2026), which is Hillenbrand's alone. P&B measured /i/'s F1 lower than
+// Hillenbrand did (r′1 0.466 against 0.616), and the live LPC path measures it as Hillenbrand did:
+// on real recordings /i/ frames sit at r′1 0.66. The blended 0.541 put the /i/–/ɪ/ boundary
+// inside real /i/, and 45% of /i/ tokens in Hillenbrand's recordings were read as /ɪ/ (0.1% of
+// /ɪ/ as /i/). With Hillenbrand's /i/ that is 22%, P&B's own /i/ is still named /i/, and the
+// live P&B check still passes. tools/vowel-cue-diagnostics.mjs has the measurement.
+// The recipe is `shippedTemplateRecipe` in
 // tools/resonance-benchmark.mjs, and resonance-dprime.test.mjs recomputes every number here
 // from fixtures/peterson-barney-1952.json and fixtures/hillenbrand-1995.json.
 //
 // Speaker-independence is checked, not assumed: the P&B test classifies one sex using templates
 // built only from the other, and the Hillenbrand evaluation holds out whole speakers.
 export const VOWEL_TEMPLATES = {
-  i: [0.5413, 1.3582, 1.0128],
+  i: [0.6162, 1.3570, 1.0082],
   'ɪ': [0.7590, 1.2987, 1.0018],
   'ɛ': [1.0878, 1.1959, 0.9858],
   'æ': [1.2527, 1.2028, 0.9752],
@@ -1654,12 +1662,12 @@ export const VOWEL_REJECT_TEMPLATES = {
 // Per-dimension across-vowel SD over the template set. Distances are divided by these, so one
 // unit of distance is one across-vowel SD whichever dimension it is in.
 //
-// r₃'s SD is 0.0197 — an order below r₁'s and r₂'s — which is the rank identity showing up
+// r₃'s SD is 0.0193 — an order below r₁'s and r₂'s — which is the rank identity showing up
 // as a number: with three formants r₃ is not an observation, it is r₁ and r₂ rearranged. The
 // classifier therefore runs on TWO dimensions by default, and that is a derivation rather than
 // a tuning choice. A fourth formant makes r₃ a real observation again (four formants, three
 // free dimensions) and DEFAULT_VOWEL_DIMS rises with it.
-export const VOWEL_RESIDUAL_SD = [0.3086, 0.2886, 0.0197];
+export const VOWEL_RESIDUAL_SD = [0.2949, 0.2884, 0.0193];
 
 // How many residual dimensions to match on, given how many formants the fit had. n formants,
 // n−1 free dimensions, capped at the three the templates cover.
@@ -1668,16 +1676,18 @@ export function vowelDimsFor(nFormants) {
 }
 
 // The measured across-SPEAKER scatter: the mean distance, in the metric above, between the
-// male and female norms FOR THE SAME VOWEL. 0.210, against a mean nearest-other-vowel template
-// spacing of 0.43. This is the classifier's natural noise scale — how far a genuine production
+// male and female norms FOR THE SAME VOWEL. 0.216, against a mean nearest-other-vowel template
+// spacing of 0.41. This is the classifier's natural noise scale — how far a genuine production
 // of a vowel sits from the template because the speaker is a different person — so it is what
 // the posterior is widened by. A measurement, not a knob.
 //
 // It is the SAME P&B measurement as before December 2026 (0.195), restated in the re-derived
-// VOWEL_RESIDUAL_SD: distances are in SD units, and the SDs shrank 7–10%. Measured on
+// VOWEL_RESIDUAL_SD: distances are in SD units, and the SDs shrank 7–10%. Moving /i/ to
+// Hillenbrand's value (December 18, 2026) narrowed r₁'s SD again, 0.3086 → 0.2949, so the same
+// measurement reads 0.2098 → 0.2159 and the gate 0.629 → 0.648. Measured on
 // Hillenbrand's speakers instead it would be ~0.32, which makes the classifier abstain on
 // ~24% of real vowels instead of ~10%; that is a separate decision and has not been made.
-export const VOWEL_SPEAKER_SCATTER = 0.2098;
+export const VOWEL_SPEAKER_SCATTER = 0.2159;
 
 // Abstention gates (§6: "It must degrade to 'no F2 feature this frame' rather than guess —
 // the same discipline applied to the centroid's fabricated F3"). Two independent ways to
@@ -1694,7 +1704,7 @@ export const VOWEL_SPEAKER_SCATTER = 0.2098;
 // Neither was chosen by looking at the accuracy it produced. Both are stated in units that
 // mean something (scatters; probability), and the accuracy AND the abstention rate are
 // reported together — the only honest way to read a classifier that can decline.
-export const VOWEL_ABSTAIN_MAX_DISTANCE = 3 * VOWEL_SPEAKER_SCATTER;   // 0.629
+export const VOWEL_ABSTAIN_MAX_DISTANCE = 3 * VOWEL_SPEAKER_SCATTER;   // 0.648
 export const VOWEL_ABSTAIN_MIN_POSTERIOR = 0.5;
 
 // Distance between a residual vector and a template, in across-vowel SD units, averaged over

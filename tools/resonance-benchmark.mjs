@@ -953,12 +953,32 @@ export function realResidualSd(templates, dims = 3) {
 // VOWEL_RESIDUAL_SD is `realResidualSd` of the blended set, and VOWEL_SPEAKER_SCATTER keeps its
 // definition (P&B male↔female distance per vowel), measured in that SD. Pinned by
 // resonance-dprime.test.mjs.
+//
+// ONE EXCEPTION, /i/ (December 18, 2026): its template is Hillenbrand's alone. The corpora do not
+// disagree about /i/ by dialect, they disagree about its F1, which P&B measured lower (r′1 0.466
+// against Hillenbrand's 0.616). The live LPC path measures /i/ the way Hillenbrand did — on real
+// recordings its frames sit at r′1 0.66 — so the blended 0.541 put the /i/–/ɪ/ boundary inside
+// real /i/: 45% of /i/ tokens were read as /ɪ/, and only 0.1% of /ɪ/ tokens as /i/. The best
+// linear boundary on the same formants confuses the pair symmetrically (11% / 12%;
+// tools/vowel-cue-diagnostics.mjs). With Hillenbrand's /i/, P&B's own /i/ is still named /i/ and
+// the P&B live check still passes. Every other vowel keeps the blend; /u/ was measured the same
+// way and left blended, because Hillenbrand's /u/ makes P&B's female /ʊ/ read as /u/.
+export const HILLENBRAND_ONLY_VOWELS = ['i'];
+
 export function blendTemplates(a, b, vowels = Object.keys(a)) {
   return Object.fromEntries(vowels.map((v) => [v, a[v].map((x, i) => (x + b[v][i]) / 2)]));
 }
 
+// The shipped recipe from a P&B and a Hillenbrand template set: the blend, with
+// HILLENBRAND_ONLY_VOWELS taken from Hillenbrand alone.
+export function recipeTemplates(pb, hb, vowels = Object.keys(pb)) {
+  const t = blendTemplates(pb, hb, vowels);
+  for (const v of HILLENBRAND_ONLY_VOWELS) if (vowels.includes(v) && hb[v]) t[v] = hb[v].slice();
+  return t;
+}
+
 export function shippedTemplateRecipe() {
-  const templates = blendTemplates(buildTemplates(FULL_SET),
+  const templates = recipeTemplates(buildTemplates(FULL_SET),
     realTemplates(realSpeakers({ vowels: HB_SET }), { vowels: HB_SET, dims: 3 }), FULL_SET);
   const sdVec = realResidualSd(templates);
   const scatter = mean(FULL_SET.map((v, i) => templateDistance(
@@ -1062,7 +1082,7 @@ export function speakerHeldOutEval({
 
   const fit = (speakers) => {
     const real = realTemplates(speakers, { vowels, dims: 3 });
-    return mode === 'blended' ? blendTemplates(buildTemplates(vowels), real, vowels) : real;
+    return mode === 'blended' ? recipeTemplates(buildTemplates(vowels), real, vowels) : real;
   };
   if (mode === 'shipped' || mode === 'pb') {
     // No folds: 'pb' has seen none of these speakers; 'shipped' has seen all of them (in-sample).
