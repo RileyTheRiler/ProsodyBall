@@ -42,6 +42,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MockAudioContext } from './run-eval-harness.mjs'; // eslint-disable-line no-unused-vars
 import { realSpeaker, HB_SET, speakerHeldOutEval } from './resonance-benchmark.mjs';
+import { adaptVowelTemplates } from '../dsp-utils.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, '..');
@@ -196,24 +197,40 @@ async function newAnalyzer() {
 const voiced = (a) => a.lastPitch > 0 && a.pitchConfidence > 0.4 && a.vowelLikelihood > 0.25;
 
 // --- one speaker ---------------------------------------------------------------------------
-export async function runSpeaker(speaker, { condition = 'default' } = {}) {
+export async function runSpeaker(speaker, { condition = 'default', adaptVowels = true, adaptFrom = null } = {}) {
   const tokens = ORDER.map((v) => loadToken(speaker.id, v)).filter(Boolean);
   const a = await newAnalyzer();
   let calibration = null;
   if (condition === 'calibrated') {
     // The wizard's segments are the raw 4096-sample windows of each production.
-    const segments = [];
+    const segments = [], heldVowels = [], heldSegments = [];
     for (const v of CALIBRATION_VOWELS) {
       const t = tokens.find((x) => x.vowel === v);
       if (!t) continue;
       const seg = [];
       for (let i = 0; i + W <= t.audio.length; i += HOP) seg.push(Array.from(t.audio.subarray(i, i + W)));
       if (seg.length >= CALIBRATION_MIN_WINDOWS) segments.push(seg);
+      heldSegments.push(seg); heldVowels.push(v);
     }
     calibration = segments.length >= 3
       ? a.calibrateLpcCeiling(segments)
       : { selected: false, reason: 'insufficient-vowels', segments: segments.length };
     calibration.segments = segments.length;
+    // The wizard's other use of the same holds: the user's own /æ/ moves their /æ/ template
+    // (adaptVowelTemplates). Measured on every token, not only those long enough for the
+    // ceiling search: half these speakers' /hVd/ tokens are shorter than the wizard's 12-window
+    // minimum, which a real multi-second hold never is, and measureVowelSetPatterns keeps its
+    // own 6-frame floor. NOTE the /æ/ here is the same recording the /æ/ frames below are
+    // scored on, so this condition's /æ/ row is in-sample; tools/vowel-adaptation.mjs has the
+    // held-out measurement.
+    if (adaptVowels) {
+      const patterns = a.measureVowelSetPatterns(heldSegments, heldVowels);
+      const measured = adaptFrom ? adaptFrom(patterns) : patterns['æ'];
+      const adapted = adaptVowelTemplates(measured);
+      a.vowelTemplates = adapted.templates;
+      calibration.vowelPatterns = patterns;
+      calibration.adaptation = { applied: adapted.applied, reason: adapted.reason, d2: adapted.d2 };
+    }
   }
   const gap = new Float32Array(Math.round(GAP_S * SR));
   const frames = [], scaleAtTokenEnd = [];
@@ -304,11 +321,11 @@ export function tokenScore(frames, { vowels = HB_SET } = {}) {
   return out;
 }
 
-export async function run({ condition = 'default', speakers = null, onSpeaker } = {}) {
+export async function run({ condition = 'default', speakers = null, onSpeaker, adaptVowels = true, adaptFrom = null } = {}) {
   const list = HB.speakers.filter((s) => !speakers || speakers.includes(s.id));
   const results = [];
   for (const s of list) {
-    const r = await runSpeaker(s, { condition });
+    const r = await runSpeaker(s, { condition, adaptVowels, adaptFrom });
     const reference = realSpeaker(s, { vowels: HB_SET, includeF4: true }).scaleHz;
     results.push({ id: s.id, group: s.group, reference, ...r });
     if (onSpeaker) onSpeaker(results.at(-1));
@@ -327,6 +344,12 @@ function report(condition, results) {
       const cs = results.filter((r) => r.group === g).map((r) => r.ceilingHz);
       return `${g} median ${median(cs)} Hz`;
     }).join('   ') + `   (all: ${[...new Set(ceil)].sort((p, q) => p - q).join(', ')})`);
+    const ad = results.map((r) => r.calibration?.adaptation).filter(Boolean);
+    const why = {};
+    for (const x of ad) if (!x.applied) why[x.reason] = (why[x.reason] || 0) + 1;
+    console.log(`  /æ/ template adapted to the speaker's own /æ/ for ${ad.filter((x) => x.applied).length}/${results.length} speakers` +
+      (Object.keys(why).length ? ` (not: ${Object.entries(why).map(([k, n]) => `${k} ${n}`).join(', ')})` : '') +
+      '. The /æ/ row below is IN-SAMPLE (calibrated on the same recording); see tools/vowel-adaptation.mjs.');
   }
   console.log(`  ${frames.length} voiced frames scored over ${results.length} speakers ` +
     `(${frames.filter((f) => f.inside >= 1).length} with the whole 93 ms window inside the vowel)`);

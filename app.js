@@ -1,6 +1,6 @@
 import { attachCapture, clippedWindow, captureSuffix } from './audio-capture.js';
 import { safeStorage } from './safe-storage.js';
-import { computeProsodyScore, computeRawProsody, pitchHzToPosition, getMicDiagnostics, ensureAudioContextRunning, clamp01, computeFrameReliability, normalizeAgainstPercentiles, normalizeAgainstRange, computeWeightTarget, computeAttackHardness, computeGenderScore, genderScoreToHue, computeSpectralCentroid, fitFormantDispersion, formantEstimateConfidence, computeCepstrum, computeCPP, computeGenderScoreMulti, computeModalF0Femininity, computeSibilantFemininity, dispersionToFemininity, cppToFemininity, aPosterioriSnrDb, snrToConfidence, snrTier, adaptiveOverSubtraction, NOISE_PROFILE_UPDATE_RATE, steadyStateWeight, selectResonanceMethod, FEMINIZATION_CUE_WEIGHTS, MASCULINIZATION_CUE_WEIGHTS, pitchHzToLogPosition, semitoneSpread, noiseCalibrationKeepMask, roomCheckLooksLikeSpeech, summarizeVoiceCloud, voiceMapZoneFromRules, fitPersonalRange, rangeFromExtremeSamples, summarizeClipMetrics, summarizePhraseTake, fitFormantScale, formantPatternResiduals, resonanceAbsoluteV2, poolFormantScale, resonanceScoreV1, classifyVowel, f2PositionFromResidual, normalizeResidualScale, VOWEL_TEMPLATE_FORMANTS, ResonanceAggregator, frameValidity, formantMeasurementNoise, crossEstimatorAgreement, resonanceConfidence, RESONANCE_CONFIDENCE_FLOOR, spectralBrightness, windowHomogeneity, rhoticFromRho, residualScaleFactor, selectLpcCeiling, LPC_DEFAULT_CEILING_HZ, LPC_CEILING_CANDIDATES_HZ, LPC_CEILING_MIN_FRAMES, FORMANT_NOISE_F0_REF_HZ, formantMaskedByNoise, FORMANT_MASK_MIN_SNR_DB } from './dsp-utils.js';
+import { computeProsodyScore, computeRawProsody, pitchHzToPosition, getMicDiagnostics, ensureAudioContextRunning, clamp01, computeFrameReliability, normalizeAgainstPercentiles, normalizeAgainstRange, computeWeightTarget, computeAttackHardness, computeGenderScore, genderScoreToHue, computeSpectralCentroid, fitFormantDispersion, formantEstimateConfidence, computeCepstrum, computeCPP, computeGenderScoreMulti, computeModalF0Femininity, computeSibilantFemininity, dispersionToFemininity, cppToFemininity, aPosterioriSnrDb, snrToConfidence, snrTier, adaptiveOverSubtraction, NOISE_PROFILE_UPDATE_RATE, steadyStateWeight, selectResonanceMethod, FEMINIZATION_CUE_WEIGHTS, MASCULINIZATION_CUE_WEIGHTS, pitchHzToLogPosition, semitoneSpread, noiseCalibrationKeepMask, roomCheckLooksLikeSpeech, summarizeVoiceCloud, voiceMapZoneFromRules, fitPersonalRange, rangeFromExtremeSamples, summarizeClipMetrics, summarizePhraseTake, fitFormantScale, formantPatternResiduals, resonanceAbsoluteV2, poolFormantScale, resonanceScoreV1, classifyVowel, f2PositionFromResidual, normalizeResidualScale, VOWEL_TEMPLATE_FORMANTS, VOWEL_TEMPLATES, adaptVowelTemplates, ResonanceAggregator, frameValidity, formantMeasurementNoise, crossEstimatorAgreement, resonanceConfidence, RESONANCE_CONFIDENCE_FLOOR, spectralBrightness, windowHomogeneity, rhoticFromRho, residualScaleFactor, selectLpcCeiling, LPC_DEFAULT_CEILING_HZ, LPC_CEILING_CANDIDATES_HZ, LPC_CEILING_MIN_FRAMES, FORMANT_NOISE_F0_REF_HZ, formantMaskedByNoise, FORMANT_MASK_MIN_SNR_DB } from './dsp-utils.js';
 import {
   RESONANCE_METRIC_VERSION, RESONANCE_SCALE_ABSOLUTE, RESONANCE_SCALE_CONTROL,
   RESONANCE_POPULATION_SPAN, RESONANCE_PROFILE_KEY,
@@ -404,6 +404,11 @@ export class VoiceAnalyzer {
     this.resonanceSpan = RESONANCE_POPULATION_SPAN;
     this.resonanceSpanId = RESONANCE_POPULATION_SPAN.spanId;
     this.resonanceMetricVersion = RESONANCE_METRIC_VERSION;
+    // The templates the classifier names vowels against. The shipped inventory until a
+    // calibration profile carrying the speaker's own /æ/ is installed (adaptVowelTemplates);
+    // persisted with that profile, and reset with it, for the same reasons the span is.
+    this.vowelTemplates = VOWEL_TEMPLATES;
+    this.vowelAdaptation = null;
     this._ceilingTracks = null;          // per-candidate frame history during a search
     this._ceilingRecheckIdx = 0;
     this._ceilingRecheckFrames = 0;
@@ -1183,6 +1188,12 @@ export class VoiceAnalyzer {
       metricVersion: profile.metricVersion,
     };
     this.resonanceSpanId = profile.spanId;
+    // The user's own /æ/ travels with it too: it was measured on the same holds, at the same
+    // ceiling. Derived here from the stored MEASUREMENT rather than stored as a template, so a
+    // profile saved before a change to the adaptation rule is read under the current rule.
+    const adapted = adaptVowelTemplates(profile.vowelPatterns ? profile.vowelPatterns['æ'] : null);
+    this.vowelTemplates = adapted.templates;
+    this.vowelAdaptation = { applied: adapted.applied, reason: adapted.reason, d2: adapted.d2 };
     // The ceiling travels with the span because they were measured together on the same voice.
     // A profile carrying a ceiling but restored onto a different microphone is still the right
     // ceiling — it is a property of the SPEAKER's tract, not of the room (§5 Phase 3).
@@ -1202,6 +1213,8 @@ export class VoiceAnalyzer {
     this.resonanceSpanId = RESONANCE_POPULATION_SPAN.spanId;
     this.lpcCeilingHz = null;
     this.lpcCeilingSource = 'default';
+    this.vowelTemplates = VOWEL_TEMPLATES;
+    this.vowelAdaptation = null;
   }
 
   // `postures` = { habitual: [absolute…], brighter: [absolute…], darker: [absolute…] }, each an
@@ -1210,7 +1223,7 @@ export class VoiceAnalyzer {
   // rather than pushing zeros, and `minSamples` is what stops a span being fitted to two frames.
   applyVowelSetCalibration({
     postures, ceilingHz = null, phraseAbsolute = null, at = null, minSamples = 8,
-    vowelExcursion = null,
+    vowelExcursion = null, vowelPatterns = null,
   } = {}) {
     const counts = {
       habitual: (postures?.habitual || []).length,
@@ -1232,6 +1245,7 @@ export class VoiceAnalyzer {
       calibratedAt: at || new Date().toISOString(),
       postureSamples: counts,
       phraseAbsolute,
+      vowelPatterns,
     });
     if (!this.applyResonanceProfile(profile)) return { ok: false, reason: 'apply-failed', counts };
     return { ok: true, profile, span, counts };
@@ -3007,7 +3021,7 @@ export class VoiceAnalyzer {
       this.formantPattern.slice(0, VOWEL_TEMPLATE_FORMANTS), undefined, VOWEL_TEMPLATE_FORMANTS);
     this.formantPatternNormalized = pattern.residuals;
     this.formantPatternScaleFactor = pattern.scaleFactor;
-    const vc = classifyVowel(pattern.residuals, { preNormalized: true });
+    const vc = classifyVowel(pattern.residuals, { preNormalized: true, templates: this.vowelTemplates });
 
     // ρ. Phase 2 measured that /ɝ/ is the most isolated vowel in the set along this dimension
     // and refused to read it, because ρ is also what a pooling-window mismatch moves and Phase 2
@@ -3272,15 +3286,64 @@ export class VoiceAnalyzer {
     const segs = Array.isArray(segments) && segments.length && Array.isArray(segments[0])
       ? segments : [segments];
     if (!segs.length) return null;
-    const saved = this.timeDomainData;
     const perVowel = [];
     for (const seg of segs) {
-      if (!Array.isArray(seg) || !seg.length) continue;
-      // Same continuity + ageing discipline the ceiling search and the live path use, so the
-      // formants this reads are the formants the app would have read.
+      const deltas = [];
+      for (const accepted of this._replayValidFormants(seg)) {
+        const fit = fitFormantScale(accepted);
+        if (fit.deltaF > 0) deltas.push(fit.deltaF);
+      }
+      if (deltas.length < minFramesPerVowel) continue;
+      deltas.sort((a, b) => a - b);
+      perVowel.push(resonanceAbsoluteV2(deltas[Math.floor(deltas.length / 2)]));
+    }
+    if (perVowel.length < minVowels) return null;
+    const excursion = Math.max(...perVowel) - Math.min(...perVowel);
+    return { excursion, perVowel, vowels: perVowel.length };
+  }
+
+  // Each held vowel's own formant PATTERN, in the classifier's scale-invariant frame (r′, the
+  // same normalisation the live path applies before classifyVowel), from the same replay of the
+  // same holds. `vowels[i]` names `segments[i]`. Returns { [vowel]: [r′₁, r′₂, r′₃] }, each the
+  // per-dimension median over the frames the app would have believed that had F1–F3 all present
+  // (two classifier dimensions need three formants), and leaves out a vowel with too few.
+  //
+  // The /æ/ entry is what adaptVowelTemplates moves the user's /æ/ template toward. The others
+  // are stored with the profile so a later change can use them without asking for new holds.
+  measureVowelSetPatterns(segments, vowels, { minFramesPerVowel = 6 } = {}) {
+    const out = {};
+    if (!Array.isArray(segments) || !Array.isArray(vowels)) return out;
+    segments.forEach((seg, i) => {
+      const v = vowels[i];
+      if (!v) return;
+      const dims = [[], [], []];
+      for (const accepted of this._replayValidFormants(seg)) {
+        if (![0, 1, 2].every((k) => accepted[k] > 0)) continue;
+        const fit = fitFormantScale(accepted);
+        if (!(fit.deltaF > 0)) continue;
+        const rn = normalizeResidualScale(
+          formantPatternResiduals(accepted, fit.deltaF).slice(0, VOWEL_TEMPLATE_FORMANTS),
+          undefined, VOWEL_TEMPLATE_FORMANTS).residuals;
+        if (rn.length < 3 || rn.some((x) => !(x > 0))) continue;
+        for (let k = 0; k < 3; k++) dims[k].push(rn[k]);
+      }
+      if (dims[0].length < minFramesPerVowel) return;
+      out[v] = dims.map((xs) => xs.sort((a, b) => a - b)[Math.floor(xs.length / 2)]);
+    });
+    return out;
+  }
+
+  // Replay one held segment through the live LPC path, with the same continuity and ageing
+  // discipline the ceiling search and the live path use, so the formants it yields are the
+  // formants the app would have read. Yields each believed frame's accepted [F1..F4]; a frame the
+  // validity gates reject is not a quieter vote, it is no vote — the rule the displayed value
+  // follows. MUST RUN AFTER calibrateLpcCeiling (see measureVowelSetExcursion).
+  * _replayValidFormants(seg) {
+    if (!Array.isArray(seg) || !seg.length) return;
+    const saved = this.timeDomainData;
+    try {
       const ref = [0, 0, 0, 0];
       const refAge = [Infinity, Infinity, Infinity, Infinity];
-      const deltas = [];
       for (const frame of seg) {
         this.timeDomainData = frame;
         const r = this._resonanceLPC({ ceilingHz: this.lpcCeilingHz || LPC_DEFAULT_CEILING_HZ });
@@ -3297,20 +3360,14 @@ export class VoiceAnalyzer {
         for (let i = 0; i < 4; i++) {
           if (++refAge[i] > FORMANT_STALE_FRAMES) ref[i] = 0;
         }
-        // Only frames the app would have believed. A rejected frame is not a quieter vote here,
-        // it is no vote — the same rule the displayed value follows.
         if (!v.valid) continue;
-        const fit = fitFormantScale(v.accepted);
-        if (fit.deltaF > 0) deltas.push(fit.deltaF);
+        // Restore the caller's buffer before handing control back, in case the consumer reads it.
+        this.timeDomainData = saved;
+        yield v.accepted;
       }
-      if (deltas.length < minFramesPerVowel) continue;
-      deltas.sort((a, b) => a - b);
-      perVowel.push(resonanceAbsoluteV2(deltas[Math.floor(deltas.length / 2)]));
+    } finally {
+      this.timeDomainData = saved;
     }
-    this.timeDomainData = saved;
-    if (perVowel.length < minVowels) return null;
-    const excursion = Math.max(...perVowel) - Math.min(...perVowel);
-    return { excursion, perVowel, vowels: perVowel.length };
   }
 
   // The low-rate background re-check §5 asks for. One alternate ceiling, visited round-robin,

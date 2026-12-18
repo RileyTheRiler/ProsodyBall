@@ -226,6 +226,12 @@ function scriptedAnalyzer({ absoluteByPosture = [0.50, 0.62, 0.40], windowSize =
       events.push({ kind: 'excursion', segments: segments.map((s) => s.length) });
       return vowelExcursion == null ? null : { excursion: vowelExcursion, perVowel: [], vowels: 5 };
     },
+    // Each hold's own pattern, named by the prompt it answered: the user's /æ/ is what moves
+    // their /æ/ template (adaptVowelTemplates), so the label has to survive dropped segments.
+    measureVowelSetPatterns(segments, vowels) {
+      events.push({ kind: 'patterns', segments: segments.map((s) => s.length), vowels: vowels.slice() });
+      return Object.fromEntries(vowels.map((v) => [v, [1.1, 1.2, 0.98]]));
+    },
     beginPosture() { postureIdx++; framesInPosture = 0; },
     applyVowelSetCalibration(args) {
       events.push({ kind: 'apply', args });
@@ -279,7 +285,7 @@ test('the postures are measured AFTER the ceiling is applied, and only the two e
   await run;
 
   const order = analyzer.events.map((e) => e.kind);
-  assert.deepEqual(order, ['ceiling', 'excursion', 'apply'], 'the ceiling must be chosen before the span is built');
+  assert.deepEqual(order, ['ceiling', 'excursion', 'patterns', 'apply'], 'the ceiling must be chosen before the span is built');
   const applied = analyzer.events.find((e) => e.kind === 'apply').args;
   assert.equal(applied.ceilingHz, 5000, 'the chosen ceiling must be handed to the profile');
   // Every posture collected readings, which is only possible if they ran after the ceiling was
@@ -360,6 +366,13 @@ test('the measured across-vowel excursion reaches applyVowelSetCalibration', asy
   // Measured AFTER the ceiling: measuring on a ceiling about to change measures the wrong analysis.
   const order = analyzer.events.map((e) => e.kind).filter((k) => k === 'ceiling' || k === 'excursion');
   assert.deepEqual(order, ['ceiling', 'excursion']);
+  // The same holds' patterns, measured after the ceiling, each named by its prompt, reach the
+  // profile.
+  const patterns = analyzer.events.find((e) => e.kind === 'patterns');
+  assert.ok(patterns, 'measureVowelSetPatterns was never called');
+  assert.deepEqual(patterns.vowels, ['ə', 'i', 'u', 'æ', 'ɑ']);
+  assert.ok(analyzer.events.indexOf(patterns) > analyzer.events.findIndex((e) => e.kind === 'ceiling'));
+  assert.deepEqual(Object.keys(apply.args.vowelPatterns), ['ə', 'i', 'u', 'æ', 'ɑ']);
 });
 
 test('an analyzer without the excursion method still calibrates, and takes the published allowance', async () => {
