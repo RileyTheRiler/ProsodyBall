@@ -125,7 +125,7 @@ async function runSpeakers(speakers, bySp) {
         if (ui < 0) continue;
         const rn = a.formantPatternNormalized || [];
         // [window centre s, voiced, r′1, r′2, r′3, vowelId, abstain reason, rhotic, homogeneous window]
-        frames.push([+((i + W / 2) / SR).toFixed(4), a.lastPitch > 0 && a.pitchConfidence > 0.4 && a.vowelLikelihood > 0.25 ? 1 : 0,
+        frames.push([+((i + W / 2) / SR).toFixed(4), a.resonanceVoiced ? 1 : 0,
           r4(rn[0]), r4(rn[1]), r4(rn[2]), a.vowelId || null, a.vowelAbstainReason || null, a.rhoticFrame ? 1 : 0, a.windowIsHomogeneous ? 1 : 0]);
       }
       if (ui >= 0) out.push({ id, sp, frames });

@@ -74,7 +74,7 @@ export async function measure(method = 'lpc') {
     // "Estimator frame" = a frame the resonance stage actually ran on (voiced, vowel-like).
     // Yield is reported against these, not against every frame of the file, because silence
     // is not a missed formant.
-    const ran = a.lastPitch > 0 && a.pitchConfidence > 0.4 && a.vowelLikelihood > 0.25;
+    const ran = a.resonanceVoiced;
     if (!ran) continue;
     estimatorFrames++;
     if (a._f1Age === 0) yieldCount.f1++;

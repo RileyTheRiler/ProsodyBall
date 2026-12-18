@@ -35,7 +35,7 @@ function drive(a, clips, onFrame) {
     for (let i = 0; i + WINDOW <= signal.length; i += HOP) {
       a.audioCtx._currentChunk = signal.subarray(i, i + WINDOW);
       a.update(DT);
-      if (a.lastPitch > 0 && a.pitchConfidence > 0.4 && a.vowelLikelihood > 0.25) onFrame(label, a);
+      if (a.resonanceVoiced) onFrame(label, a);
     }
   }
 }

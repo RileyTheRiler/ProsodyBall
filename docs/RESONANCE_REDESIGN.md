@@ -1735,6 +1735,34 @@ nuclei. No segment-length gate brings it above 66.3%. Even with the aligned boun
 only 1.3 points, and blurring them to r = 0.7 already falls below shipped. Most of its changes
 are lax → tense, as on the Rainbow Passage, and most of those are wrong.
 
+#### Phase 5 follow-up: the resonance stage's voicing check follows the LPC window (December 18, 2026)
+
+Displayed pitch (YIN) reads only the newest ~43 ms of the 4096-sample buffer, but the LPC that
+feeds the v2 stream reads the whole 93 ms window, whose centre is ~25 ms older. So in connected
+speech a frame was let into the resonance stage, or kept out, by audio its formants do not
+describe. `VoiceAnalyzer._resonanceVoicing()` now runs the same YIN, level floor and speech gate
+on the 43 ms centred on the window's centre, and only the canonical/v2 stream (the one the app
+shows) is gated on it, through `resonanceVoiced`. The legacy v1 path keeps its gate on displayed
+pitch, so its golden vectors are unchanged; displayed pitch itself is unchanged (centring it
+fails `tools/pitch-accuracy.mjs` latency).
+
+Regression check: `resonance-voicing-alignment.test.mjs` alternates synthetic vowels with
+fricatives. On the old gate the stage ran on 90% of frames centred inside a vowel (72 of 80);
+it now runs on all 80 and on none of the 54 centred on a fricative. The test requires ≥95%.
+
+| measure | before | after |
+|---|---|---|
+| LibriSpeech, stressed content-word vowels named correctly | 26.2% | 28.0% |
+| LibriSpeech, all words | 23.8% | 25.4% |
+| Hillenbrand tokens (default / calibrated ceiling) | 61.4 / 64.0% | 61.9 / 64.6% |
+| Hillenbrand frames (default / calibrated) | 52.1 / 54.7% | 52.5 / 54.7% |
+| Hillenbrand shown scale, p90 \|error\| (default / calibrated) | 4.4 / 4.5% | 5.0 / 5.2% |
+| Hillenbrand shown scale, median \|error\| | 1.6 / 1.4% | 1.5 / 1.4% |
+| Rainbow Passage displayed mean | 0.4667 | 0.4761 |
+
+The cost is the tail of the shown scale on isolated vowels: more frames at vowel onsets and
+offsets now reach the scale pool.
+
 ### Phase 6 — Port alignment — **C++ LANDED; Kotlin still open**
 
 - **C++ extended from ΔF-only to the scale/pattern split.** `voxFitFormantScale`,

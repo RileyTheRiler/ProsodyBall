@@ -72,7 +72,7 @@ export async function livePath({ f0, assignment, seconds = 1.2 } = {}) {
         a.audioCtx._currentChunk = sig.subarray(i, i + WINDOW);
         a.update(DT);
         if (pass === 0) continue;
-        if (!(a.lastPitch > 0 && a.pitchConfidence > 0.4 && a.vowelLikelihood > 0.25)) continue;
+        if (!a.resonanceVoiced) continue;
         const got = a.vowelId;
         const bucket = got == null ? 'abstain' : got === v ? 'correct' : 'wrong';
         perVowel[v][bucket]++;
@@ -167,7 +167,7 @@ export async function passageCost() {
     for (let i = 0; i + WINDOW <= audio.length; i += HOP_FIX) {
       a.audioCtx._currentChunk = audio.subarray(i, i + WINDOW);
       a.update(dt);
-      if (!(a.lastPitch > 0 && a.pitchConfidence > 0.4 && a.vowelLikelihood > 0.25)) continue;
+      if (!a.resonanceVoiced) continue;
       speech++;
       if (a.vowelId) vowels++;
       if (a.vowelId === 'ɝ') rhoticFrames++;

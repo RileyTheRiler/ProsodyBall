@@ -94,6 +94,9 @@ const SYLLABLE_IMPULSE_DECAY = 0.88;     // Per-frame decay of syllable impulse
 // ages a formant out — only an estimator that keeps failing to find one does. ~12 frames is
 // 0.2 s of continuous phonation at the rAF frame rate.
 const FORMANT_STALE_FRAMES = 12;
+// Half the span YIN reads (20 ms of signal + the 50 Hz lag = ~43 ms), so the resonance stage's
+// voicing check is centred on the LPC window's centre. See VoiceAnalyzer._resonanceVoicing.
+const RESONANCE_VOICING_HALF_SPAN_S = 0.0215;
 // Frames a canonical formant may go unmeasured before its tracker restarts from the next
 // measurement instead of gliding to it. Below the stale bound on purpose: a pause too short to
 // clear the reading (~67 ms and up) is still long enough for the next vowel to be a different
@@ -257,6 +260,7 @@ export class VoiceAnalyzer {
     this.smoothPitchHz = 160; // smoothed Hz for color mapping
     this.inputRms = 0; // RMS of the latest analysis window (absolute, not normalized)
     this._pitchWorkspace = {};
+    this._resonanceVoicingWorkspace = {};
     this.pitchConfidence = 0;  // 0=unreliable, 1=very confident (from YIN CMND)
     this.capture = null;
     this.captureStats = null;
@@ -273,6 +277,7 @@ export class VoiceAnalyzer {
     this.smoothF3 = 2700;       // smoothed F3 estimate (Hz) — secondary resonance cue
     this.formantConfidence = 0;  // how reliable current F1/F2/F3 estimates are
     this.vowelLikelihood = 0;   // 0=not vowel-like, 1=strong vowel formants
+    this.resonanceVoiced = false; // this frame passed the resonance stage's voicing check
     // Steady-state targeting: weight live frames by how "held" they are so vowel targets
     // dominate the estimate over onset/offset/coarticulation frames (see steadyStateWeight).
     this.formantSteadiness = 1;  // smoothed steady-state weight [floor..1] for the live score
@@ -806,6 +811,7 @@ export class VoiceAnalyzer {
     this.smoothF3 = 2700;
     this.formantConfidence = 0;
     this.vowelLikelihood = 0;
+    this.resonanceVoiced = false;
     this.formantSteadiness = 1;
     this._prevResF1 = 0;
     this._prevResF2 = 0;
@@ -1416,6 +1422,35 @@ export class VoiceAnalyzer {
     return result.hz;
   }
 
+  // Voicing for the RESONANCE stage, judged on the same stretch of audio the formants describe.
+  //
+  // YIN reads only the newest ~43 ms of the 4096-sample buffer (20 ms of signal plus a 50 Hz
+  // lag), so detectPitch() answers "is the last 43 ms voiced?". The LPC reads the whole 93 ms
+  // window, centred ~25 ms earlier. In connected speech that mismatch matters: a frame whose
+  // formants describe the middle of a vowel was judged voiced or not by the consonant after it,
+  // and a frame whose newest audio had reached the vowel was analysed while the LPC window still
+  // sat on the consonant before it. Measured on LibriSpeech dev-clean
+  // (tools/connected-speech-benchmark.mjs), judging voicing on the window's centre names 28.0%
+  // of stressed content-word vowels instead of 26.2%; Hillenbrand's isolated vowels go 61.4 ->
+  // 61.9% of tokens. Displayed pitch keeps detectPitch(): centring that would add ~25 ms of
+  // latency (tools/pitch-accuracy.mjs). Only the canonical/v2 stream uses this check; the
+  // legacy v1 path keeps its gate on displayed pitch so its golden vectors stay valid.
+  //
+  // Same estimator, same level floor and the same speech gate as detectPitch(); only the audio
+  // differs. Returns { hz, confidence }.
+  _resonanceVoicing() {
+    const td = this.timeDomainData;
+    const sr = this.audioCtx.sampleRate;
+    const end = Math.min(td.length, (td.length >> 1) + Math.round(RESONANCE_VOICING_HALF_SPAN_S * sr));
+    const result = estimatePitchYin(td.subarray(0, end), {
+      sampleRate: sr,
+      minRms: this.isCalibrated ? Math.max(this.pitchRoomFloor * 1.5, this.noiseFloor * 0.8) : 0.015,
+      workspace: this._resonanceVoicingWorkspace,
+    });
+    if (!this.isSpeechFrame) return { hz: 0, confidence: 0 };
+    return { hz: result.hz, confidence: result.confidence };
+  }
+
   update(dt) {
     if (!this.isActive || !this.analyser || this.capture || this.waitingForRoomCheck) return;
     this.analyser.getFloatTimeDomainData(this.timeDomainData);
@@ -1427,6 +1462,7 @@ export class VoiceAnalyzer {
     this.pitchBeforeSpeechGate = this.confidenceBeforeSpeechGate = 0;
     this.lastPitch = this.pitchConfidence = this.frameConfidence = 0;
     this.isSpeechFrame = false;
+    this.resonanceVoiced = false;
     this.metrics.energy = 0;
     this._currentPhonationStart = -1;
     this._decayCanonicalStream();
@@ -1823,7 +1859,21 @@ export class VoiceAnalyzer {
 
     // --- Stage 2: Resonance estimation (method-selectable) ---
     // Only run during confident voiced vowels
-    if (pitch > 0 && this.pitchConfidence > 0.4 && this.vowelLikelihood > 0.25) {
+    // Voicing is judged on the centre of the analysis window (see _resonanceVoicing), not on
+    // the newest 43 ms that displayed pitch reads. The vowel-likelihood test is cheap, so it
+    // goes first and the second YIN pass runs only on frames that could qualify.
+    //
+    // The legacy v1 path (smoothResonance and its estimators) keeps its own gate on displayed
+    // pitch, unchanged: v1 is displayed nowhere, its golden vectors pin it, and moving it would
+    // rebaseline them for nothing. Only the canonical/v2 stream, which the app does show, moves
+    // to the centred check.
+    const v1Voiced = pitch > 0 && this.pitchConfidence > 0.4 && this.vowelLikelihood > 0.25;
+    const resVoicing = this.vowelLikelihood > 0.25 ? this._resonanceVoicing() : { hz: 0, confidence: 0 };
+    this.resonanceVoiced = resVoicing.hz > 0 && resVoicing.confidence > 0.4;
+    // The F0 v2 is given: displayed pitch when there is one (it has been through octave
+    // correction), else the centred estimate.
+    const resPitch = pitch > 0 ? pitch : resVoicing.hz;
+    if (v1Voiced || this.resonanceVoiced) {
       if (!this.capture) this.analyserFormant.getFloatFrequencyData(this.formantFreqData);
       if (this.isCalibrated && this.noiseSpectralProfile) {
         // Both analysers use fftSize=4096 so bins match exactly. Reuse this frame's
@@ -1859,61 +1909,7 @@ export class VoiceAnalyzer {
       this._resFrameSeq++;
       const canonical = this._lpcAtCeiling(this.lpcCeilingHz || LPC_DEFAULT_CEILING_HZ);
 
-      // In 'auto', resolve the estimator from the (slow-moving) smoothed SNR so the live
-      // number leans on whichever method degrades least in the current noise; otherwise honour
-      // the explicit selection. activeResonanceMethod feeds methodTrust + the UI/metrics.
-      const effectiveMethod = this.resonanceMethod === 'auto'
-        // Pass the incumbent so the ladder has hysteresis: an SNR parked on a tier edge would
-        // otherwise swap estimators every frame, and each swap steps the reported resonance.
-        ? selectResonanceMethod(this.snrDbSmoothed, { current: this.activeResonanceMethod })
-        : this.resonanceMethod;
-      this.activeResonanceMethod = effectiveMethod;
-
-      switch (effectiveMethod) {
-        case 'harmonic':
-          ({ f1: f1Candidate, f2: f2Candidate, f3: f3Candidate, confidence: conf } =
-            this._resonanceHarmonicEnvelope(pitch));
-          break;
-        case 'cepstral':
-          ({ f1: f1Candidate, f2: f2Candidate, f3: f3Candidate, confidence: conf } =
-            this._resonanceCepstral(pitch));
-          break;
-        case 'lpc':
-          // f4 defaults to 0 in the destructure: only the LPC path can produce one, and the
-          // other three estimators must not be made to look as though they abstained when
-          // they were never asked.
-          //
-          // PHASE 4: the same solve the canonical path just made, at the SAME ceiling.
-          //
-          // Through Phases 1-3 this line read `this._lpcAtCeiling(LPC_DEFAULT_CEILING_HZ)` —
-          // pinned to the published default even for a user whose canonical path had chosen a
-          // different one — because v1 was the displayed number and its output had to stay
-          // byte-identical. That pin is the whole reason a second LPC solve per frame existed
-          // (§5's Phase 3 budget table: 0.994 solves/frame shared, 1.989 when the two ceilings
-          // differed). v1 is no longer displayed, so the pin has nothing left to protect and
-          // the duplicate solve goes with it. Measured after: tools/resonance-budget.mjs.
-          //
-          // v1 stays COMPUTABLE, which is what migration needs: `resonanceScoreV1` is untouched,
-          // its golden vectors are untouched, and for an uncalibrated user — every fixture and
-          // every golden test — the two ceilings are the same number, so this is the same call
-          // it always was.
-          ({ f1: f1Candidate, f2: f2Candidate, f3: f3Candidate, f4: f4Candidate = 0, confidence: conf } =
-            canonical);
-          break;
-        case 'centroid':
-          ({ f1: f1Candidate, f2: f2Candidate, f3: f3Candidate, confidence: conf } =
-            this._resonanceCentroid());
-          break;
-        default:
-          ({ f1: f1Candidate, f2: f2Candidate, f3: f3Candidate, confidence: conf } =
-            this._resonanceHarmonicEnvelope(pitch));
-      }
-
-      // --- Steady-state weighting (vowel-target targeting) ---
-      // Reuse existing primitives — recent pitch trajectory + this method's raw F1/F2 — to
-      // gauge how "held" this frame is. Onset/offset/glide frames score low; held vowels score
-      // high. The weight modulates how hard a frame may move the live estimate (below), so the
-      // resonance number leans on clinician-measurable steady frames without any separate mode.
+      // Shared by v1's steadiness weight and v2's scale pool; reads only the pitch history.
       let pitchDevSt = 0;
       const ph = this.pitchHistory;
       if (ph.length >= 3) {
@@ -1930,177 +1926,241 @@ export class VoiceAnalyzer {
           pitchDevSt = Math.sqrt(sq / n);
         }
       }
-      let formantRelDelta = 0;
-      if (this._prevResF1 > 0 && this._prevResF2 > 0 && f1Candidate > 0 && f2Candidate > 0) {
-        formantRelDelta = Math.abs(f1Candidate - this._prevResF1) / this._prevResF1
-                        + Math.abs(f2Candidate - this._prevResF2) / this._prevResF2;
-      }
-      if (f1Candidate > 0) this._prevResF1 = f1Candidate;
-      if (f2Candidate > 0) this._prevResF2 = f2Candidate;
-      const steadiness = steadyStateWeight({ pitchSemitoneDev: pitchDevSt, formantRelDelta });
-      this.formantSteadiness += (steadiness - this.formantSteadiness) * 0.3;
-      this.metrics.resSteadiness = this.formantSteadiness;
-      this.metrics.resMethod = effectiveMethod;
 
-      // --- Kalman-Filtered Formant Continuity ---
-      // Replaces simple EMA/jump-penalty with a 1D constant-velocity model.
-      // During pitch slides, velocity tracks the true formant trajectory
-      // and rejects harmonic-locked outliers.
+      if (v1Voiced) {
+
+        // In 'auto', resolve the estimator from the (slow-moving) smoothed SNR so the live
+        // number leans on whichever method degrades least in the current noise; otherwise honour
+        // the explicit selection. activeResonanceMethod feeds methodTrust + the UI/metrics.
+        const effectiveMethod = this.resonanceMethod === 'auto'
+          // Pass the incumbent so the ladder has hysteresis: an SNR parked on a tier edge would
+          // otherwise swap estimators every frame, and each swap steps the reported resonance.
+          ? selectResonanceMethod(this.snrDbSmoothed, { current: this.activeResonanceMethod })
+          : this.resonanceMethod;
+        this.activeResonanceMethod = effectiveMethod;
+
+        switch (effectiveMethod) {
+          case 'harmonic':
+            ({ f1: f1Candidate, f2: f2Candidate, f3: f3Candidate, confidence: conf } =
+              this._resonanceHarmonicEnvelope(pitch));
+            break;
+          case 'cepstral':
+            ({ f1: f1Candidate, f2: f2Candidate, f3: f3Candidate, confidence: conf } =
+              this._resonanceCepstral(pitch));
+            break;
+          case 'lpc':
+            // f4 defaults to 0 in the destructure: only the LPC path can produce one, and the
+            // other three estimators must not be made to look as though they abstained when
+            // they were never asked.
+            //
+            // PHASE 4: the same solve the canonical path just made, at the SAME ceiling.
+            //
+            // Through Phases 1-3 this line read `this._lpcAtCeiling(LPC_DEFAULT_CEILING_HZ)` —
+            // pinned to the published default even for a user whose canonical path had chosen a
+            // different one — because v1 was the displayed number and its output had to stay
+            // byte-identical. That pin is the whole reason a second LPC solve per frame existed
+            // (§5's Phase 3 budget table: 0.994 solves/frame shared, 1.989 when the two ceilings
+            // differed). v1 is no longer displayed, so the pin has nothing left to protect and
+            // the duplicate solve goes with it. Measured after: tools/resonance-budget.mjs.
+            //
+            // v1 stays COMPUTABLE, which is what migration needs: `resonanceScoreV1` is untouched,
+            // its golden vectors are untouched, and for an uncalibrated user — every fixture and
+            // every golden test — the two ceilings are the same number, so this is the same call
+            // it always was.
+            ({ f1: f1Candidate, f2: f2Candidate, f3: f3Candidate, f4: f4Candidate = 0, confidence: conf } =
+              canonical);
+            break;
+          case 'centroid':
+            ({ f1: f1Candidate, f2: f2Candidate, f3: f3Candidate, confidence: conf } =
+              this._resonanceCentroid());
+            break;
+          default:
+            ({ f1: f1Candidate, f2: f2Candidate, f3: f3Candidate, confidence: conf } =
+              this._resonanceHarmonicEnvelope(pitch));
+        }
+
+        // --- Steady-state weighting (vowel-target targeting) ---
+        // Reuse existing primitives — recent pitch trajectory + this method's raw F1/F2 — to
+        // gauge how "held" this frame is. Onset/offset/glide frames score low; held vowels score
+        // high. The weight modulates how hard a frame may move the live estimate (below), so the
+        // resonance number leans on clinician-measurable steady frames without any separate mode.
+        let formantRelDelta = 0;
+        if (this._prevResF1 > 0 && this._prevResF2 > 0 && f1Candidate > 0 && f2Candidate > 0) {
+          formantRelDelta = Math.abs(f1Candidate - this._prevResF1) / this._prevResF1
+                          + Math.abs(f2Candidate - this._prevResF2) / this._prevResF2;
+        }
+        if (f1Candidate > 0) this._prevResF1 = f1Candidate;
+        if (f2Candidate > 0) this._prevResF2 = f2Candidate;
+        const steadiness = steadyStateWeight({ pitchSemitoneDev: pitchDevSt, formantRelDelta });
+        this.formantSteadiness += (steadiness - this.formantSteadiness) * 0.3;
+        this.metrics.resSteadiness = this.formantSteadiness;
+        this.metrics.resMethod = effectiveMethod;
+
+        // --- Kalman-Filtered Formant Continuity ---
+        // Replaces simple EMA/jump-penalty with a 1D constant-velocity model.
+        // During pitch slides, velocity tracks the true formant trajectory
+        // and rejects harmonic-locked outliers.
       
-      const methodTrust = RESONANCE_METHOD_TRUST[effectiveMethod] || RESONANCE_METHOD_TRUST.harmonic;
+        const methodTrust = RESONANCE_METHOD_TRUST[effectiveMethod] || RESONANCE_METHOD_TRUST.harmonic;
 
-      // Adaptive measurement noise: low confidence = large R (trust prediction more).
-      // Steady-state weight folds in here too so jumpy transition frames inflate R (and are
-      // pulled toward the prediction) while held-vowel frames are trusted at face value.
-      const R_base = 2500; // Hz^2 base measurement noise
-      const R_scale = Math.max(0.1, conf * methodTrust * this.formantSteadiness);
-      const R = R_base / (R_scale * R_scale);
+        // Adaptive measurement noise: low confidence = large R (trust prediction more).
+        // Steady-state weight folds in here too so jumpy transition frames inflate R (and are
+        // pulled toward the prediction) while held-vowel frames are trusted at face value.
+        const R_base = 2500; // Hz^2 base measurement noise
+        const R_scale = Math.max(0.1, conf * methodTrust * this.formantSteadiness);
+        const R = R_base / (R_scale * R_scale);
 
-      // Age every formant this estimator frame, then reset the ones it actually measured. A
-      // formant the estimator keeps missing goes stale and stops contributing to ΔF.
-      this._f1Age++; this._f2Age++; this._f3Age++; this._f4Age++;
-      if (f1Candidate > 0) { this.smoothF1 = this._kalmanUpdate(this._kalmanF1, f1Candidate, R); this._f1Age = 0; }
-      if (f2Candidate > 0) { this.smoothF2 = this._kalmanUpdate(this._kalmanF2, f2Candidate, R); this._f2Age = 0; }
-      if (f3Candidate > 0) { this.smoothF3 = this._kalmanUpdate(this._kalmanF3, f3Candidate, R); this._f3Age = 0; }
-      // F4 gets the same continuity treatment as F1-F3 and nothing more. It is tracked in its
-      // own filter so a missed F4 coasts rather than snapping, but it is never defaulted: if
-      // no estimator has ever produced one, smoothF4 stays 0 and the scale fit runs on F1-F3.
-      if (f4Candidate > 0) { this.smoothF4 = this._kalmanUpdate(this._kalmanF4, f4Candidate, R); this._f4Age = 0; }
-      this.formantConfidence += (conf - this.formantConfidence) * 0.15;
+        // Age every formant this estimator frame, then reset the ones it actually measured. A
+        // formant the estimator keeps missing goes stale and stops contributing to ΔF.
+        this._f1Age++; this._f2Age++; this._f3Age++; this._f4Age++;
+        if (f1Candidate > 0) { this.smoothF1 = this._kalmanUpdate(this._kalmanF1, f1Candidate, R); this._f1Age = 0; }
+        if (f2Candidate > 0) { this.smoothF2 = this._kalmanUpdate(this._kalmanF2, f2Candidate, R); this._f2Age = 0; }
+        if (f3Candidate > 0) { this.smoothF3 = this._kalmanUpdate(this._kalmanF3, f3Candidate, R); this._f3Age = 0; }
+        // F4 gets the same continuity treatment as F1-F3 and nothing more. It is tracked in its
+        // own filter so a missed F4 coasts rather than snapping, but it is never defaulted: if
+        // no estimator has ever produced one, smoothF4 stays 0 and the scale fit runs on F1-F3.
+        if (f4Candidate > 0) { this.smoothF4 = this._kalmanUpdate(this._kalmanF4, f4Candidate, R); this._f4Age = 0; }
+        this.formantConfidence += (conf - this.formantConfidence) * 0.15;
 
-      // --- Formant dispersion (ΔF) -> apparent vocal-tract length gender cue ---
-      // Computed BEFORE the resonance score, not after: ΔF is the score's largest single term,
-      // and updating it afterwards meant every frame's resonance was built on the previous
-      // frame's tract-length estimate (and, on the first voiced frame of a session, on 0).
-      //
-      // Stale formants are withheld rather than passed in frozen — the fit then falls back to
-      // the F1/F2 pair, which is a real (if noisier) measurement, instead of a value the mic
-      // never produced. fitQuality reports how well the surviving formants actually lie on a
-      // uniform-tube series; a frame that fits no tube gets its ΔF down-weighted below.
-      const dispFit = fitFormantDispersion([
-        this._f1Age <= FORMANT_STALE_FRAMES ? this.smoothF1 : 0,
-        this._f2Age <= FORMANT_STALE_FRAMES ? this.smoothF2 : 0,
-        this._f3Age <= FORMANT_STALE_FRAMES ? this.smoothF3 : 0,
-      ]);
-      this.dispersionFitQuality = dispFit.fitQuality;
-      this.dispersionFormantsUsed = dispFit.n;
-      if (dispFit.deltaF > 0) {
-        // Goodness-of-fit joins confidence and steadiness in the EMA step, so a frame whose
-        // formants don't describe a plausible tract nudges ΔF instead of moving it.
-        const dispRate = (0.05 + conf * 0.08) * this.formantSteadiness * (0.25 + 0.75 * dispFit.fitQuality);
-        this.formantDispersionHz = this.formantDispersionHz > 0
-          ? this.formantDispersionHz + (dispFit.deltaF - this.formantDispersionHz) * dispRate
-          // Seed on the first usable fit rather than crawling up from 0. Starting at zero meant
-          // ΔF spent the opening seconds of a session far below any real vocal tract, which
-          // clamped vtlScore — the 55% term — to a constant 0 for that whole stretch.
-          : dispFit.deltaF;
-      }
-
-      // --- Resonance score: aVTL-primary, with F1 and gated F2 ---
-      // Primary: apparent vocal-tract length from formant dispersion (ΔF), fitted across F1–F3,
-      // which is steadier across vowels than raw F2 alone.
-      //
-      // NOT vowel-robust, and this comment used to claim it was. Measured against Peterson &
-      // Barney adult-male means fed as ground truth (no estimator, no noise, no smoothing), one
-      // nominal tract's apparent length ranges 13.8 cm (/i/) to 21.7 cm (/u/) and this score
-      // swings 73 points across the vowel set — while the male→female norm shift moves it 23.
-      // Vowel identity moves the reading about three times more than speaker sex does. Praat's
-      // own documentation says the same independently. Decomposing scale from shape is
-      // docs/RESONANCE_REDESIGN.md Phase 1; nothing here changes it yet.
-      //
-      // Anchors: aVTL 17 cm → score 0 (longer tract, darker), 14 cm → score 1 (shorter tract,
-      // brighter). These are tract-length anchors, not male/female anchors: F0 and formants
-      // overlap substantially between gender groups, and ASHA is explicit that there is no
-      // single acoustic definition of a feminine or masculine voice.
-      const aVTL_cm = this.formantDispersionHz > 0 ? 35000 / (2 * this.formantDispersionHz) : 0;
-      const rp = this.resonanceProfile;
-      let vtlScore, f1Score, f2Score;
-      if (rp.isLearned) {
-        // Personal calibration: each sub-score is normalized against THIS speaker's own
-        // learned span (brighter = wider dispersion, higher F1, higher F2), so 0%/100% mean
-        // their darkest/brightest instead of population anchors. This is what lets a voice
-        // that reads a flat ~65% on the fixed anchors actually travel the full 0–100 range.
-        vtlScore = this.formantDispersionHz > 0
-          ? normalizeAgainstRange(this.formantDispersionHz, rp.dispMin, rp.dispMax)
-          : 0;
-        f1Score = normalizeAgainstRange(this.smoothF1, rp.f1Min, rp.f1Max);
-        f2Score = this.vowelLikelihood > 0.4
-          ? normalizeAgainstRange(this.smoothF2, rp.f2Min, rp.f2Max)
-          : vtlScore;
-      } else {
-        // Fixed-anchor fallback — the pre-calibration behaviour the golden eval asserts on.
-        // Anchors: 17 cm (longer/darker, score 0) → 14 cm (shorter/brighter, score 1). The
-        // arithmetic now lives in resonanceScoreV1() so the d′ benchmark scores Peterson &
-        // Barney means through the function users actually see, not a copy of it; the terms,
-        // the clamp order and the 55/25/20 weights are unchanged.
+        // --- Formant dispersion (ΔF) -> apparent vocal-tract length gender cue ---
+        // Computed BEFORE the resonance score, not after: ΔF is the score's largest single term,
+        // and updating it afterwards meant every frame's resonance was built on the previous
+        // frame's tract-length estimate (and, on the first voiced frame of a session, on 0).
         //
-        // F1 (25%): higher F1 reads brighter/more open. It is also one of the two formants
-        // that *define the vowel*, so much of this term's movement is vowel identity rather
-        // than tract configuration — and it has already been counted once inside vtlScore's
-        // ΔF fit. That double count is what §1.4 measures and what v2 below removes.
-        // F2 (20%): only when a vowel-like frame is detected; otherwise it folds into
-        // vtlScore to avoid penalising back vowels (/u/ F2 ≈ 1000 Hz).
-        ({ vtlScore, f1Score, f2Score } = resonanceScoreV1({
-          deltaFHz: this.formantDispersionHz,
-          f1: this.smoothF1,
-          f2: this.smoothF2,
-          vowelLike: this.vowelLikelihood > 0.4,
-        }));
-      }
-      const rawResonance = vtlScore * 0.55 + f1Score * 0.25 + f2Score * 0.20;
-      // Steady-state weight scales the EMA step: held vowels move the score quickly toward
-      // their reading; transition frames only nudge it (floor), so the live number settles on
-      // vowel targets rather than chasing onsets/glides.
-      this.smoothResonance += (rawResonance - this.smoothResonance) * (0.05 + conf * 0.08) * this.formantSteadiness;
+        // Stale formants are withheld rather than passed in frozen — the fit then falls back to
+        // the F1/F2 pair, which is a real (if noisier) measurement, instead of a value the mic
+        // never produced. fitQuality reports how well the surviving formants actually lie on a
+        // uniform-tube series; a frame that fits no tube gets its ΔF down-weighted below.
+        const dispFit = fitFormantDispersion([
+          this._f1Age <= FORMANT_STALE_FRAMES ? this.smoothF1 : 0,
+          this._f2Age <= FORMANT_STALE_FRAMES ? this.smoothF2 : 0,
+          this._f3Age <= FORMANT_STALE_FRAMES ? this.smoothF3 : 0,
+        ]);
+        this.dispersionFitQuality = dispFit.fitQuality;
+        this.dispersionFormantsUsed = dispFit.n;
+        if (dispFit.deltaF > 0) {
+          // Goodness-of-fit joins confidence and steadiness in the EMA step, so a frame whose
+          // formants don't describe a plausible tract nudges ΔF instead of moving it.
+          const dispRate = (0.05 + conf * 0.08) * this.formantSteadiness * (0.25 + 0.75 * dispFit.fitQuality);
+          this.formantDispersionHz = this.formantDispersionHz > 0
+            ? this.formantDispersionHz + (dispFit.deltaF - this.formantDispersionHz) * dispRate
+            // Seed on the first usable fit rather than crawling up from 0. Starting at zero meant
+            // ΔF spent the opening seconds of a session far below any real vocal tract, which
+            // clamped vtlScore — the 55% term — to a constant 0 for that whole stretch.
+            : dispFit.deltaF;
+        }
 
-      // ================= resonanceAbsolute v2 — instrumented only ==================
-      // docs/RESONANCE_REDESIGN.md §5. Computed every frame beside v1 and displayed
-      // nowhere: `smoothResonance` above is still the number the ball, HUD, haptics,
-      // gender score, necklace and bulb read. Nothing below writes to it.
-      //
-      // Phase 3 moved this out of line and off the active estimator. It now runs on the
-      // canonical LPC solve and its own Kalman filters, so nothing in it can be moved by
-      // which estimator the room's noise selected — see _updateResonanceV2.
-      this._updateResonanceV2(canonical, pitch, pitchDevSt, dt);
+        // --- Resonance score: aVTL-primary, with F1 and gated F2 ---
+        // Primary: apparent vocal-tract length from formant dispersion (ΔF), fitted across F1–F3,
+        // which is steadier across vowels than raw F2 alone.
+        //
+        // NOT vowel-robust, and this comment used to claim it was. Measured against Peterson &
+        // Barney adult-male means fed as ground truth (no estimator, no noise, no smoothing), one
+        // nominal tract's apparent length ranges 13.8 cm (/i/) to 21.7 cm (/u/) and this score
+        // swings 73 points across the vowel set — while the male→female norm shift moves it 23.
+        // Vowel identity moves the reading about three times more than speaker sex does. Praat's
+        // own documentation says the same independently. Decomposing scale from shape is
+        // docs/RESONANCE_REDESIGN.md Phase 1; nothing here changes it yet.
+        //
+        // Anchors: aVTL 17 cm → score 0 (longer tract, darker), 14 cm → score 1 (shorter tract,
+        // brighter). These are tract-length anchors, not male/female anchors: F0 and formants
+        // overlap substantially between gender groups, and ASHA is explicit that there is no
+        // single acoustic definition of a feminine or masculine voice.
+        const aVTL_cm = this.formantDispersionHz > 0 ? 35000 / (2 * this.formantDispersionHz) : 0;
+        const rp = this.resonanceProfile;
+        let vtlScore, f1Score, f2Score;
+        if (rp.isLearned) {
+          // Personal calibration: each sub-score is normalized against THIS speaker's own
+          // learned span (brighter = wider dispersion, higher F1, higher F2), so 0%/100% mean
+          // their darkest/brightest instead of population anchors. This is what lets a voice
+          // that reads a flat ~65% on the fixed anchors actually travel the full 0–100 range.
+          vtlScore = this.formantDispersionHz > 0
+            ? normalizeAgainstRange(this.formantDispersionHz, rp.dispMin, rp.dispMax)
+            : 0;
+          f1Score = normalizeAgainstRange(this.smoothF1, rp.f1Min, rp.f1Max);
+          f2Score = this.vowelLikelihood > 0.4
+            ? normalizeAgainstRange(this.smoothF2, rp.f2Min, rp.f2Max)
+            : vtlScore;
+        } else {
+          // Fixed-anchor fallback — the pre-calibration behaviour the golden eval asserts on.
+          // Anchors: 17 cm (longer/darker, score 0) → 14 cm (shorter/brighter, score 1). The
+          // arithmetic now lives in resonanceScoreV1() so the d′ benchmark scores Peterson &
+          // Barney means through the function users actually see, not a copy of it; the terms,
+          // the clamp order and the 55/25/20 weights are unchanged.
+          //
+          // F1 (25%): higher F1 reads brighter/more open. It is also one of the two formants
+          // that *define the vowel*, so much of this term's movement is vowel identity rather
+          // than tract configuration — and it has already been counted once inside vtlScore's
+          // ΔF fit. That double count is what §1.4 measures and what v2 below removes.
+          // F2 (20%): only when a vowel-like frame is detected; otherwise it folds into
+          // vtlScore to avoid penalising back vowels (/u/ F2 ≈ 1000 Hz).
+          ({ vtlScore, f1Score, f2Score } = resonanceScoreV1({
+            deltaFHz: this.formantDispersionHz,
+            f1: this.smoothF1,
+            f2: this.smoothF2,
+            vowelLike: this.vowelLikelihood > 0.4,
+          }));
+        }
+        const rawResonance = vtlScore * 0.55 + f1Score * 0.25 + f2Score * 0.20;
+        // Steady-state weight scales the EMA step: held vowels move the score quickly toward
+        // their reading; transition frames only nudge it (floor), so the live number settles on
+        // vowel targets rather than chasing onsets/glides.
+        this.smoothResonance += (rawResonance - this.smoothResonance) * (0.05 + conf * 0.08) * this.formantSteadiness;
+
+        // ================= resonanceAbsolute v2 — instrumented only ==================
+        // docs/RESONANCE_REDESIGN.md §5. Computed every frame beside v1 and displayed
+        // nowhere: `smoothResonance` above is still the number the ball, HUD, haptics,
+        // gender score, necklace and bulb read. Nothing below writes to it.
+        //
+        // Phase 3 moved this out of line and off the active estimator. It now runs on the
+        // canonical LPC solve and its own Kalman filters, so nothing in it can be moved by
+        // which estimator the room's noise selected — see _updateResonanceV2.
+      }
+      if (this.resonanceVoiced) this._updateResonanceV2(canonical, resPitch, pitchDevSt, dt);
       // ============================ end v2 ========================================
 
-      // --- ADAPTIVE RESONANCE RANGE LEARNING ---
-      // Collect F1 / F2 / dispersion from clean, steady, vowel-like frames over the first few
-      // seconds of voicing, then fix the personal 0–100% span from robust percentiles. Mirrors
-      // the pitch/tilt learners; kept off the golden path because a short clip reaches neither
-      // the time nor the sample threshold (so the fixed-anchor branch above still runs there).
-      if (!rp.isLearned && conf > 0.4 && this.formantSteadiness > 0.5 &&
-          this.vowelLikelihood > 0.4 && this.smoothF1 > 0 && this.smoothF2 > 0 && this.formantDispersionHz > 0) {
-        rp.samples.push({ f1: this.smoothF1, f2: this.smoothF2, disp: this.formantDispersionHz });
-        rp.voicedTime += dt;
-        if (rp.voicedTime >= rp.learningDuration || rp.samples.length > 200) {
-          this._learnResonanceRange();
-        }
-      }
+      if (v1Voiced) {
+        const rp = this.resonanceProfile;
 
-      // --- Cepstral Peak Prominence (breathiness) — every Nth frame for cost control ---
-      this._cppFrameCounter = (this._cppFrameCounter + 1) % 6;
-      if (this._cppFrameCounter === 0 && pitch > 0) {
-        // Decimate the log spectrum by 2 to halve the DCT cost. The quefrency of F0
-        // (q0 = sampleRate/F0) is invariant to spectral resolution, so this is safe down
-        // to ~55 Hz as long as the cepstrum is long enough to hold q0.
-        const src = this.frequencyData;
-        const half = src.length >> 1;
-        if (!this._cppSpectrum || this._cppSpectrum.length !== half) {
-          this._cppSpectrum = new Float64Array(half);
+        // --- ADAPTIVE RESONANCE RANGE LEARNING ---
+        // Collect F1 / F2 / dispersion from clean, steady, vowel-like frames over the first few
+        // seconds of voicing, then fix the personal 0–100% span from robust percentiles. Mirrors
+        // the pitch/tilt learners; kept off the golden path because a short clip reaches neither
+        // the time nor the sample threshold (so the fixed-anchor branch above still runs there).
+        if (!rp.isLearned && conf > 0.4 && this.formantSteadiness > 0.5 &&
+            this.vowelLikelihood > 0.4 && this.smoothF1 > 0 && this.smoothF2 > 0 && this.formantDispersionHz > 0) {
+          rp.samples.push({ f1: this.smoothF1, f2: this.smoothF2, disp: this.formantDispersionHz });
+          rp.voicedTime += dt;
+          if (rp.voicedTime >= rp.learningDuration || rp.samples.length > 200) {
+            this._learnResonanceRange();
+          }
         }
-        const dec = this._cppSpectrum;
-        for (let i = 0; i < half; i++) dec[i] = (src[2 * i] + src[2 * i + 1]) * 0.5;
-        const q0 = this.audioCtx.sampleRate / pitch; // quefrency (lag in samples) of F0
-        const maxQ = Math.min(half - 1, Math.ceil(this.audioCtx.sampleRate / 55));
-        const cepstrum = computeCepstrum(dec, maxQ);
-        const rawCpp = computeCPP(cepstrum, q0);
-        if (rawCpp > 0) {
-          this.cppDb += (rawCpp - this.cppDb) * 0.2;
-          this.cppConfidence += (Math.min(1, this.pitchConfidence) - this.cppConfidence) * 0.2;
+
+        // --- Cepstral Peak Prominence (breathiness) — every Nth frame for cost control ---
+        this._cppFrameCounter = (this._cppFrameCounter + 1) % 6;
+        if (this._cppFrameCounter === 0 && pitch > 0) {
+          // Decimate the log spectrum by 2 to halve the DCT cost. The quefrency of F0
+          // (q0 = sampleRate/F0) is invariant to spectral resolution, so this is safe down
+          // to ~55 Hz as long as the cepstrum is long enough to hold q0.
+          const src = this.frequencyData;
+          const half = src.length >> 1;
+          if (!this._cppSpectrum || this._cppSpectrum.length !== half) {
+            this._cppSpectrum = new Float64Array(half);
+          }
+          const dec = this._cppSpectrum;
+          for (let i = 0; i < half; i++) dec[i] = (src[2 * i] + src[2 * i + 1]) * 0.5;
+          const q0 = this.audioCtx.sampleRate / pitch; // quefrency (lag in samples) of F0
+          const maxQ = Math.min(half - 1, Math.ceil(this.audioCtx.sampleRate / 55));
+          const cepstrum = computeCepstrum(dec, maxQ);
+          const rawCpp = computeCPP(cepstrum, q0);
+          if (rawCpp > 0) {
+            this.cppDb += (rawCpp - this.cppDb) * 0.2;
+            this.cppConfidence += (Math.min(1, this.pitchConfidence) - this.cppConfidence) * 0.2;
+          }
         }
       }
-    } else {
+    }
+    if (!v1Voiced) {
       this.cppConfidence *= 0.9;
       // During silence/unvoiced: decay confidence, coast Kalman filters on prediction
       this.formantConfidence *= 0.95;
@@ -2113,6 +2173,8 @@ export class VoiceAnalyzer {
       if (this._kalmanF3 && this._kalmanF3.initialized) {
         this.smoothF3 = this._kalmanUpdate(this._kalmanF3, this.smoothF3, 1e6);
       }
+    }
+    if (!this.resonanceVoiced) {
       // PHASE 3: past a real pause, the canonical stream stops reading rather than holding its
       // last value. v1 coasts because a coasting displayed number is what it has always done and
       // its output may not move; v2 has no such obligation, and §5 is explicit that below the

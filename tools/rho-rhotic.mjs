@@ -285,7 +285,7 @@ export async function livePath({ f0 = 130, seconds = 1.2 } = {}) {
         a.audioCtx._currentChunk = sig.subarray(i, i + W);
         a.update(HOP / SR);
         if (pass === 0) continue;
-        if (!(a.lastPitch > 0 && a.pitchConfidence > 0.4 && a.vowelLikelihood > 0.25)) continue;
+        if (!a.resonanceVoiced) continue;
         const got = a.vowelId;
         const bucket = got == null ? 'abstain' : got === v ? 'correct' : 'wrong';
         tally[bucket]++; perVowel[v][bucket]++;

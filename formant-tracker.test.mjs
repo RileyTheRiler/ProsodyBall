@@ -88,7 +88,7 @@ test('live: a held /ʌ/ straight after /u/ is read as /ʌ/, not /ɑ/', async () 
     for (let i = 0; i + W <= sig.length; i += HOP) {
       v.audioCtx._currentChunk = sig.subarray(i, i + W);
       v.update(HOP / SR);
-      if (vowel !== 'ʌ' || !(v.lastPitch > 0 && v.pitchConfidence > 0.4 && v.vowelLikelihood > 0.25)) continue;
+      if (vowel !== 'ʌ' || !v.resonanceVoiced) continue;
       got[v.vowelId || '—'] = (got[v.vowelId || '—'] || 0) + 1;
       f1Peak = Math.max(f1Peak, v.canonicalF1);
     }

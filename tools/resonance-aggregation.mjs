@@ -95,7 +95,7 @@ export async function measure({ method = 'lpc' } = {}) {
     a.update(dt);
     frames++;
     const inHold = i + CHUNK <= holdSamples;
-    const ran = a.lastPitch > 0 && a.pitchConfidence > 0.4 && a.vowelLikelihood > 0.25;
+    const ran = a.resonanceVoiced;
     if (!ran) { index++; continue; }
     estimatorFrames++;
     if (inHold) holdEstimatorFrames++;
