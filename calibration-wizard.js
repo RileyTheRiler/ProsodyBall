@@ -157,6 +157,8 @@ export class CalibrationWizard {
       resonanceProfileV2: analyzer.resonanceProfileV2,
       resonanceSpan: analyzer.resonanceSpan,
       resonanceSpanId: analyzer.resonanceSpanId,
+      vowelTemplates: analyzer.vowelTemplates,
+      vowelAdaptation: analyzer.vowelAdaptation,
     };
     let committed = false;
     try {
@@ -175,6 +177,7 @@ export class CalibrationWizard {
 
       // ---- Part 1: the vowel set -> the analysis ceiling ----------------------------------
       const segments = [];
+      const segmentVowels = [];   // which prompt each kept segment answered
       for (let i = 0; i < VOWEL_SET_PROMPTS.length; i++) {
         const v = VOWEL_SET_PROMPTS[i];
         const seg = await this._captureAudioSegment(analyzer, {
@@ -188,7 +191,7 @@ export class CalibrationWizard {
         // A production that produced almost no audio is dropped rather than padded. A short
         // segment is not a shorter measurement of the same thing — it is a different amount of
         // evidence, and scoreLpcCeiling already refuses a candidate with too few frames.
-        if (seg.length >= VOWEL_MIN_WINDOWS) segments.push(seg);
+        if (seg.length >= VOWEL_MIN_WINDOWS) { segments.push(seg); segmentVowels.push(v.vowel); }
       }
       if (segments.length < 3) {
         return this._calibrationFailed('I couldn\u2019t hear enough of those vowels',
@@ -215,6 +218,18 @@ export class CalibrationWizard {
       } catch {
         vowelExcursionResult = null;
       }
+      // Each hold's own formant pattern, from the same replay. Its /æ/ is what moves this
+      // user's /æ/ template (adaptVowelTemplates in dsp-utils.js): the corpora disagree about
+      // /æ/ by dialect, and the user's own hold is the only evidence of theirs. Optional on the
+      // same terms as the excursion: failing to measure it leaves the shipped template.
+      let vowelPatterns = null;
+      try {
+        if (typeof analyzer.measureVowelSetPatterns === 'function') {
+          vowelPatterns = analyzer.measureVowelSetPatterns(segments, segmentVowels);
+        }
+      } catch {
+        vowelPatterns = null;
+      }
 
       // ---- Part 2: three postures on the standard phrase -> the personal span --------------
       const postures = { habitual: [], brighter: [], darker: [] };
@@ -238,6 +253,7 @@ export class CalibrationWizard {
         // on the analysis the app will actually run. Null when too few vowels survived, and the
         // span then falls back to the published allowance rather than to none.
         vowelExcursion: vowelExcursionResult ? vowelExcursionResult.excursion : null,
+        vowelPatterns,
         ceilingHz: ceiling && ceiling.selected ? ceiling.ceilingHz : null,
         // The habitual reading is stored on the profile so a later session can compare like
         // with like without re-running the whole flow.
