@@ -94,6 +94,13 @@ const SYLLABLE_IMPULSE_DECAY = 0.88;     // Per-frame decay of syllable impulse
 // ages a formant out — only an estimator that keeps failing to find one does. ~12 frames is
 // 0.2 s of continuous phonation at the rAF frame rate.
 const FORMANT_STALE_FRAMES = 12;
+// Frames a canonical formant may go unmeasured before its tracker restarts from the next
+// measurement instead of gliding to it. Below the stale bound on purpose: a pause too short to
+// clear the reading (~67 ms and up) is still long enough for the next vowel to be a different
+// one, and the filter has no reason to trust a state it has not measured for that long. On the
+// Hillenbrand recordings this took tracked F2 within 10% from 68.7% to 82.3% (2, 4 and 8 all
+// within 0.4 points of each other); formant-tracker.test.mjs pins it.
+const FORMANT_REACQUIRE_FRAMES = 4;
 // F4 admission bounds for the downsampled-LPC path (RESONANCE_REDESIGN.md §1.6). See the
 // assignment loop in _resonanceLPC for why they are tighter than the F1-F3 bounds.
 const F4_CEILING_HZ = 4800;
@@ -476,10 +483,10 @@ export class VoiceAnalyzer {
     // canonical value depend on which estimator fed them, which is the whole thing this phase
     // removes; and the canonical filters carry F0 in their measurement noise, which v1's must
     // not, because v1's displayed output may not move.
-    this._kalmanCanF1 = initKalman();
-    this._kalmanCanF2 = initKalman();
-    this._kalmanCanF3 = initKalman();
-    this._kalmanCanF4 = initKalman();
+    this._kalmanCanF1 = { ...initKalman(), noOvershoot: true };
+    this._kalmanCanF2 = { ...initKalman(), noOvershoot: true };
+    this._kalmanCanF3 = { ...initKalman(), noOvershoot: true };
+    this._kalmanCanF4 = { ...initKalman(), noOvershoot: true };
 
     // Spectral tilt diagnostic (light vs heavy vocal weight)
     this.spectralTiltRawDb = -14;
@@ -888,10 +895,10 @@ export class VoiceAnalyzer {
     this._kalmanF2 = initKalman();
     this._kalmanF3 = initKalman();
     this._kalmanF4 = initKalman();
-    this._kalmanCanF1 = initKalman();
-    this._kalmanCanF2 = initKalman();
-    this._kalmanCanF3 = initKalman();
-    this._kalmanCanF4 = initKalman();
+    this._kalmanCanF1 = { ...initKalman(), noOvershoot: true };
+    this._kalmanCanF2 = { ...initKalman(), noOvershoot: true };
+    this._kalmanCanF3 = { ...initKalman(), noOvershoot: true };
+    this._kalmanCanF4 = { ...initKalman(), noOvershoot: true };
 
     this.spectralTiltRawDb = -14;
     this.spectralTiltSmoothedDb = -14;
@@ -1268,6 +1275,15 @@ export class VoiceAnalyzer {
     return Math.pow(10, A / 10);
   }
 
+  // A canonical formant that has gone unmeasured for more than FORMANT_REACQUIRE_FRAMES starts
+  // its tracker afresh at the next measurement. Without this the filter carries the vowel before
+  // a pause into the one after it with undiminished confidence (it never predicts while
+  // unmeasured, so its covariance never grows), and reads the new vowel as the old one for the
+  // first several frames.
+  _reacquireIfLost(filter, unmeasuredFrames) {
+    if (unmeasuredFrames > FORMANT_REACQUIRE_FRAMES) filter.initialized = false;
+  }
+
   // Helper: 1D Constant-Velocity Kalman Filter Update
   _kalmanUpdate(filter, measurement, measurementNoise) {
     const dt = 1; // 1 frame
@@ -1310,6 +1326,16 @@ export class VoiceAnalyzer {
       [(1 - K[0]) * P_pred[0][0], (1 - K[0]) * P_pred[0][1]],
       [-K[1] * P_pred[0][0] + P_pred[1][0], -K[1] * P_pred[0][1] + P_pred[1][1]]
     ];
+
+    // NO OVERSHOOT PAST THE EVIDENCE (canonical filters only). A constant-velocity model treats
+    // a step as the start of a ramp: on a vowel change it builds velocity on the way up and
+    // carries the estimate 14–18% of the step PAST the new value, whatever R is, and takes ten
+    // frames to come back (measured: held /ʌ/ after /u/, true F1 649 Hz, tracked F1 peaking at
+    // 696 Hz, read as /ɑ/ for six frames). Once the estimate has passed the measurement in the
+    // direction it is moving, the velocity that carried it there is not evidence of further
+    // motion, so it is dropped. A glide never trips this — the estimate trails the measurements
+    // — so rise time and glide lag are unchanged; only the overshoot goes (to 2–4% of a step).
+    if (filter.noOvershoot && (filter.x[0] - measurement) * filter.x[1] > 0) filter.x[1] = 0;
 
     return filter.x[0];
   }
@@ -2753,10 +2779,10 @@ export class VoiceAnalyzer {
       // Frame-level failures (order, model residual, swap) reject the whole frame — there is no
       // single formant to blame. Formant-level failures reject only their own pole, which is
       // already reflected in `accepted`.
-      if (accepted[0] > 0) { this.canonicalF1 = this._kalmanUpdate(this._kalmanCanF1, accepted[0], R); this._canF1Age = 0; }
-      if (accepted[1] > 0) { this.canonicalF2 = this._kalmanUpdate(this._kalmanCanF2, accepted[1], R); this._canF2Age = 0; }
-      if (accepted[2] > 0) { this.canonicalF3 = this._kalmanUpdate(this._kalmanCanF3, accepted[2], R); this._canF3Age = 0; }
-      if (accepted[3] > 0) { this.canonicalF4 = this._kalmanUpdate(this._kalmanCanF4, accepted[3], R); this._canF4Age = 0; }
+      if (accepted[0] > 0) { this._reacquireIfLost(this._kalmanCanF1, this._canF1Age); this.canonicalF1 = this._kalmanUpdate(this._kalmanCanF1, accepted[0], R); this._canF1Age = 0; }
+      if (accepted[1] > 0) { this._reacquireIfLost(this._kalmanCanF2, this._canF2Age); this.canonicalF2 = this._kalmanUpdate(this._kalmanCanF2, accepted[1], R); this._canF2Age = 0; }
+      if (accepted[2] > 0) { this._reacquireIfLost(this._kalmanCanF3, this._canF3Age); this.canonicalF3 = this._kalmanUpdate(this._kalmanCanF3, accepted[2], R); this._canF3Age = 0; }
+      if (accepted[3] > 0) { this._reacquireIfLost(this._kalmanCanF4, this._canF4Age); this.canonicalF4 = this._kalmanUpdate(this._kalmanCanF4, accepted[3], R); this._canF4Age = 0; }
     }
 
     // ---- 4. Scale, pooled over the rolling window -------------------------------------

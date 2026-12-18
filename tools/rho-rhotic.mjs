@@ -221,12 +221,20 @@ const LIVE_F0S = [110, 130, 180];
 // without demanding a tuned benchmark optimum. The 5% detector false-positive ceiling prevents
 // that recall from being bought by calling every low-F3 vowel rhotic. Every vowel must also
 // produce at least one correct frame at every F0 so an overall average cannot hide a dead class.
+//
+// And every vowel must be right on at least 90% of its frames (added December 2026). Each vowel
+// is a 67-frame steady hold entered by a step from the one before, so the only frames that may
+// honestly go wrong are the first few after the step. A vowel losing more than a tenth of its
+// hold is misplacing its STEADY state. The case that prompted it: a Kalman F1 overshoot after
+// /u/→/ʌ/ crossed the /ʌ/–/ɑ/ boundary and cost /ʌ/ 11% of its frames at F0 110 and 130, while
+// the overall figure still read 96% and passed everything above.
 export const RHOTIC_LIVE_ACCEPTANCE = {
   minOverallCorrect: 60,
   maxOverallWrong: 35,
   maxOverallAbstain: 20,
   minRhoticRecall: 50,
   maxDetectorFalsePositiveRate: 5,
+  minPerVowelCorrect: 90,
 };
 
 export function rhoticLiveFailures(result, acceptance = RHOTIC_LIVE_ACCEPTANCE) {
@@ -240,7 +248,12 @@ export function rhoticLiveFailures(result, acceptance = RHOTIC_LIVE_ACCEPTANCE) 
     reasons.push(`rhotic false positives ${result.detectorFalsePositiveRate}%`);
   }
   for (const [vowel, m] of Object.entries(result.perVowel || {})) {
-    if (m.correct === 0) reasons.push(`/${vowel}/ has zero correct frames`);
+    if (m.correct === 0) { reasons.push(`/${vowel}/ has zero correct frames`); continue; }
+    const n = m.correct + (m.wrong || 0) + (m.abstain || 0);
+    const pct = 100 * m.correct / n;
+    if (acceptance.minPerVowelCorrect != null && pct < acceptance.minPerVowelCorrect) {
+      reasons.push(`/${vowel}/ correct on ${pct.toFixed(1)}% of its frames`);
+    }
   }
   return reasons;
 }

@@ -27,7 +27,7 @@ import {
   fitFormantDispersion, fitFormantScale, formantPatternResiduals,
   resonanceAbsoluteV2, RESONANCE_V2_REFERENCE_DELTA_F_HZ,
   classifyVowel, normalizeResidualScale, residualScaleFactor, f2PositionFromResidual,
-  VOWEL_TEMPLATES, VOWEL_RESIDUAL_SD, VOWEL_SPEAKER_SCATTER, VOWEL_TEMPLATE_FORMANTS,
+  VOWEL_TEMPLATES, VOWEL_REJECT_TEMPLATES, VOWEL_RESIDUAL_SD, VOWEL_SPEAKER_SCATTER, VOWEL_TEMPLATE_FORMANTS,
   vowelDimsFor, expectedF2Hz, f2Position, f2PositionToDisplay, VOWEL_ABSTAIN_MAX_DISTANCE,
 } from './dsp-utils.js';
 import {
@@ -307,23 +307,25 @@ test('pooling ΔF opens a third dimension; a sustained hold closes it again', ()
   assert.ok(dInv < 0.3, `held /i/ to shipped /i/ template = ${dInv.toFixed(3)}`);
 });
 
-test('the shipped vowel templates are the fixture\'s own residuals, not free parameters', () => {
-  // Same discipline as RESONANCE_V2_REFERENCE_DELTA_F_HZ: recompute from the committed norms.
-  const rebuilt = buildTemplates();
+test('the shipped vowel templates are the fixtures\' own residuals, not free parameters', async () => {
+  // Same discipline as RESONANCE_V2_REFERENCE_DELTA_F_HZ: recompute from the committed corpora.
+  // Since December 2026 the recipe is P&B and Hillenbrand averaged with equal weight per corpus
+  // (`shippedTemplateRecipe`); before that it was P&B alone, which this test used to pin.
+  const { shippedTemplateRecipe: recipe } = await import('./tools/resonance-benchmark.mjs');
+  const { templates: rebuilt, sdVec, scatter } = recipe();
   for (const v of FULL_SET) {
     for (let i = 0; i < 3; i++) {
       assert.ok(Math.abs(VOWEL_TEMPLATES[v][i] - rebuilt[v][i]) < 5e-4,
-        `/${v}/ r${i + 1}: constant ${VOWEL_TEMPLATES[v][i]}, fixture gives ${rebuilt[v][i].toFixed(4)}`);
+        `/${v}/ r${i + 1}: constant ${VOWEL_TEMPLATES[v][i]}, fixtures give ${rebuilt[v][i].toFixed(4)}`);
     }
   }
-  const sdVec = residualSdFor('invariant');
+  // VOWEL_RESIDUAL_SD is the across-vowel SD over the template set it divides distances for.
   for (let i = 0; i < 3; i++) {
     assert.ok(Math.abs(VOWEL_RESIDUAL_SD[i] - sdVec[i]) < 5e-4,
-      `VOWEL_RESIDUAL_SD[${i}] = ${VOWEL_RESIDUAL_SD[i]}, fixture gives ${sdVec[i].toFixed(4)}`);
+      `VOWEL_RESIDUAL_SD[${i}] = ${VOWEL_RESIDUAL_SD[i]}, fixtures give ${sdVec[i].toFixed(4)}`);
   }
-  // The scatter that sets the posterior width is the measured male↔female distance per vowel.
-  const scatter = mean(FULL_SET.map((v, i) => templateDistance(
-    pbSpeaker('male').residuals[i], pbSpeaker('female').residuals[i], 2, sdVec)));
+  // The scatter that sets the posterior width is still the measured P&B male↔female distance per
+  // vowel, in that SD.
   assert.ok(Math.abs(VOWEL_SPEAKER_SCATTER - scatter) < 0.01,
     `VOWEL_SPEAKER_SCATTER = ${VOWEL_SPEAKER_SCATTER}, measured ${scatter.toFixed(4)}`);
 });
@@ -627,7 +629,7 @@ import {
   F3_FLOOR_HZ, F3_RHOTIC_FLOOR_HZ,
   realSpeaker, realSpeakers, realTemplates, realResidualSd, realSpeakerScatter,
   ladderValues, dPrimeDenominators, MEASURE_LADDER,
-  speakerHeldOutEval, outOfInventoryEval,
+  speakerHeldOutEval, outOfInventoryEval, shippedTemplateRecipe, rejectTemplateRecipe,
   f4ScaleStability, r4TemplateEvidence, f4ClassifierEval,
   rhoticReal, f2PositionReal,
 } from './tools/resonance-benchmark.mjs';
@@ -700,40 +702,52 @@ test('children sit outside the adult scale range the templates were built from',
 
 test('speaker-independence does NOT survive contact with 139 real speakers', () => {
   // Phase 2's claim is 95% correct at 0% abstention held out across sexes — n = 20 decisions
-  // over TWO mean speakers. Held out across PEOPLE, the shipped templates manage about half
-  // that. Bounded on both sides: below so a regression is caught, above so the Phase 2 figure
-  // can never be quoted as if it transferred.
-  const shipped = speakerHeldOutEval({ templates: 'shipped' });
-  assert.equal(shipped.nSpeakers, 139);
-  assert.ok(shipped.accuracy > 0.45 && shipped.accuracy < 0.60,
-    `shipped VOWEL_TEMPLATES: ${(100 * shipped.accuracy).toFixed(1)}% on real speakers`);
-  assert.ok(shipped.abstentionRate > 0.05,
-    `and it abstains on ${(100 * shipped.abstentionRate).toFixed(1)}%, against Phase 2's 0%`);
+  // over TWO mean speakers. Held out across PEOPLE, the P&B templates (shipped until December
+  // 2026) manage about half that. Bounded on both sides: below so a regression is caught, above
+  // so the Phase 2 figure can never be quoted as if it transferred.
+  const pb = speakerHeldOutEval({ templates: 'pb' });
+  assert.equal(pb.nSpeakers, 139);
+  assert.ok(pb.accuracy > 0.45 && pb.accuracy < 0.60,
+    `P&B templates: ${(100 * pb.accuracy).toFixed(1)}% on real speakers`);
+  assert.ok(pb.abstentionRate > 0.05,
+    `and they abstain on ${(100 * pb.abstentionRate).toFixed(1)}%, against Phase 2's 0%`);
 
   // But the METHOD generalises further than the CONSTANTS do. Re-deriving templates from real
   // speakers and holding out by speaker recovers most of the loss, which is what separates
   // "the P&B templates are wrong" from "residual matching does not work on real voices".
   const derived = speakerHeldOutEval({ templates: 'derived' });
-  assert.ok(derived.accuracy > shipped.accuracy + 0.15,
-    `real-speaker templates: ${(100 * derived.accuracy).toFixed(1)}% vs ${(100 * shipped.accuracy).toFixed(1)}%`);
+  assert.ok(derived.accuracy > pb.accuracy + 0.15,
+    `real-speaker templates: ${(100 * derived.accuracy).toFixed(1)}% vs ${(100 * pb.accuracy).toFixed(1)}%`);
   assert.ok(derived.accuracy < 0.80, 'and still nowhere near 95% — the averaging hid real scatter too');
+
+  // What ships now: P&B averaged with Hillenbrand. The shipped constants include every
+  // Hillenbrand speaker, so they are scored by the recipe held out by speaker ('blended'), not
+  // in-sample. It must recover a real share of the gap with fewer wrong names, not just more
+  // answers. It stays below Hillenbrand alone: the price of not encoding one region's vowels.
+  const blended = speakerHeldOutEval({ templates: 'blended' });
+  assert.ok(blended.accuracy > pb.accuracy + 0.05,
+    `shipped recipe held out: ${(100 * blended.accuracy).toFixed(1)}% vs P&B ${(100 * pb.accuracy).toFixed(1)}%`);
+  assert.ok(blended.wrong < pb.wrong, `wrong ${blended.wrong} vs ${pb.wrong} decisions`);
+  assert.ok(blended.accuracy < derived.accuracy);
 
   // Errors are to the ADJACENT vowel, not random: a template set spaced too widely for the
   // real scatter fails to resolve neighbours.
-  const top = Object.entries(shipped.confusion).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k]) => k);
+  const top = Object.entries(pb.confusion).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k]) => k);
   for (const pair of top) {
     assert.ok(['æ→ɛ', 'u→ʊ', 'i→ɪ', 'ɔ→ɑ', 'ɑ→ʌ', 'ɛ→æ'].includes(pair), `${pair} is a neighbour confusion`);
   }
 });
 
 test('children are reported as their own group and are not quietly dropped', () => {
-  const kids = speakerHeldOutEval({ templates: 'shipped', testGroups: HB_CHILD_GROUPS });
+  // The shipped recipe, held out by speaker ('blended'): the shipped constants include these
+  // children, so scoring them in-sample would flatter both groups.
+  const kids = speakerHeldOutEval({ templates: 'blended', testGroups: HB_CHILD_GROUPS });
   assert.equal(kids.nSpeakers, 46);
   assert.equal(kids.n, 460);
   assert.ok(kids.byGroup.boys && kids.byGroup.girls, 'boys and girls reported separately');
   // Children score WORSE than adults on the shipped templates, and the number is pinned rather
   // than averaged into an aggregate.
-  const adults = speakerHeldOutEval({ templates: 'shipped', testGroups: HB_ADULT_GROUPS });
+  const adults = speakerHeldOutEval({ templates: 'blended', testGroups: HB_ADULT_GROUPS });
   assert.ok(kids.accuracy < adults.accuracy,
     `children ${(100 * kids.accuracy).toFixed(1)}% vs adults ${(100 * adults.accuracy).toFixed(1)}%`);
 
@@ -779,30 +793,39 @@ test('the two d′ denominators are different measurements, and they change the 
     `AUC v1 ${v1.aucSpeaker.toFixed(3)}, v2 ${v2.aucSpeaker.toFixed(3)} — both near-perfect per speaker`);
 });
 
-test('the shipped vowel constants sit measurably away from the real corpus', () => {
-  // §5's (d): re-derive, report the gap, propose. NOT swap — that moves f2Position, therefore a
-  // displayed metric, therefore §3.5's versioning applies.
+test('the P&B vowel constants sat measurably away from the real corpus; the blend does not', () => {
+  // §5's (d): re-derive, report the gap, propose. Phase 5 did not swap — that moves f2Position,
+  // therefore a displayed metric — and December 2026 did, to the blend (VOWEL_TEMPLATES). The
+  // P&B-only gap stays pinned here because it is the reason for the swap.
   const all = realSpeakers();
   const T = realTemplates(all);
+  const pbT = buildTemplates(), pbSd = residualSdFor('invariant');
+  const pbGate = 3 * 0.195;   // the P&B-only abstention gate, in P&B SD units
   let worst = 0, worstVowel = null;
   for (const v of HB_SET) {
-    const d = templateDistance(VOWEL_TEMPLATES[v], T[v], 2, VOWEL_RESIDUAL_SD);
+    const d = templateDistance(pbT[v], T[v], 2, pbSd);
     if (d > worst) { worst = d; worstVowel = v; }
   }
   assert.equal(worstVowel, 'æ');
-  assert.ok(worst > VOWEL_ABSTAIN_MAX_DISTANCE,
-    `the shipped /æ/ template is ${worst.toFixed(3)} from the real one — past the 0.585 abstention gate`);
+  assert.ok(worst > pbGate,
+    `the P&B /æ/ template is ${worst.toFixed(3)} from the real one — past its 0.585 abstention gate`);
+  // Every shipped (blended) template sits inside the shipped gate of the real centroid.
+  for (const v of HB_SET) {
+    const d = templateDistance(VOWEL_TEMPLATES[v], T[v], 2, VOWEL_RESIDUAL_SD);
+    assert.ok(d < VOWEL_ABSTAIN_MAX_DISTANCE, `shipped /${v}/ is ${d.toFixed(3)} from the real one`);
+  }
 
-  // VOWEL_RESIDUAL_SD is 12–18% wider than the real across-vowel spread, so every distance the
-  // classifier reports is smaller than it should be and both gates are correspondingly loose.
+  // The P&B SDs were 12–18% wider than the real across-vowel spread, so every distance the
+  // classifier reported was smaller than it should have been and both gates were loose.
   const rsd = realResidualSd(T);
   for (let i = 0; i < 3; i++) {
-    const ratio = rsd[i] / VOWEL_RESIDUAL_SD[i];
-    assert.ok(ratio > 0.80 && ratio < 0.92, `dim ${i}: real SD is ${(100 * ratio).toFixed(0)}% of the shipped one`);
+    const ratio = rsd[i] / pbSd[i];
+    assert.ok(ratio > 0.80 && ratio < 0.92, `dim ${i}: real SD is ${(100 * ratio).toFixed(0)}% of the P&B one`);
   }
 
   // VOWEL_SPEAKER_SCATTER is a single male-vs-female difference on P&B. Measured as the thing it
-  // is meant to be, it is substantially larger — and largest for children.
+  // is meant to be, it is substantially larger — and largest for children. This one has NOT been
+  // swapped: the measured value would make the classifier abstain on ~24% of real vowels.
   const scatter = realSpeakerScatter(all, { templates: T });
   assert.ok(scatter.mean > VOWEL_SPEAKER_SCATTER * 1.3,
     `real scatter ${scatter.mean.toFixed(4)} vs shipped ${VOWEL_SPEAKER_SCATTER}`);
@@ -881,10 +904,16 @@ test('f2Position on real speakers: the GAVT result survives, with a much smaller
   const oracle = f2PositionReal({ oracle: true });
 
   // Contrast 1 — women vs men. Phase 4 demoted this to a descriptive figure precisely because
-  // f2Position has tract size divided out. With an oracle vowel the real-speaker number
-  // reproduces the P&B one almost exactly (0.105).
-  assert.ok(Math.abs(oracle.sex.f2Position.dAcrossVowel - 0.105) < 0.05,
-    `oracle sex d′ ${oracle.sex.f2Position.dAcrossVowel.toFixed(3)} vs P&B's 0.105`);
+  // f2Position has tract size divided out. Pinned on the SHIFT, the numerator: ~0.01 under
+  // either template set (P&B-only 0.0102, blended 0.0103). The d′ is no longer pinned to P&B's
+  // 0.105: with templates that centre real vowels better, its across-vowel denominator halved
+  // (0.096 → 0.043), so the same shift reads as d′ ≈ 0.24. The feature carries no more sex
+  // information than it did; its vowel noise shrank.
+  assert.ok(Math.abs(oracle.sex.f2Position.shift) < 0.02,
+    `oracle women−men f2Position shift ${oracle.sex.f2Position.shift.toFixed(4)}`);
+  const pbOracle = f2PositionReal({ oracle: true, templates: buildTemplates() });
+  assert.ok(Math.abs(oracle.sex.f2Position.shift - pbOracle.sex.f2Position.shift) < 0.005,
+    'the template change did not move the sex shift');
   assert.ok(f2.sex.rawF2.dAcrossVowel > f2.sex.f2Position.dAcrossVowel,
     'raw F2 still beats f2Position on the contrast f2Position is not for');
 
@@ -895,27 +924,63 @@ test('f2Position on real speakers: the GAVT result survives, with a much smaller
   const oracleRatio = oracle.training.f2Position.dAcrossVowel / oracle.training.rawF2.dAcrossVowel;
   assert.ok(ratio > 2 && ratio < 8, `f2Position beats raw F2 by ${ratio.toFixed(1)}× on real speakers`);
   assert.ok(oracleRatio > 2, `and by ${oracleRatio.toFixed(1)}× with the vowel supplied`);
-  // The shipped, classifier-driven figure is partly self-fulfilling — the nearest template makes
-  // the observed r₂ close to the template r₂ by construction — which is why the oracle column is
-  // LOWER and is the one to quote against a future estimator.
-  assert.ok(oracle.training.f2Position.dAcrossVowel < f2.training.f2Position.dAcrossVowel);
+  // The oracle column (vowel supplied) is the one to quote against a future estimator: the
+  // classifier-driven figure is partly self-fulfilling, since the nearest template makes the
+  // observed r₂ close to the template r₂ by construction. With P&B-only templates the oracle
+  // figure was the lower one (0.58 against 0.91). Templates that centre real vowels better more
+  // than double it (1.28): the GAVT result got stronger.
+  assert.ok(oracle.training.f2Position.dAcrossVowel > pbOracle.training.f2Position.dAcrossVowel * 1.5,
+    `oracle GAVT d′ ${oracle.training.f2Position.dAcrossVowel.toFixed(3)} vs P&B templates' ${pbOracle.training.f2Position.dAcrossVowel.toFixed(3)}`);
 
   // §3.1's actual claim still holds, at about a third of the strength P&B suggested.
   assert.ok(f2.varianceRemoved.ratio > 2, `across-vowel variance removed: ${f2.varianceRemoved.ratio.toFixed(1)}×`);
   assert.ok(f2.varianceRemoved.ratio < 11.4, 'and it is well below the 11.4× measured on two mean speakers');
 });
 
-test('a vowel outside the shipped inventory is named rather than declined', () => {
+test('/o/ is declined as out-of-inventory; /e/ is still named, and that is measured, not missed', () => {
   // §6 asks the classifier to degrade to "no vowel this frame" rather than guess. /e/ and /o/
-  // are real vowels of the language with no template; the two abstention gates catch almost
-  // none of them, because a residual thrown squarely onto a neighbour is exactly what neither
-  // gate sees — the same hole §5's Phase 2 entry names at the frame level, now measured on real
-  // productions. Reported, not fixed: this phase does not tune.
+  // are real vowels of the language with no named template. Until December 2026 the two
+  // abstention gates caught almost none of either (5.8% of /o/ tokens, 6.5% of /e/), because a
+  // residual thrown squarely onto a neighbour is exactly what neither gate sees. That assertion
+  // used to stand here as a record of the hole; for /o/ it is now closed.
+  //
+  // /o/ has a decline-only template (VOWEL_REJECT_TEMPLATES). Rebuilt with each test speaker
+  // held out, so a speaker's own /o/ never helps decline it, it now abstains on most /o/
+  // tokens. On the old classifier (rejectTemplates: {}) this fails at 5.8%.
+  const before = outOfInventoryEval({ rejectTemplates: {} });
   const oo = outOfInventoryEval();
   assert.ok(oo.n > 250, `${oo.n} out-of-inventory tokens`);
-  assert.ok(oo.abstentionRate < 0.15,
-    `only ${(100 * oo.abstentionRate).toFixed(1)}% abstained — the gates do not catch an unmodelled vowel`);
-  assert.ok(Object.keys(oo.got).length === 2);
+  assert.ok(before.perVowel.o.abstentionRate < 0.15, 'the old hole, measured');
+  assert.ok(oo.perVowel.o.abstentionRate > 0.6,
+    `/o/ declined on ${(100 * oo.perVowel.o.abstentionRate).toFixed(1)}% of tokens held out`);
+  // /e/ is untouched, deliberately (VOWEL_REJECT_TEMPLATES says why): its mislabel moves
+  // f2Position by ~2%, and declining it cost three points on the named vowels. Pinned so the
+  // decision stays visible, not drifted into.
+  assert.equal(oo.perVowel.e.abstentionRate, before.perVowel.e.abstentionRate);
+  assert.ok(oo.perVowel.e.abstentionRate < 0.15);
+});
+
+test('the /o/ template is the Hillenbrand recipe, and it can only decline, never name', () => {
+  const rebuilt = rejectTemplateRecipe();
+  assert.deepEqual(Object.keys(VOWEL_REJECT_TEMPLATES), ['o']);
+  for (let i = 0; i < 3; i++) {
+    assert.ok(Math.abs(VOWEL_REJECT_TEMPLATES.o[i] - rebuilt.o[i]) < 5e-4,
+      `/o/ r${i + 1}: constant ${VOWEL_REJECT_TEMPLATES.o[i]}, fixture gives ${rebuilt.o[i].toFixed(4)}`);
+  }
+  // Exactly on the /o/ template: declined with its own reason, not named.
+  const onO = classifyVowel(VOWEL_REJECT_TEMPLATES.o, { preNormalized: true });
+  assert.equal(onO.vowel, null);
+  assert.equal(onO.reason, 'out-of-inventory');
+  // And every named template is still named as itself: a decline-only template changes no
+  // decision on a frame nearer a named vowel.
+  for (const [v, t] of Object.entries(VOWEL_TEMPLATES)) {
+    assert.equal(classifyVowel(t, { preNormalized: true }).vowel, v, `/${v}/ on its own template`);
+  }
+  // The cost on the named vowels, held out by speaker on published formants, is bounded and
+  // stated: 61.2% → 59.4% correct, with fewer wrong names (29.1% → 28.3%).
+  const withO = speakerHeldOutEval({ templates: 'blended' });
+  assert.ok(withO.accuracy > 0.58, `named vowels ${(100 * withO.accuracy).toFixed(1)}% correct held out`);
+  assert.ok(withO.wrong / withO.n < 0.291, `wrong ${(100 * withO.wrong / withO.n).toFixed(1)}%`);
 });
 
 test('nothing in Phase 5 moved the P&B benchmark it extends', () => {

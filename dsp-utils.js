@@ -1588,38 +1588,78 @@ export const VOWEL_TEMPLATE_FORMANTS = 3;
 
 // --- Vowel templates in residual space --------------------------------------
 //
-// r′ for each Peterson & Barney vowel, averaged over the two sexes. Because r′ is normalised
-// onto Σ L_i r′ = 1, these are identical to the residuals of a scale fitted to each vowel
-// alone — which is what makes them the same whether the speaker is holding one vowel or
-// talking. resonance-dprime.test.mjs recomputes every number here from
-// fixtures/peterson-barney-1952.json, so they cannot drift from the norms they claim.
+// r′ for each vowel, in the scale-invariant frame. Because r′ is normalised onto Σ L_i r′ = 1,
+// these are identical to the residuals of a scale fitted to each vowel alone — which is what
+// makes them the same whether the speaker is holding one vowel or talking.
 //
-// The two sexes are averaged rather than kept apart because the residuals are very nearly the
-// same for both — Phase 1's measured result, and the whole reason a classifier built on them
-// is speaker-independent. The averaging is checked, not assumed: the test classifies one sex
-// using templates built ONLY from the other, across a 16.5% difference in pooled tract scale.
+// TWO CORPORA, EQUAL WEIGHT (December 2026). Each template is the average of
+//   - Peterson & Barney (1952): the mean of its male and female norms, and
+//   - Hillenbrand et al. (1995): the mean over its 139 speakers (men, women, boys, girls).
+// Until then they were P&B alone, and held out across Hillenbrand's speakers they named only
+// 50.9% of real vowels correctly (38.9% wrong): two population means hide how far real speakers
+// sit from them. Hillenbrand alone does better on its own speakers (69.6%), but its talkers are
+// mostly from southern Michigan, where /æ/ is raised to /ɛ/'s height (men's mean F1 583 Hz
+// against 584): with those templates a P&B /ɛ/ reads as /æ/ on every frame of the live check.
+// Weighting the two corpora equally, rather than by speaker count, keeps either dialect from
+// owning the inventory. Held out by speaker the blend names 61.2% correctly (29.1% wrong), and
+// the live P&B check still passes. The recipe is `shippedTemplateRecipe` in
+// tools/resonance-benchmark.mjs, and resonance-dprime.test.mjs recomputes every number here
+// from fixtures/peterson-barney-1952.json and fixtures/hillenbrand-1995.json.
+//
+// Speaker-independence is checked, not assumed: the P&B test classifies one sex using templates
+// built only from the other, and the Hillenbrand evaluation holds out whole speakers.
 export const VOWEL_TEMPLATES = {
-  i: [0.4663, 1.3595, 1.0174],
-  'ɪ': [0.7341, 1.3264, 1.0022],
-  'ɛ': [1.0307, 1.2511, 0.9870],
-  'æ': [1.3934, 1.1565, 0.9685],
-  'ɑ': [1.4778, 0.7212, 0.9825],
-  'ɔ': [1.1462, 0.5788, 1.0095],
-  'ʊ': [0.9429, 0.7509, 1.0146],
-  u: [0.7047, 0.6415, 1.0343],
-  'ʌ': [1.3351, 0.8236, 0.9869],
-  'ɝ': [1.3162, 1.3170, 0.9662],
+  i: [0.5413, 1.3582, 1.0128],
+  'ɪ': [0.7590, 1.2987, 1.0018],
+  'ɛ': [1.0878, 1.1959, 0.9858],
+  'æ': [1.2527, 1.2028, 0.9752],
+  'ɑ': [1.5160, 0.8013, 0.9766],
+  'ɔ': [1.2581, 0.6398, 0.9998],
+  'ʊ': [0.9463, 0.7655, 1.0137],
+  u: [0.7742, 0.6882, 1.0279],
+  'ʌ': [1.2848, 0.8118, 0.9905],
+  'ɝ': [1.3238, 1.3100, 0.9660],
+};
+
+// --- Out-of-inventory templates: places a frame may land but is never named ------------------
+//
+// /o/ ("hoed") is a vowel of the language with no template here, because Peterson & Barney did
+// not record it. Without one, the classifier names it as its nearest neighbour: on Hillenbrand's
+// recordings through the live path, /o/ was named on 94% of its frames — /ʊ/ 50%, /u/ 22%,
+// /ɔ/ 16% — and neither gate fired, because a residual sitting squarely on a neighbour is exactly
+// what the distance and posterior gates cannot see.
+//
+// Naming it wrongly is not harmless. f2Position is r′₂ divided by the NAMED vowel's r′₂, and
+// /o/'s r′₂ (0.630) sits 18% below /ʊ/'s and 8% below /u/'s, so a mislabelled /o/ moved the
+// trainable readout by −13% on average — twice the +6.2% GAVT training shift it exists to see.
+//
+// So /o/ gets a template that can only DECLINE: when a frame is nearer to it than to every named
+// vowel, the result is `vowel: null, reason: 'out-of-inventory'`. It never enters the posterior
+// and is never returned as a vowel, so it cannot win anything the old inventory could not, and
+// it changes no decision on a frame that is nearer to a named vowel.
+//
+// Hillenbrand alone, because there is no P&B /o/ to blend with: the mean over all 139 speakers
+// of the scale-normalised residual, the same recipe `realTemplates` applies to the named vowels.
+// `rejectTemplateRecipe` in tools/resonance-benchmark.mjs recomputes it and
+// resonance-dprime.test.mjs pins it.
+//
+// /e/ ("hayed") was measured the same way and is deliberately NOT here. It lands on /ɪ/ (77% of
+// frames), but /e/'s r′₂ is within 2% of /ɪ/'s, so the mislabel barely moves f2Position, while
+// declining it cost three points of correct naming on the nine non-rhotic vowels. /o/ costs one.
+// docs/RESONANCE_REDESIGN.md §5, "Phase 5 follow-up: vowel pairs", has the measurements.
+export const VOWEL_REJECT_TEMPLATES = {
+  o: [1.0115, 0.6297, 1.0157],
 };
 
 // Per-dimension across-vowel SD over the template set. Distances are divided by these, so one
 // unit of distance is one across-vowel SD whichever dimension it is in.
 //
-// r₃'s SD is 0.0219 — two orders below r₁'s and r₂'s — which is the rank identity showing up
+// r₃'s SD is 0.0197 — an order below r₁'s and r₂'s — which is the rank identity showing up
 // as a number: with three formants r₃ is not an observation, it is r₁ and r₂ rearranged. The
 // classifier therefore runs on TWO dimensions by default, and that is a derivation rather than
 // a tuning choice. A fourth formant makes r₃ a real observation again (four formants, three
 // free dimensions) and DEFAULT_VOWEL_DIMS rises with it.
-export const VOWEL_RESIDUAL_SD = [0.3325, 0.3092, 0.0219];
+export const VOWEL_RESIDUAL_SD = [0.3086, 0.2886, 0.0197];
 
 // How many residual dimensions to match on, given how many formants the fit had. n formants,
 // n−1 free dimensions, capped at the three the templates cover.
@@ -1628,11 +1668,16 @@ export function vowelDimsFor(nFormants) {
 }
 
 // The measured across-SPEAKER scatter: the mean distance, in the metric above, between the
-// male and female norms FOR THE SAME VOWEL. 0.195, against a mean nearest-other-vowel template
-// spacing of 0.50. This is the classifier's natural noise scale — how far a genuine production
+// male and female norms FOR THE SAME VOWEL. 0.210, against a mean nearest-other-vowel template
+// spacing of 0.43. This is the classifier's natural noise scale — how far a genuine production
 // of a vowel sits from the template because the speaker is a different person — so it is what
 // the posterior is widened by. A measurement, not a knob.
-export const VOWEL_SPEAKER_SCATTER = 0.195;
+//
+// It is the SAME P&B measurement as before December 2026 (0.195), restated in the re-derived
+// VOWEL_RESIDUAL_SD: distances are in SD units, and the SDs shrank 7–10%. Measured on
+// Hillenbrand's speakers instead it would be ~0.32, which makes the classifier abstain on
+// ~24% of real vowels instead of ~10%; that is a separate decision and has not been made.
+export const VOWEL_SPEAKER_SCATTER = 0.2098;
 
 // Abstention gates (§6: "It must degrade to 'no F2 feature this frame' rather than guess —
 // the same discipline applied to the centroid's fabricated F3"). Two independent ways to
@@ -1649,7 +1694,7 @@ export const VOWEL_SPEAKER_SCATTER = 0.195;
 // Neither was chosen by looking at the accuracy it produced. Both are stated in units that
 // mean something (scatters; probability), and the accuracy AND the abstention rate are
 // reported together — the only honest way to read a classifier that can decline.
-export const VOWEL_ABSTAIN_MAX_DISTANCE = 3 * VOWEL_SPEAKER_SCATTER;   // 0.585
+export const VOWEL_ABSTAIN_MAX_DISTANCE = 3 * VOWEL_SPEAKER_SCATTER;   // 0.629
 export const VOWEL_ABSTAIN_MIN_POSTERIOR = 0.5;
 
 // Distance between a residual vector and a template, in across-vowel SD units, averaged over
@@ -1674,8 +1719,9 @@ function residualDistance(r, template, dims) {
 //
 // The input is normalised onto the scale-invariant frame first (`preNormalized: true` skips
 // that when the caller has already done it). Returns `vowel: null` — never a guess — whenever
-// either gate fires, with `reason` naming which, so the abstention RATE can be reported next
-// to the accuracy and the two failure modes told apart.
+// either gate fires, or the frame is nearest an out-of-inventory vowel (VOWEL_REJECT_TEMPLATES),
+// with `reason` naming which ('not-a-vowel', 'out-of-inventory', 'ambiguous'), so the abstention
+// RATE can be reported next to the accuracy and the failure modes told apart.
 export function classifyVowel(residuals, {
   templates = VOWEL_TEMPLATES,
   maxDistance = VOWEL_ABSTAIN_MAX_DISTANCE,
@@ -1683,6 +1729,7 @@ export function classifyVowel(residuals, {
   scatter = VOWEL_SPEAKER_SCATTER,
   dims = null,
   preNormalized = false,
+  rejectTemplates = VOWEL_REJECT_TEMPLATES,
 } = {}) {
   const none = (reason) => ({ vowel: null, posterior: 0, distance: Infinity, runnerUp: null, dims: 0, scaleFactor: 0, reason });
   if (!Array.isArray(residuals)) return none('no-residuals');
@@ -1708,6 +1755,13 @@ export function classifyVowel(residuals, {
   const common = { distance: bestD, dims: useDims, scaleFactor: norm.scaleFactor };
   if (bestD > maxDistance) {
     return { vowel: null, posterior: 0, runnerUp: best, reason: 'not-a-vowel', ...common };
+  }
+  // Out-of-inventory: nearer to a decline-only template than to any named vowel. Checked after
+  // the distance gate, so a frame that is no vowel at all keeps that reason.
+  for (const t of Object.values(rejectTemplates || {})) {
+    if (residualDistance(r, t, useDims).d < bestD) {
+      return { vowel: null, posterior: 0, runnerUp: best, reason: 'out-of-inventory', ...common };
+    }
   }
   let z = 0;
   for (const [, d] of ranked) z += Math.exp(-(d * d) / (2 * scatter * scatter));

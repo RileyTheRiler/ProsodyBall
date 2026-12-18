@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 import {
   fitFormantDispersion, fitFormantScale, formantPatternResiduals,
   resonanceScoreV1, resonanceAbsoluteV2, RESONANCE_V2_REFERENCE_DELTA_F_HZ,
-  poolFormantScale, classifyVowel, f2PositionFromResidual, VOWEL_TEMPLATES, VOWEL_RESIDUAL_SD,
+  poolFormantScale, classifyVowel, f2PositionFromResidual, VOWEL_TEMPLATES, VOWEL_REJECT_TEMPLATES, VOWEL_RESIDUAL_SD,
   VOWEL_SPEAKER_SCATTER, findVowelNuclei, normalizeResidualScale, residualScaleFactor,
   clamp01,
 } from '../dsp-utils.js';
@@ -516,7 +516,7 @@ if (process.argv[1] && import.meta.url === entryURL(process.argv[1]).href) {
     console.log('  dimension closes again. Held vowels are the exercise mode the ball runs, so the');
     console.log('  classifier has to work in both — which means matching in the invariant frame and');
     console.log('  living with two dimensions. Measured cost of getting this wrong: a held /i/ sits');
-    console.log('  1.011 from a pooled-frame /i/ template, against a 0.585 gate — mass abstention');
+    console.log('  1.011 from a pooled-frame /i/ template, against the 0.585 gate of the time — mass abstention');
     console.log('  through an entire sustained vowel.');
   }
 
@@ -936,9 +936,40 @@ export function realResidualSd(templates, dims = 3) {
   return Array.from({ length: dims }, (_, i) => sd(rows.map((r) => r[i])));
 }
 
+// ---------------------------------------------------------------------------------------------
+// THE SHIPPED RECIPE (December 2026)
+// ---------------------------------------------------------------------------------------------
+//
+// VOWEL_TEMPLATES is the equal-weight average of two corpora's templates: P&B's (the mean of its
+// male and female norms, `buildTemplates()`) and Hillenbrand's (the mean over all 139 speakers,
+// `realTemplates`). Equal weight per CORPUS, not per speaker, on purpose: the two disagree about
+// /æ/, /ɑ/ and /ɔ/ mostly by dialect (Hillenbrand's talkers are largely from southern Michigan,
+// where /æ/ is raised to /ɛ/'s height), and weighting by speaker count would hand the inventory
+// to one region. Measured, held out by speaker on Hillenbrand (`speakerHeldOutEval` with
+// templates: 'blended'):
+//   P&B only           50.9% correct  38.9% wrong
+//   blended            61.2% correct  29.1% wrong   — and the P&B live check still passes
+//   Hillenbrand only   69.6% correct  21.3% wrong   — but P&B's /ɛ/ then reads /æ/ on every frame
+// VOWEL_RESIDUAL_SD is `realResidualSd` of the blended set, and VOWEL_SPEAKER_SCATTER keeps its
+// definition (P&B male↔female distance per vowel), measured in that SD. Pinned by
+// resonance-dprime.test.mjs.
+export function blendTemplates(a, b, vowels = Object.keys(a)) {
+  return Object.fromEntries(vowels.map((v) => [v, a[v].map((x, i) => (x + b[v][i]) / 2)]));
+}
+
+export function shippedTemplateRecipe() {
+  const templates = blendTemplates(buildTemplates(FULL_SET),
+    realTemplates(realSpeakers({ vowels: HB_SET }), { vowels: HB_SET, dims: 3 }), FULL_SET);
+  const sdVec = realResidualSd(templates);
+  const scatter = mean(FULL_SET.map((v, i) => templateDistance(
+    pbSpeaker('male').residuals[i], pbSpeaker('female').residuals[i], 2, sdVec)));
+  return { templates, sdVec, scatter };
+}
+
 // VOWEL_SPEAKER_SCATTER's definition: "the mean distance, in the classifier's metric, between
 // two speakers' productions of THE SAME vowel". P&B could only offer one such pair — male norm
-// vs female norm — so the shipped 0.195 is a single difference. With 139 speakers it is the
+// vs female norm — so the shipped value (0.195 in P&B SD units, 0.2098 in the blend's since
+// December 2026) is a single difference. With 139 speakers it is the
 // mean distance from each speaker's own residual to the population template for that vowel,
 // which is the quantity the posterior actually needs: how far a genuine production sits from
 // the template because the speaker is a different person.
@@ -976,6 +1007,10 @@ export function realSpeakerScatter(speakers, { templates, vowels = HB_SET, dims 
 // speakers they have never seen. That is the number that says whether the app works.
 // `templates: 'derived'` rebuilds them from the training speakers of each fold, which separates
 // "the shipped constants are wrong" from "the method does not generalise".
+// `templates: 'blended'` is the SHIPPED RECIPE held out: P&B's templates averaged with templates
+// from each fold's training speakers. Since the shipped constants include every Hillenbrand
+// speaker, 'shipped' is now partly in-sample, and 'blended' is the honest number for what ships.
+// `templates: 'pb'` is the pre-December-2026 constants (P&B alone), kept as the baseline.
 //
 // `trainGroups` / `testGroups` are what makes children a stress test rather than a footnote:
 // train on adults only, test on children, and the classifier faces tract lengths outside the
@@ -1025,17 +1060,22 @@ export function speakerHeldOutEval({
     }
   };
 
-  if (mode === 'shipped') {
-    // No folds needed: the templates come from P&B and have seen none of these speakers.
-    for (const sp of test) score(sp, VOWEL_TEMPLATES);
+  const fit = (speakers) => {
+    const real = realTemplates(speakers, { vowels, dims: 3 });
+    return mode === 'blended' ? blendTemplates(buildTemplates(vowels), real, vowels) : real;
+  };
+  if (mode === 'shipped' || mode === 'pb') {
+    // No folds: 'pb' has seen none of these speakers; 'shipped' has seen all of them (in-sample).
+    const t = mode === 'pb' ? buildTemplates(vowels) : VOWEL_TEMPLATES;
+    for (const sp of test) score(sp, t);
   } else if (disjointGroups) {
     // Train and test populations are already disjoint (adults → children); one split, no folds.
-    const t = realTemplates(train, { vowels, dims: 3 });
+    const t = fit(train);
     for (const sp of test) score(sp, t);
   } else {
     for (let k = 0; k < folds; k++) {
       const trainFold = train.filter((s) => foldOf.get(s.id) !== k);
-      const t = realTemplates(trainFold, { vowels, dims: 3 });
+      const t = fit(trainFold);
       for (const sp of test.filter((s) => foldOf.get(s.id) === k)) score(sp, t);
     }
   }
@@ -1053,20 +1093,41 @@ export function speakerHeldOutEval({
 // Vowels the shipped inventory has no template for — /e/ and /o/. Every decision here is by
 // construction either an abstention or an error; reported on its own so it can neither flatter
 // nor deflate the accuracy above.
-export function outOfInventoryEval({ vowels = HB_EXTRA, dims = null } = {}) {
+// The decline-only templates (VOWEL_REJECT_TEMPLATES): the per-vowel mean scale-normalised
+// residual over every Hillenbrand speaker, exactly as `realTemplates` builds a named template.
+// There is no P&B row to blend with — P&B did not record these vowels.
+export function rejectTemplateRecipe(vowels = Object.keys(VOWEL_REJECT_TEMPLATES), speakers = null) {
+  return realTemplates(speakers || realSpeakers({ vowels: HB_FULL }), { vowels, dims: 3 });
+}
+
+// How the out-of-inventory vowels fare, per vowel. With `rejectTemplates: 'heldout'` (default)
+// the decline-only templates are rebuilt 5-fold with each test speaker left out, the same fold
+// assignment as speakerHeldOutEval, so a speaker's own /o/ never helps decline it. Pass an
+// object to fix them (e.g. {} for the classifier as it was before December 2026).
+export function outOfInventoryEval({ vowels = HB_EXTRA, dims = null, rejectTemplates = 'heldout', folds = 5, seed = 1 } = {}) {
   const all = realSpeakers({ vowels: HB_FULL });
-  const got = {};
+  const foldOf = new Map();
+  all.slice().sort((a, b) => a.id.localeCompare(b.id)).forEach((s, i) => foldOf.set(s.id, (i + seed) % folds));
+  const rejectFor = (k) => (rejectTemplates === 'heldout'
+    ? rejectTemplateRecipe(undefined, all.filter((s) => foldOf.get(s.id) !== k))
+    : rejectTemplates);
+  const got = {}, perVowel = {};
   let abstain = 0, named = 0;
-  for (const sp of all) {
-    for (const v of vowels) {
-      const i = sp.index[v];
-      if (i == null) continue;
-      const c = classifyVowel(sp.residuals[i], { templates: VOWEL_TEMPLATES, dims, preNormalized: true });
-      if (c.vowel === null) abstain++;
-      else { named++; (got[v] ||= {}); got[v][c.vowel] = (got[v][c.vowel] || 0) + 1; }
+  for (let k = 0; k < folds; k++) {
+    const reject = rejectFor(k);
+    for (const sp of all.filter((s) => foldOf.get(s.id) === k)) {
+      for (const v of vowels) {
+        const i = sp.index[v];
+        if (i == null) continue;
+        const c = classifyVowel(sp.residuals[i], { templates: VOWEL_TEMPLATES, dims, preNormalized: true, rejectTemplates: reject });
+        const pv = (perVowel[v] ||= { n: 0, abstain: 0, named: 0 });
+        pv.n++;
+        if (c.vowel === null) { abstain++; pv.abstain++; } else { named++; pv.named++; (got[v] ||= {}); got[v][c.vowel] = (got[v][c.vowel] || 0) + 1; }
+      }
     }
   }
-  return { n: abstain + named, abstain, named, abstentionRate: (abstain + named) ? abstain / (abstain + named) : 0, got };
+  for (const pv of Object.values(perVowel)) pv.abstentionRate = pv.n ? pv.abstain / pv.n : 0;
+  return { n: abstain + named, abstain, named, abstentionRate: (abstain + named) ? abstain / (abstain + named) : 0, got, perVowel };
 }
 
 // ---------------------------------------------------------------------------------------------
