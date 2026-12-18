@@ -1616,6 +1616,58 @@ vowel's duration, and the app has no vowel boundary to measure from. Every gain 
 window), and that is the one place with no ground truth to check it. Not shipped until labelled
 connected speech exists to test it on.
 
+#### Phase 5 follow-up: vowel-pair cues re-measured, and /i/ moved (December 18, 2026)
+
+`tools/vowel-cue-diagnostics.mjs` re-runs the vowel-pair measurements above from committed code
+(the earlier scripts were not kept). The cue ceilings reproduce: on the corpus tracks, ten named
+vowels, an LDA oracle held out by speaker goes 75.3% static → 85.9% with speaker-relative duration →
+85.1% with movement → 90.4% with both. Three things the earlier entry did not separate:
+
+- *The largest live pair error was a template, not a missing cue.* Fed the corpus's own formant
+  tracks for the same frames, the shipped classifier named real /i/ on 51% of frames (47% live), and
+  on real recordings it read /i/ as /ɪ/ on 45% of tokens and /ɪ/ as /i/ on 0%. An oracle on a single
+  frame's shape, no duration and no movement, cuts that to 6%. The blended /i/ sat at r′1 0.541
+  because P&B measured /i/'s F1 lower than Hillenbrand did (0.466 against 0.616); the live LPC
+  path measures it the way Hillenbrand did (live /i/ frames: 0.66).
+- *Most of the /u/–/ʊ/ movement cue is the /d/.* /ʊ/'s r′₂ rises 0.057 over 20–50% of the vowel and
+  0.132 over 50–80%; movement to 80% leaves 1–2% pair confusion, movement to 50% about 11%. A
+  steady /ʊ/ reads as /u/ under any movement model.
+- */æ/–/ɛ/ needs duration, so the vowel's end.* Causally, from frames up to τ after voicing onset,
+  the pair stays at 50–60% correct through 300 ms. Duration in the model turns a 1 s hold of /i/,
+  /ɪ/ or /ɛ/ into /æ/.
+
+**Applied: /i/ is Hillenbrand's alone** (`HILLENBRAND_ONLY_VOWELS` in tools/resonance-benchmark.mjs;
+every other vowel keeps the blend). By its definitions, `VOWEL_RESIDUAL_SD` is then
+[0.2949, 0.2884, 0.0193] (r₁ 0.3086 → 0.2949) and the P&B scatter in those units 0.2098 → 0.2159,
+gate 0.629 → 0.648. The regression check is symmetry: the best linear boundary on these formants
+confuses /i/ and /ɪ/ about equally (11% / 12%), so /i/ may not be lost to /ɪ/ more than twice as
+often as /ɪ/ is lost to /i/ (resonance-dprime.test.mjs). It failed at 33 tokens against 2.
+
+| | Before | After |
+|---|---:|---:|
+| Published formants held out by speaker ('blended'): correct / wrong / abstain | 59.4 / 28.3 / 12.4% | 60.2 / 27.3 / 12.4% |
+| Same: /i/ correct; /i/→/ɪ/ and /ɪ/→/i/ tokens | 66%; 34 and 2 | 80%; 15 and 9 |
+| Real audio, per frame: correct / wrong / abstain | 49.8 / 34.6 / 15.6% | 52.1 / 32.3 / 15.5% |
+| Real audio, per token correct | 59.6% | 61.4% |
+| Real audio, /i/ / /ɪ/ frames correct | 41 / 84% | 63 / 83% |
+| Real audio, named frames with an f2Position label error > 3% (12 vowels) | 28.6% | 26.0% |
+| Real audio, /e/ frames named /i/ | 3.9% | 11.1% |
+| /o/ declined, published formants held out | 71.2% | 69.8% |
+| Live check (rho-rhotic) F0 110 / 130 / 180 | 97.3 / 97.0 / 96.0% | 97.2 / 96.9 / 95.8% |
+| Rainbow Passage: vowel yield / displayed mean / frames relabelled | 82.2% / 0.4667 / — | 81.4% / 0.4667 / 6 of 129 |
+
+The scale and frame-validity are unchanged (clean, 20 dB white and pink; 12 dB still quarantined).
+One cost the live check cannot see, because it plays P&B male vowels: P&B's female /æ/ norm now
+reads as /ɝ/. It was on the edge before (0.478 from /æ/, 0.482 from /ɝ/, posterior 0.509) and the
+narrower r₁ SD tips it (0.499 against 0.491). On Hillenbrand's recordings /æ/→/ɝ/ stays at 11% of
+frames. /u/ was measured the same way and left blended: Hillenbrand's /u/ takes /u/→/ʊ/ from 39%
+to 25% of tokens but makes P&B's female /ʊ/ read as /u/ and costs live /ʊ/ six points.
+
+Not applied: duration and movement. Neither is available while a vowel is being held, duration
+inverts a hold, and on the Rainbow Passage a duration relabel would change 13 of 34 pair-labelled
+voiced runs (mean run 39 ms, so a run is not a vowel). No /e/ template: with a static template /e/
+takes 18% of /ɪ/, and its mislabel moves f2Position by ~2%.
+
 ### Phase 6 — Port alignment — **C++ LANDED; Kotlin still open**
 
 - **C++ extended from ΔF-only to the scale/pattern split.** `voxFitFormantScale`,

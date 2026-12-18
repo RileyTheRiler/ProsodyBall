@@ -24,7 +24,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MockAudioContext } from './run-eval-harness.mjs'; // eslint-disable-line no-unused-vars
 import { readPcm16, resample, AUDIO_DIR } from './real-audio-benchmark.mjs';
-import { realTemplates, realSpeakers, HB_SET, buildTemplates, pbSpeaker, FULL_SET } from './resonance-benchmark.mjs';
+import { realTemplates, realSpeakers, HB_SET, buildTemplates, blendTemplates, pbSpeaker, FULL_SET } from './resonance-benchmark.mjs';
 import { classifyVowel, formantPatternResiduals, normalizeResidualScale, VOWEL_TEMPLATES } from '../dsp-utils.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -314,8 +314,13 @@ export async function report() {
   console.log('\n7. TEMPLATE PLACEMENT, offline on the same live frames (shipped SD, scatter and gates)');
   const HBT = realTemplates(realSpeakers({ vowels: HB_SET }), { vowels: HB_SET, dims: 3 });
   const pbNorms = ['male', 'female'].map((s) => pbSpeaker(s));
-  const variants = { shipped: () => VOWEL_TEMPLATES, 'Hillenbrand /i/ (held out by speaker)': (k) => ({ ...VOWEL_TEMPLATES, i: realTemplates(realSpeakers({ vowels: HB_SET }).filter((s) => foldOf.get(s.id) !== k), { vowels: ['i'], dims: 3 }).i }),
-    'Hillenbrand /i/ and /u/': () => ({ ...VOWEL_TEMPLATES, i: HBT.i, u: HBT.u }), 'Hillenbrand only': () => HBT, 'P&B only': () => buildTemplates(FULL_SET) };
+  // The shipped /i/ is Hillenbrand's mean over all 139 speakers, so on these speakers it is
+  // in-sample; the held-out row rebuilds it from the other folds' speakers. 'Blended /i/' is the
+  // template before December 18, 2026 (P&B and Hillenbrand averaged), scored with today's SDs.
+  const variants = { shipped: () => VOWEL_TEMPLATES,
+    'shipped, /i/ held out by speaker': (k) => ({ ...VOWEL_TEMPLATES, i: realTemplates(realSpeakers({ vowels: HB_SET }).filter((s) => foldOf.get(s.id) !== k), { vowels: ['i'], dims: 3 }).i }),
+    'blended /i/ (before)': () => ({ ...VOWEL_TEMPLATES, i: blendTemplates(buildTemplates(FULL_SET), HBT, ['i']).i }),
+    'Hillenbrand /u/ as well': () => ({ ...VOWEL_TEMPLATES, u: HBT.u }), 'Hillenbrand only': () => HBT, 'P&B only': () => buildTemplates(FULL_SET) };
   for (const [name, mk] of Object.entries(variants)) {
     let n = 0, c = 0; const tokP = [], tokR = [];
     for (const t of toks.filter((x) => TEN.includes(x.v))) {

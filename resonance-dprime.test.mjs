@@ -302,9 +302,13 @@ test('pooling ΔF opens a third dimension; a sustained hold closes it again', ()
   const heldI = formantPatternResiduals(fi, fitFormantScale(fi).deltaF).slice(0, 3);
   const dPooled = templateDistance(heldI, pooledT.i, 3, residualSdFor('pooled'));
   assert.ok(dPooled > 0.9, `held /i/ to pooled-frame /i/ template = ${dPooled.toFixed(3)}`);
-  // Against the shipped (invariant) templates the same held vowel is right on top of its own.
-  const dInv = templateDistance(heldI, VOWEL_TEMPLATES.i, 2, invSd);
-  assert.ok(dInv < 0.3, `held /i/ to shipped /i/ template = ${dInv.toFixed(3)}`);
+  // Against the same corpus's invariant-frame templates the same held vowel is right on top of
+  // its own. Both sides are P&B, so this compares FRAMES and nothing else. (It used to use the
+  // shipped /i/, which since December 18, 2026 is Hillenbrand's: a P&B /i/ sits 0.37 from it in
+  // P&B SD units — a corpus difference, not a frame one — and is still named /i/, which the
+  // /i/–/ɪ/ boundary test asserts.)
+  const dInv = templateDistance(heldI, buildTemplates(FULL_SET).i, 2, invSd);
+  assert.ok(dInv < 0.3, `held /i/ to the P&B invariant /i/ template = ${dInv.toFixed(3)}`);
 });
 
 test('the shipped vowel templates are the fixtures\' own residuals, not free parameters', async () => {
@@ -958,6 +962,29 @@ test('/o/ is declined as out-of-inventory; /e/ is still named, and that is measu
   // decision stays visible, not drifted into.
   assert.equal(oo.perVowel.e.abstentionRate, before.perVowel.e.abstentionRate);
   assert.ok(oo.perVowel.e.abstentionRate < 0.15);
+});
+
+test('/i/ sits where real /i/ is: the /i/–/ɪ/ boundary does not lean toward /ɪ/', () => {
+  // The blend put /i/ at r′1 0.541, halfway to P&B's 0.466. Hillenbrand's speakers measure
+  // 0.61–0.66, and so does the live LPC path: fed the corpus's own formant tracks, the shipped
+  // classifier named real /i/ correctly on only 51% of frames, and on real recordings it read /i/
+  // as /ɪ/ on 45% of tokens (tools/vowel-cue-diagnostics.mjs). That is a misplaced boundary, not a
+  // missing cue: the best linear boundary on these same formants (an LDA oracle, held out by
+  // speaker) confuses the pair symmetrically, /i/→/ɪ/ 11% against /ɪ/→/i/ 12%. So the test is
+  // symmetry, with a factor of two for slack: /i/ may not be lost to /ɪ/ more than twice as often
+  // as /ɪ/ is lost to /i/. With the blended /i/ it was 33 tokens against 2.
+  for (const mode of ['shipped', 'blended']) {
+    const e = speakerHeldOutEval({ templates: mode });
+    const iAsI = e.confusion['i→ɪ'] || 0, ɪAsI = e.confusion['ɪ→i'] || 0;
+    assert.ok(iAsI <= 2 * ɪAsI,
+      `${mode}: /i/ named /ɪ/ on ${iAsI} tokens, /ɪ/ named /i/ on ${ɪAsI}`);
+  }
+  // Hillenbrand's /i/ does not cost P&B its own /i/, which is what the blend exists to keep.
+  for (const sex of ['male', 'female']) {
+    const spk = pbSpeaker(sex);
+    const c = classifyVowel(spk.residuals[FULL_SET.indexOf('i')], { preNormalized: true });
+    assert.equal(c.vowel, 'i', `P&B ${sex} /i/ read as ${c.vowel}`);
+  }
 });
 
 test('the /o/ template is the Hillenbrand recipe, and it can only decline, never name', () => {
