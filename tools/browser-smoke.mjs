@@ -464,7 +464,7 @@ async function checkTeleprompter(p) {
   const line = () => p.$eval('#teleprompterOverlay', b => b.textContent);
   const first = await line();
   if (!first.startsWith('When the sunlight')) throw new Error('missing Rainbow Passage');
-  await p.keyboard.press('Space');
+  await p.keyboard.press(' ');
   const second = await line();
   if (second === first) throw new Error('Space did not advance the text');
   await p.click('#promptPrevious');
@@ -968,7 +968,9 @@ if (!serverReady) {
 let browser;
 try {
   const launchArgs = browserName === 'firefox'
-    ? { browser: 'firefox', headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox'] }
+    ? { browser: 'firefox', headless: true,
+        // Use Firefox's clocked audio backend on CI hosts without a sound card.
+        extraPrefsFirefox: { 'media.autoplay.default': 0, 'media.cubeb.force_mock_context': true }, args: ['--no-sandbox', '--disable-setuid-sandbox'] }
     : { headless: 'new', args: ['--no-sandbox', '--disable-setuid-sandbox'] };
 
   const localExecutable = process.env['PUPPETEER_' + browserName.toUpperCase() + '_EXECUTABLE_PATH'];
