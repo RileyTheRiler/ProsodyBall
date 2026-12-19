@@ -38,9 +38,18 @@ export async function attachCapture(analyzer, highPass) {
     stats.mode = 'polling';
     console.warn('Audio processor failed. Falling back to display-timed measurements.');
   };
-  const handle = { close };
-  node.port.onmessage = ({ data: { samples, index, end } }) => {
+  let pcmToken = null;
+  const lend = (reserve, token) => node.port.postMessage({ reserve, token }, reserve ? [reserve.buffer] : []);
+  const handle = {
+    close,
+    setPcmRecording(token) {
+      pcmToken = token;
+      lend(token == null ? null : new Float32Array(4096 + Math.ceil(ctx.sampleRate / 2)), token);
+    },
+  };
+  node.port.onmessage = ({ data: { samples, index, end, reserve, used, token } }) => {
     if (analyzer.capture !== handle || !analyzer.isActive) return;
+    const extra = reserve && token === pcmToken ? reserve.subarray(0, used) : null;
     try {
       // Queued messages can survive a blocked main thread. Do not replay
       // stale feedback after a stall or while the audio context is suspended.
@@ -49,6 +58,11 @@ export async function attachCapture(analyzer, highPass) {
         previous = index;
         lastEnd = 0;
         analyzer._invalidateInput('late');
+        // A late packet can still contain contiguous recorded samples.
+        // Suppress live measurements and never use a suspended context.
+        if (pcmToken != null && ctx.state === 'running' && !analyzer.waitingForRoomCheck && !analyzer.feedbackPaused) {
+          handle.onFrame?.(extra || samples.subarray(0, 4096), end, false);
+        }
         return;
       }
       const gap = index - previous - 1;
@@ -68,8 +82,9 @@ export async function attachCapture(analyzer, highPass) {
       formants();
       consonants();
       analyzer._analyzeFrame(dt, end / ctx.sampleRate, main.magnitude);
-      handle.onFrame?.(analyzer.timeDomainData, end);
+      handle.onFrame?.(extra || analyzer.timeDomainData, end);
     } finally {
+      if (extra && token === pcmToken) lend(reserve, token);
       node.port.postMessage(samples, [samples.buffer]);
     }
   };

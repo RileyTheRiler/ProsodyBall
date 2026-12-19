@@ -70,6 +70,71 @@ test('stalled consumer has three buffers and a visible sequence gap', () => {
   assert.equal(captureSuffix(x, messages[2].end, messages[3].end), null);
 });
 
+for (const rate of [44100, 48000, 96000]) {
+  test('a WAV reserve recovers a quarter-second stall exactly at ' + rate, () => {
+    globalThis.sampleRate = rate;
+    const p = new Processor();
+    const reserve = new Float32Array(4096 + Math.ceil(rate / 2));
+    p.port.onmessage({ data: { token: 42, reserve } });
+    const packets = [];
+    p.port.postMessage = (message, transfer) => packets.push(structuredClone(message, { transfer }));
+    let start = 0;
+    const advance = () => {
+      globalThis.currentFrame = start;
+      const raw = Float32Array.from({ length: 128 }, (_, i) => start + i);
+      p.process([[raw], [raw]]);
+      start += raw.length;
+    };
+    while (start < 4096 + rate / 4) advance();
+    assert.equal(packets.length, 3);
+    const recycle = packets[0].samples;
+    packets[0].samples = recycle.slice(); // The transfer detaches the original.
+    p.port.onmessage({ data: recycle });
+    while (packets.length < 4 && start < rate) advance();
+    assert.equal(packets.length, 4);
+    const last = packets.at(-1);
+    assert.equal(last.token, 42);
+    assert.ok(last.index > 3);
+    assert.equal(reserve.byteLength, 0);
+    assert.equal(p.reserve, null);
+    let end = 513; // Start recording partway through the first packet.
+    for (const packet of packets) {
+      const window = packet.reserve?.subarray(0, packet.used) ?? packet.samples.subarray(0, 4096);
+      const data = captureSuffix(window, end, packet.end);
+      assert.ok(data?.length);
+      for (const value of data) assert.equal(value, end++);
+      assert.equal(end, packet.end);
+    }
+    assert.deepEqual(last.reserve.subarray(last.used - 4096, last.used), last.samples.subarray(0, 4096));
+  });
+}
+
+test('overflow, a clock jump and cancel all discard incomplete WAV history', () => {
+  for (const reason of ['overflow', 'jump', 'cancel']) {
+    globalThis.sampleRate = 48000;
+    const p = new Processor();
+    const packets = [];
+    p.port.onmessage({ data: { token: 1, reserve: new Float32Array(4096 + 24000) } });
+    p.port.postMessage = message => packets.push(message);
+    const x = new Float32Array(4096);
+    for (let block = 0; block < 3; block++) {
+      globalThis.currentFrame = block * 4096;
+      p.process([[x], [x]]);
+    }
+    assert.ok(p.used > 0);
+    if (reason === 'cancel') p.port.onmessage({ data: { token: null, reserve: null } });
+    const blocks = reason === 'overflow' ? 10 : 4;
+    for (let block = 3; block < blocks; block++) {
+      globalThis.currentFrame = block * 4096 + (reason === 'jump' ? 512 : 0);
+      if (block === blocks - 1) p.port.onmessage({ data: packets[0].samples });
+      p.process([[x], [x]]);
+    }
+    assert.equal(packets[3].reserve, undefined);
+    assert.equal(p.reserve, null);
+    assert.equal(captureSuffix(x, packets[2].end, packets[3].end), null);
+  }
+});
+
 test('Blackman FFT amplitude, two independent smoothing histories and silence', () => {
   const spectrum = new Spectrum(4096);
   const x = Float32Array.from({ length: 4096 }, (_, i) => Math.sin(2 * Math.PI * 20 * i / 4096));

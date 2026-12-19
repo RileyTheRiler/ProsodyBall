@@ -36,6 +36,13 @@ test('a gap in live analysis directs the listener to the independently measured 
   assert.doesNotMatch(clipReadout(clip), /gap/);
 });
 
+test('a shortened take stays labeled even after review replaces the live estimates', () => {
+  const clip = { metrics, interrupted: true, liveAnalysisGap: true };
+  assert.match(clipReadout(clip), /^Stopped early.*saved part/);
+  clip.reviewed = clipSummary({ pitch: { medianHz: 179 } });
+  assert.match(clipReadout(clip), /^Stopped early.*179 Hz/);
+});
+
 test('a multichannel clip identifies which voice was measured when reopened', () => {
   const reviewed = clipSummary({ channels: 2, channelChoice: true, channel: 1, pitch: { medianHz: 142.2 } });
   assert.equal(reviewed.channel, 1);

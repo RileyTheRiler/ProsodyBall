@@ -162,7 +162,7 @@ export async function checkPhone(browser, base) {
       if (!await page.evaluate(() => {
         const g = window.voxGame;
         return window.peer.destroyed && !g.analyzer.audioCtx && !g.isRecording && window.input.track.readyState === 'ended' &&
-          g.recordings.length === 1 && g.recordings[0].blob.size > 0 &&
+          g.recordings.length === 1 && g.recordings[0].blob.size > 0 && g.recordings[0].interrupted &&
           Math.abs(g.recordings[0].metrics.pitchAvgHz - 185) < 1;
       })) throw new Error('phone disconnect lost audio or left tracks running');
       await page.evaluate(async () => {

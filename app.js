@@ -543,7 +543,7 @@ export class VoxBallGame extends SessionController {
         // Keep the usable prefix. Never join material across missing samples.
         this._requestRecordingLimitStop('gap', token);
       };
-      const collect = (data, nowMs) => {
+      const collect = (data, nowMs, measured = true) => {
         if (!this.isRecording || !attempt.accepts(token)) return;
         if (!attempt.encoded) {
           // Preserve the raw waveform like MediaRecorder. Speech gating belongs to metrics.
@@ -552,7 +552,7 @@ export class VoxBallGame extends SessionController {
 
         // Snapshot live analysis so the clip can carry review metrics. The attempt owns
         // and rate-limits this array independently of the audio sample rate.
-        attempt.addMetric(token, nowMs, {
+        if (measured) attempt.addMetric(token, nowMs, {
           hz: measuredPitch(a),
           conf: a.pitchConfidence,
           voiced: measuredPitch(a) != null,
@@ -565,7 +565,7 @@ export class VoxBallGame extends SessionController {
       if (a.capture) {
         const capture = a.capture;
         capture.onGap = interrupted;
-        capture.onFrame = (window, end) => {
+        capture.onFrame = (window, end, measured = true) => {
           if (!attempt.accepts(token) || !this.isRecording) return;
           const data = captureSuffix(window, previousEnd, end);
           if (data === null) {
@@ -576,15 +576,17 @@ export class VoxBallGame extends SessionController {
               a.audioCtx?.state === 'running' && a.stream?.active &&
               a.stream.getAudioTracks?.().some(t => t.readyState === 'live' && t.enabled && !t.muted);
             if (!recording) { interrupted(); return; }
-            attempt.liveAnalysisGap = true;
           } else if (!data.length) return;
+          if (!measured || !data || data.length > 4096) attempt.liveAnalysisGap = true;
           previousEnd = end;
-          collect(data, startedAtMs + 1000 * (end - sampleStart) / this._recSampleRate);
+          collect(data, startedAtMs + 1000 * (end - sampleStart) / this._recSampleRate, measured);
         };
         this._detachCapture = () => {
           capture.onFrame = capture.onGap = null;
+          if (!attempt.encoded) capture.setPcmRecording?.(null);
           this._detachCapture = null;
         };
+        if (!attempt.encoded) capture.setPcmRecording?.(token);
       } else {
         this._recInterval = setInterval(() => collect(null, performance.now()),
           1000 / RECORDING_LIMITS.metricSamplesPerSecond);
@@ -615,6 +617,7 @@ export class VoxBallGame extends SessionController {
   _requestRecordingLimitStop(reason, token) {
     if (this._recordingLimitStopRequested || !this._recordingAttempt?.accepts(token)) return;
     this._recordingLimitStopRequested = true;
+    if (reason === 'gap') this._recordingAttempt.interrupted = true;
     queueMicrotask(async () => {
       if (!this._recordingAttempt?.accepts(token)) return;
       const practice = this.practice?.active && this._recordingAttempt.phraseDef;
@@ -713,6 +716,7 @@ export class VoxBallGame extends SessionController {
             mimeType,
             metrics,
             liveAnalysisGap: !!attempt.liveAnalysisGap,
+            interrupted: !!attempt.interrupted,
             label,
             phrase,
             goalMode,
@@ -1890,7 +1894,10 @@ export class VoxBallGame extends SessionController {
             lost: () => {
               if (signal.aborted || this._stopping || away) return;
               if (opening === request) abortOpening();
-              else if (this.isRunning && this.analyzer.isPhoneMic) void stopGame();
+              else if (this.isRunning && this.analyzer.isPhoneMic) {
+                if (this.isRecording) this._recordingAttempt.interrupted = true;
+                void stopGame();
+              }
               else return;
               showError('Phone mic disconnected. Start again to get a new code.');
             },
@@ -1970,16 +1977,17 @@ export class VoxBallGame extends SessionController {
       }
 
       const activeSource = this.analyzer.source;
-      const finishInput = () => {
+      const finishInput = (interrupted = false) => {
         if (this.analyzer.source !== activeSource) return;
+        if (interrupted && this.isRecording) this._recordingAttempt.interrupted = true;
         if (this.isRunning) void stopGame();
         else if (opening === request) abortOpening();
       };
       if (result.audioElement) {
-        result.audioElement.onended = finishInput;
+        result.audioElement.onended = () => finishInput();
         result.audioElement.onerror = () => {
           if (this.analyzer.source !== activeSource) return;
-          finishInput();
+          finishInput(true);
           showError('Playback was interrupted. Try another file or use Review a recording.');
         };
       }
@@ -1988,7 +1996,7 @@ export class VoxBallGame extends SessionController {
         if (phone) return; // receivePhone owns disconnection during setup and practice
         track.onended = () => {
           if (this.analyzer.source !== activeSource) return;
-          finishInput();
+          finishInput(true);
           showError('🎙 Microphone stream ended unexpectedly. Press Start to resume.');
         };
       });

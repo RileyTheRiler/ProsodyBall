@@ -20,6 +20,11 @@ export function clipSummary(result) {
 }
 
 export function clipReadout(clip) {
+  if (clip.interrupted && !clip.reviewed) return 'Stopped early. Listen to the saved part before comparing.';
+  return (clip.interrupted ? 'Stopped early · ' : '') + clipMeasurements(clip);
+}
+
+function clipMeasurements(clip) {
   const r = clip.reviewed;
   if (r) {
     const prefix = r.channel ? 'Channel ' + r.channel + ' · ' : '';

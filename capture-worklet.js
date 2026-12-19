@@ -8,7 +8,16 @@ class CaptureProcessor extends AudioWorkletProcessor {
     this.raw = new Float32Array(4096);
     this.high = new Float32Array(1024);
     this.free = Array.from({ length: 3 }, () => new Float32Array(5120));
-    this.port.onmessage = ({ data }) => { this.free.push(data); };
+    this.reserve = null;
+    this.used = 0;
+    this.port.onmessage = ({ data }) => {
+      if (data instanceof Float32Array) this.free.push(data);
+      else {
+        this.reserve = data.reserve;
+        this.token = data.token;
+        this.used = 0;
+      }
+    };
     this.quantum = 128;
     this.count = 0;
     this.index = 0;
@@ -27,10 +36,34 @@ class CaptureProcessor extends AudioWorkletProcessor {
       const index = this.index++;
       this.next = 4096 + Math.round(this.index * sampleRate / 60);
       const samples = this.free.pop();
+      const end = currentFrame + i + 1;
+      // Only a WAV take lends a reserve. When all three packets are out,
+      // retain the first missed window and append each new suffix until
+      // the next transfer. Never bridge a break in the audio clock.
+      if (this.reserve && (!samples || this.used)) {
+        const n = this.used ? this.count - this.savedCount : 4096;
+        if (n > 4096 || this.used + n > this.reserve.length ||
+            (this.used && end - this.savedEnd !== n)) {
+          this.reserve = null;
+          this.used = 0;
+        } else {
+          for (let j = 0; j < n; j++) this.reserve[this.used + j] = this.raw[(this.count - n + j) & 4095];
+          this.used += n;
+          this.savedCount = this.count;
+          this.savedEnd = end;
+        }
+      }
       if (!samples) continue;
       for (let j = 0; j < 4096; j++) samples[j] = this.raw[(this.count + j) & 4095];
       for (let j = 0; j < 1024; j++) samples[4096 + j] = this.high[(this.count + j) & 1023];
-      this.port.postMessage({ samples, index, end: currentFrame + i + 1 }, [samples.buffer]);
+      if (this.used) {
+        const { reserve, used, token } = this;
+        this.reserve = null;
+        this.used = 0;
+        this.port.postMessage({ samples, index, end, reserve, used, token }, [samples.buffer, reserve.buffer]);
+      } else {
+        this.port.postMessage({ samples, index, end }, [samples.buffer]);
+      }
     }
     return true;
   }

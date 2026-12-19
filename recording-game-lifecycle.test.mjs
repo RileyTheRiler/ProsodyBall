@@ -195,6 +195,7 @@ test('a missing live window keeps a separate microphone encoder running without 
   const first = await game.stopRecording();
   assert.ok(first.blob.size > 0);
   assert.equal(first.liveAnalysisGap, true);
+  assert.equal(first.interrupted, false);
   assert.equal(first.metrics.sampleCount, 5);
   assert.equal(capture.onFrame, null);
   assert.equal(game.startRecording(), true);
@@ -219,6 +220,7 @@ test('a suspended input, lost microphone or explicit interruption still stops en
     assert.equal(game.isRecording, false, reason);
     assert.equal(capture.onFrame, null, reason);
     assert.equal(game.recordings.length, 1, reason);
+    assert.equal(game.recordings[0].interrupted, true, reason);
     assert.match(notices[0], /interrupted/i);
   }
 });
@@ -243,9 +245,39 @@ test('when both encoder attempts fail, the worklet saves contiguous audio up to 
   assert.equal(clip.mimeType, 'audio/wav');
   assert.equal(clip.blob.size, 44 + 500 * 2);
   assert.equal(clip.duration, 500 / 48000);
+  assert.equal(clip.interrupted, true);
   assert.match(messages[0], /interrupted/i);
   assert.equal(capture.onFrame, null);
   assert.equal(game.getRecordingResourceSnapshot().recordingTimers, 0);
+});
+
+test('a delayed WAV window adds audio once without generating a live measurement', async () => {
+  const game = makeGame();
+  const tokens = [];
+  const a = game.analyzer;
+  a.stream = null;
+  a.audioCtx.currentTime = 0;
+  const capture = a.capture = { setPcmRecording: token => tokens.push(token) };
+  assert.equal(game.startRecording(), true);
+  const token = game._recordingAttempt.id;
+  assert.deepEqual(tokens, [token]);
+  const samples = Float32Array.from({ length: 19200 }, (_, i) => Math.sin(i / 42) * 0.15);
+  capture.onFrame(samples.subarray(0, 4096), 4096, false);
+  assert.equal(game._recordingAttempt.metricSamples.length, 0);
+  capture.onFrame(samples.subarray(800), samples.length);
+  assert.equal(game._recordingAttempt.metricSamples.length, 1);
+  const clip = await game.stopRecording();
+  assert.deepEqual(tokens, [token, null]);
+  assert.equal(clip.liveAnalysisGap, true);
+  assert.equal(clip.interrupted, false);
+  assert.equal(clip.duration, 0.4);
+  const pcm = new Int16Array(await clip.blob.arrayBuffer(), 44);
+  assert.deepEqual(pcm, Int16Array.from(samples, x => x * (x < 0 ? 32768 : 32767)));
+  assert.equal(game.startRecording(), true);
+  assert.notEqual(game._recordingAttempt.id, token);
+  game.cancelRecording();
+  assert.equal(tokens.length, 4);
+  assert.equal(tokens.at(-1), null);
 });
 
 test('without a recorder or worklet, recording declines instead of stitching timer windows', () => {

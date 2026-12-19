@@ -387,7 +387,8 @@ export class RecordingReview {
     this.release();
     const controller = this.controller = new AbortController();
     const { signal } = controller;
-    this.current = { id: source.id, phrase: source.phrase, imported: !!source.imported, reviewSettings: source.reviewSettings };
+    this.current = { id: source.id, phrase: source.phrase, imported: !!source.imported,
+      interrupted: !!source.interrupted, reviewSettings: source.reviewSettings };
     this.el('Name').textContent = source.label || source.name;
     this.el('Status').textContent = 'Reading audio on this device…';
     this.el('Status').classList.remove('is-error');
@@ -573,7 +574,8 @@ export class RecordingReview {
     this.el('Player').hidden = false;
     this.el('Seek').max = r.duration;
     this.el('Notes').hidden = false;
-    this.el('Guidance').textContent = recordingGuidance(r);
+    const interruption = this.current.interrupted ? 'Stopped early. Listen to the saved part before comparing. ' : '';
+    this.el('Guidance').textContent = interruption + recordingGuidance(r);
     this.el('Support').textContent = seconds(r.supportedSec) + ' of ' + seconds(r.voicedSec)
       + ' pitched audio supported a formant estimate (' + Math.round(100 * r.coverage) + '%).'
       + (r.clippedSec ? ' Overloaded windows skipped · ' + seconds(r.clippedSec) + '.' : '');
