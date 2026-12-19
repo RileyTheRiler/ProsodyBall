@@ -11,6 +11,9 @@ const range = x => Math.round(x.lowHz).toLocaleString() + '–' + Hz(x.highHz);
 const seconds = x => x.toFixed(1) + ' s';
 const signed = delta => (delta > 0 ? '+' : '') + delta;
 const fullFit = result => result.resonance?.fourFormantSec >= 0.5 * result.supportedSec;
+const positive = x => Number.isFinite(x) && x > 0;
+const comparableCoverage = result => result.coverage >= 0.35 && !(result.clippedSec > 0.1);
+const atHighPitch = hz => hz >= 260; // extra caution for the upper band in the recording benchmark
 
 // A reference keeps only these numbers. In particular there is no Blob,
 // object URL, name, device ID or time series keeping a deleted take alive.
@@ -18,6 +21,7 @@ export function referenceFor(result, id, phrase) {
   return {
     id, phrase, pitch: result.pitch?.medianHz, spacing: result.resonance?.spacingHz,
     pairedPitch: result.resonance?.pairedPitchHz, fullFit: fullFit(result),
+    comparable: comparableCoverage(result),
     ceilingHz: result.ceilingHz, version: result.metricVersion,
   };
 }
@@ -26,11 +30,17 @@ export function compareTakes(reference, result, phrase) {
   if (reference.phrase && phrase && reference.phrase !== phrase) {
     return 'These prompts differ. Repeat the reference phrase for a closer comparison.';
   }
-  if (!reference.pitch || !result.pitch) return 'Both takes need a clear pitch to compare.';
+  if (!positive(reference.pitch) || !positive(result.pitch?.medianHz)) return 'Both takes need a clear pitch to compare.';
   const delta = Math.round(result.pitch.medianHz - reference.pitch);
   const pitch = 'Median pitch ' + signed(delta) + ' Hz.';
   const r = result.resonance;
-  if (!reference.spacing || !r) return pitch + ' One take has too little resonance evidence.';
+  if (!positive(reference.spacing) || !positive(r?.spacingHz)) return pitch + ' One take has too little resonance evidence.';
+  if (!reference.comparable || !comparableCoverage(result)) {
+    return pitch + ' Limited or overloaded audio. Record both takes in a quiet space before comparing spacing.';
+  }
+  if (!positive(r.pairedPitchHz) || !positive(reference.pairedPitch)) {
+    return pitch + ' No matched pitch reading during the vowel sounds.';
+  }
   if (reference.ceilingHz !== result.ceilingHz || reference.version !== result.metricVersion) {
     return pitch + ' Use the same analysis settings to compare formant spacing.';
   }
@@ -43,7 +53,10 @@ export function compareTakes(reference, result, phrase) {
     return pitch + ' Pitch differed by over two semitones during the vowels. Match pitch more closely to compare spacing.';
   }
   const spacing = Math.round(r.spacingHz - reference.spacing);
-  return pitch + ' Formant spacing ' + signed(spacing) + ' Hz. Small differences may be measurement variation.';
+  const caution = atHighPitch(r.pairedPitchHz) || atHighPitch(reference.pairedPitch)
+    ? ' At higher pitches individual formants are harder to locate. Repeat both takes before interpreting a difference.'
+    : ' Small differences may be measurement variation.';
+  return pitch + ' Formant spacing ' + signed(spacing) + ' Hz.' + caution;
 }
 
 // A real gap always stays blank, including at the clip boundaries.
@@ -59,7 +72,10 @@ export function recordingGuidance(r) {
   if (r.reason === 'short') return 'Try a longer take. Hold a comfortable vowel for two or three seconds.';
   if (!r.resonance) return 'There’s a pitch reading, but too little clear vowel sound for resonance. Try a steady “eh” as in “bed” for two or three seconds.';
   if (r.clippedSec > 0.1) return 'Some audio overloaded and was skipped. Try a lower input level before comparing takes.';
-  if (r.coverage < 0.35 || !fullFit(r)) return 'Limited resonance evidence. For a clearer reading, repeat the same vowel at a comfortable pitch in a quiet space.';
+  if (!comparableCoverage(r) || !fullFit(r)) return 'Limited resonance evidence. For a clearer reading, repeat the same vowel at a comfortable pitch in a quiet space.';
+  if (atHighPitch(r.resonance.pairedPitchHz)) {
+    return 'At this pitch, harmonics are farther apart and spacing can be less reliable. Keep your comfortable pitch and repeat the same vowel to check consistency.';
+  }
   return 'Listen back and notice what feels comfortable. Repeat the same vowel or phrase at a similar pitch and mic distance to compare resonance.';
 }
 
@@ -261,7 +277,7 @@ export class RecordingReview {
     this.el('Notes').hidden = false;
     this.el('Guidance').textContent = recordingGuidance(r);
     this.el('Support').textContent = seconds(r.supportedSec) + ' of ' + seconds(r.voicedSec)
-      + ' pitched audio supported a formant estimate.'
+      + ' pitched audio supported a formant estimate (' + Math.round(100 * r.coverage) + '%).'
       + (r.clippedSec ? ' Overloaded windows skipped · ' + seconds(r.clippedSec) + '.' : '');
     this.el('Scale').hidden = !r.resonance;
     if (r.resonance) {

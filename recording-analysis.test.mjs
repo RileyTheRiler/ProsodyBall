@@ -112,3 +112,31 @@ test('review enforces limits and cancels before allocating a decoder', async () 
   controller.abort();
   await assert.rejects(reviewAudio(new Blob(['a']), { signal: controller.signal }), { name: 'AbortError' });
 });
+
+test('recorded ceiling retry recovers higher pitch at two gains without a speaker profile', async () => {
+  for (const f0 of [260, 310, 350, 390, 415]) {
+    for (const k of [0.9, 1, 1.12]) {
+      const target = fitFormantScale(poles(k)).deltaF;
+      for (const level of [0.008, 0.35]) {
+        const r = await analyzeRecording(vowel(f0, k, 1).map(v => v * level / 0.35));
+        assert.ok(r.resonance, JSON.stringify({ f0, k, level, reason: r.reason }));
+        assert.ok(Math.abs(r.resonance.spacingHz / target - 1) < 0.05, JSON.stringify({ f0, k, level, target }));
+      }
+    }
+  }
+});
+
+test('clean periodic sounds with missing formants cannot get spacing from a few lines', async () => {
+  for (const f0 of [85, 160, 200, 255, 292, 320, 400, 450, 520]) {
+    const sparse = Float32Array.from({ length: sr }, (_, i) => {
+      const a = 2 * Math.PI * f0 * i / sr;
+      return 0.16 * Math.cos(a) + 0.07 * Math.cos(3 * a) + 0.035 * Math.cos(7 * a) + 0.02 * Math.cos(11 * a);
+    });
+    const onlyTwo = synthVowel({ f0, formants: [530, 1350], sampleRate: sr, seconds: 1 });
+    for (const x of [sparse, onlyTwo]) {
+      const r = await analyzeRecording(x);
+      assert.equal(r.resonance, null, 'unsupported fit at ' + f0);
+      assert.ok(r.spacingTrack.every(value => value === 0));
+    }
+  }
+});

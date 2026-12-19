@@ -128,9 +128,10 @@ export function averageVoicedCycles(filtered, length, rate, pitchHz, scratch) {
 // LPC solver. One workspace per stream. The measured arrays have zeros for
 // missing poles and remain independent of display defaults and prior frames.
 export class LpcEstimator {
-  constructor({ multiCeiling = false } = {}) {
+  constructor({ multiCeiling = false, reducedOrder = false } = {}) {
     this._buffers = {};
     this.multiCeiling = multiCeiling;
+    this.reducedOrder = multiCeiling && reducedOrder;
   }
 
   _getBuffer(name, ArrayType, size) {
@@ -214,7 +215,9 @@ export class LpcEstimator {
     }
 
     // Adaptive LPC order: 2 + dsRate/1000 ≈ 13 for 11kHz
-    const order = Math.min(20, Math.max(8, Math.round(2 + dsRate / 1000)));
+    // The optional recorded retry allows one fewer conjugate pole pair.
+    const extra = this.reducedOrder ? 0 : 2;
+    const order = Math.min(20, Math.max(8, Math.round(extra + dsRate / 1000)));
 
     // Autocorrelation
     // A 60 Hz Gaussian lag window discourages narrow noise peaks after

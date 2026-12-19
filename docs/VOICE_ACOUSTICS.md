@@ -90,7 +90,14 @@ needs a timed window. A single pitch has no range to report.
   The pool expires after 0.6 seconds without a fresh fit.
 - **Recorded review.** The [clip analyzer](../recording-analysis.js) checks
   three upper frequency limits for LPC. At least two estimates must agree,
-  with support from a neighboring frame. Reporting median spacing requires
+  with support from a neighboring frame. If four corroborated formants
+  are unavailable, the analyzer tries a model with one fewer pole pair.
+  Each model needs its own agreement. It checks spectral energy around
+  candidate formants and rejects certain broad peaks split into adjacent
+  harmonics. [Vallabha and Tuller](https://www.sciencedirect.com/science/article/abs/pii/S0167639301000498)
+  discuss the effects of pitch, prediction order and neighboring formants
+  on estimates. The thresholds here are engineering choices.
+  Reporting median spacing requires
   at least 0.32 seconds of supported estimates covering at least 12% of
   pitched time. This independent analysis can differ from the live display.
 

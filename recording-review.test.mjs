@@ -36,3 +36,23 @@ test('review cursor reports evidence only within one half-hop of an actual readi
   assert.equal(at(1), null);
   assert.equal(at(NaN), null);
 });
+
+test('sparse, clipped or missing paired evidence cannot yield a spacing comparison', () => {
+  for (const r of [
+    { ...result, coverage: 0.15 },
+    { ...result, clippedSec: 0.4 },
+    { ...result, resonance: { ...result.resonance, pairedPitchHz: undefined } },
+    { ...result, resonance: { ...result.resonance, pairedPitchHz: NaN } },
+  ]) {
+    for (const answer of [compareTakes(ref, r, 'hello'), compareTakes(referenceFor(r, 'other', 'hello'), result, 'hello')]) {
+      assert.match(answer, /Median pitch/);
+      assert.doesNotMatch(answer, /Formant spacing|NaN/);
+    }
+  }
+});
+
+test('higher pitches get a consistency prompt without directing the speaker to lower their pitch', () => {
+  const r = { ...result, resonance: { ...result.resonance, pairedPitchHz: 280 } };
+  assert.match(recordingGuidance(r), /Keep your comfortable pitch/);
+  assert.match(compareTakes(referenceFor(r, 'other', 'hello'), r, 'hello'), /higher pitches/);
+});

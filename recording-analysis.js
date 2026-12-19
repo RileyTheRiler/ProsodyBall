@@ -69,7 +69,44 @@ function supportedBand(magnitude, noise, frequency, pitch) {
   return supportedFormantBand(magnitude, frequency, pitch, BIN_HZ);
 }
 
-function estimateScale(solver, samples, pitch, magnitudes, ceilings, noise) {
+function power(magnitude, frequency, radius = 170) {
+  const lo = Math.max(1, Math.round((frequency - radius) / BIN_HZ));
+  const hi = Math.min(magnitude.length - 1, Math.round((frequency + radius) / BIN_HZ));
+  let sum = 0;
+  for (let i = lo; i <= hi; i++) sum += magnitude[i] ** 2;
+  return sum;
+}
+
+// A few widely spaced lines can have an excellent F0 and generate several
+// convincing poles. Ask for a neighboring pair of lower harmonics too.
+function adjacentHarmonics(magnitude, pitch) {
+  let previous = false;
+  for (let k = 1; k <= 6; k++) {
+    const current = supportedFormantBand(magnitude, k * pitch, pitch, BIN_HZ);
+    if (current && previous) return true;
+    previous = current;
+  }
+  return false;
+}
+
+// At very low power a harmonic can be just the fading tail of a lower
+// resonance. Look for either a rise or a shoulder in the local envelope.
+function hasShoulder(magnitude, frequency, pitch) {
+  const center = Math.round(frequency / pitch) * pitch;
+  const before = power(magnitude, center - pitch, pitch / 2);
+  const here = power(magnitude, center, pitch / 2);
+  const after = power(magnitude, center + pitch, pitch / 2);
+  return here >= before || after >= here || here * here >= 4 * before * after;
+}
+
+// A broad peak can split into two neighboring harmonics and shift all
+// later assignments. The 25% tolerance around one harmonic step is an
+// engineering guard.
+function unresolved(gap, a, b, pitch) {
+  return gap < 1.25 * pitch && Math.max(a, b) >= 0.75 * pitch;
+}
+
+function fitCeilings(solver, samples, pitch, magnitudes, ceilings, noise, totalPower) {
   const fits = [], full = [];
   for (const ceiling of ceilings) {
     const r = solver.measure(samples, REVIEW_SAMPLE_RATE, ceiling);
@@ -78,8 +115,22 @@ function estimateScale(solver, samples, pitch, magnitudes, ceilings, noise) {
       bandwidths: r.bandwidths, residual: r.modelResidual,
     });
     const [f1, f2, f3, f4] = accepted;
-    if (!valid || !f1 || !f2 || !f3 || !supportedBand(magnitudes, noise, f3, pitch)) continue;
-    if (f4 && !supportedBand(magnitudes, noise, f4, pitch)) accepted[3] = 0;
+    if (!valid || !f1 || !f2 || !f3) continue;
+    const [b1, b2, b3] = r.bandwidths;
+    if (unresolved(f2 - f1, b1, b2, pitch) || unresolved(f3 - f2, b2, b3, pitch)) continue;
+    if (!supportedBand(magnitudes, noise, f2, pitch)
+        || !supportedBand(magnitudes, noise, f3, pitch)) continue;
+    // Without a background sample, a weak second or third harmonic
+    // can masquerade as F2 and push the real F2 into the F3 slot.
+    if (!noise && f2 < 3.5 * pitch && power(magnitudes, f2) < totalPower * 0.01
+        && !hasShoulder(magnitudes, f2, pitch)) continue;
+    const p3 = power(magnitudes, f3);
+    if (!noise && p3 < totalPower * 1e-7) continue;
+    if (p3 < totalPower * 1e-4 && !hasShoulder(magnitudes, f3, pitch)) continue;
+    // If the apparent F4 lies 30 dB below F3, do not let that weak tail
+    // dominate the scale fit. Recheck the ordinary three-formant rules.
+    if (f4 && (!supportedBand(magnitudes, noise, f4, pitch)
+        || power(magnitudes, f4) < p3 * 1e-3)) accepted[3] = 0;
     // Very wide F1-to-F2 gaps (e.g. a close front vowel) make a
     // three-pole spacing fit particularly sensitive to a missing F4.
     if (!accepted[3] && f2 > 5 * f1) continue;
@@ -96,6 +147,18 @@ function estimateScale(solver, samples, pitch, magnitudes, ceilings, noise) {
   const mid = quantile(values, 0.5);
   const agrees = values.filter(f => close(f, mid, values.length === 2 ? 0.025 : 0.05));
   return agrees.length < 2 ? null : { hz: quantile(agrees, 0.5), hasF4: values === full };
+}
+
+function estimateScale(primary, reduced, samples, pitch, magnitudes, ceilings, noise) {
+  if (!noise && !adjacentHarmonics(magnitudes, pitch)) return null;
+  let totalPower = 0;
+  for (let i = 1; i < magnitudes.length; i++) totalPower += magnitudes[i] ** 2;
+  const first = fitCeilings(primary, samples, pitch, magnitudes, ceilings, noise, totalPower);
+  if (first?.hasF4) return first;
+  // Retry with one fewer pole pair. Each order must independently agree
+  // across ceilings. Never pool votes or borrow poles between orders.
+  const second = fitCeilings(reduced, samples, pitch, magnitudes, ceilings, noise, totalPower);
+  return second?.hasF4 ? second : first ?? second;
 }
 
 function supportedNeighbor(series, i, tolerance) {
@@ -163,6 +226,7 @@ export async function analyzeRecording(samples, {
   const spectrum = new Spectrum(FRAME);
   const hasF4 = new Uint8Array(frames);
   const lpc = new LpcEstimator({ multiCeiling: true });
+  const reduced = new LpcEstimator({ multiCeiling: true, reducedOrder: true });
   const yin = {};
   const ceilings = [...LPC_CEILING_CANDIDATES_HZ]
     .sort((a, b) => Math.abs(a - ceilingHz) - Math.abs(b - ceilingHz)).slice(0, 3);
@@ -181,7 +245,7 @@ export async function analyzeRecording(samples, {
     pitches[i] = hz;
     if (confidence < 0.5) continue;
     spectrum.transform(frame);
-    const estimate = estimateScale(lpc, frame, hz, spectrum.magnitude, ceilings, noise);
+    const estimate = estimateScale(lpc, reduced, frame, hz, spectrum.magnitude, ceilings, noise);
     if (estimate) {
       scales[i] = estimate.hz;
       hasF4[i] = Number(estimate.hasF4);

@@ -27,9 +27,11 @@ gaps in place when you play or scrub through the audio.
 For two takes, choose **Use as reference** on the first and review the second.
 Confirm the same words or vowel and a similar microphone setup. The app checks
 known prompts, analysis version, formant ceiling, whether four formants
-predominated, and the median pitch of frames with spacing estimates. A difference
-over two semitones in those frames suppresses the spacing comparison. This is
-a practical consistency check. A smaller difference can still affect the estimate.
+predominated, and the median pitch of frames with spacing estimates. Each take
+needs at least 35% of pitched time with spacing estimates and no more than
+0.1 seconds of overloaded windows. A pitch difference over two semitones in
+those frames suppresses the spacing comparison. These are practical checks.
+A smaller difference can still affect the estimate.
 
 High pitches leave larger gaps between harmonics, making individual formants
 harder to locate. A change in vowel, background noise, mic processing or the
@@ -112,3 +114,34 @@ For F0 of 260 Hz or higher, just 49 of 61 emitted spacing estimates were within
 61 was 19.75%. This small subset also differs in speaker and vowel composition.
 It motivates caution with high pitch, without showing that pitch alone caused
 the errors.
+
+### Follow-up with a second LPC order and stronger spectral checks
+
+These runs use the same 100 speakers. The previous results had already
+been seen. Treat this as a comparison on familiar data.
+
+| Condition | Pitch within 5% of 1,200 targets | Spacing emitted of 913 targets | Spacing within 5% of emitted | Within 5% of all 913 | Whole takes within 5% of emitted |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Original recordings | 1,175 | 892 | 828 (92.8%) | 90.7% | 94 / 100 |
+| 20 dB white noise | 1,174 | 807 | 737 (91.3%) | 80.7% | 92 / 100 |
+| 20 dB pink noise | 1,175 | 847 | 783 (92.4%) | 85.8% | 94 / 100 |
+| 12 dB white noise | 1,175 | 546 | 487 (89.2%) | 53.3% | 78 / 91 |
+| 12 dB pink noise | 1,172 | 706 | 638 (90.4%) | 69.9% | 87 / 100 |
+
+For the original recordings at F0 of 260 Hz or higher, 59 of 67 emitted
+spacing readings were within 5% and one was withheld. The 90th percentile
+error fell to 8.03%. Across all pitches the median remained 0.74%. Whole
+takes in the two noisiest conditions were less consistent than before, even
+though more individual vowels met the criterion. Which vowels contribute and
+how long they last can change a whole-take result. The table measures single
+recordings before the extra checks for a comparison.
+
+Run `npm run report:recording-challenge` for a separate synthetic check.
+It varies pitch, sound source, resonator frequencies, level, pitch movement
+and noise across 1,620 clips. With seed 1963441, clean signals with four
+or five resonators produced 154 estimates in 180 clips. Of those, 125 were
+within 5% of the target. Two resonators are insufficient to establish the
+three or four formants used here. The analyzer still returned a result on
+15 of 180 clean two-resonator clips, 3 of 180 at 20 dB and zero at 12 dB.
+Repeated agreement can occur even when the resonance assignment is wrong.
+Use playback and repeated, matched recordings to interpret the result.
