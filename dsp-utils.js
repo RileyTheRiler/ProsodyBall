@@ -1311,6 +1311,7 @@ export const FORMANT_SCALE_WEIGHTS = FORMANT_SCALE_CV.map((cv, i) => {
 export function fitFormantScale(formants, {
   weights = FORMANT_SCALE_WEIGHTS,
   residualToleranceHz = 350,
+  scaleTolerance = false,
 } = {}) {
   const empty = { deltaF: 0, n: 0, residualHz: 0, fitQuality: 0, leverage: [] };
   if (!Array.isArray(formants)) return empty;
@@ -1345,7 +1346,14 @@ export function fitFormantScale(formants, {
     wsum += w;
   }
   const residualHz = Math.sqrt(sq / wsum);
-  const fitQuality = clamp01(1 - residualHz / Math.max(1e-6, residualToleranceHz));
+  // Scaling a whole vowel also scales the residual in Hz. A complete
+  // fresh live pattern can use the same relative tolerance above the
+  // nominal 1 kHz spacing. Partial fits retain the fixed limit. This
+  // affects confidence only. The spacing fit and its weights are unchanged.
+  const nominal = FORMANT_SCALE_CENTRE_HZ[1] - FORMANT_SCALE_CENTRE_HZ[0];
+  const limit = scaleTolerance && n === 4
+    ? residualToleranceHz * Math.max(1, deltaF / nominal) : residualToleranceHz;
+  const fitQuality = clamp01(1 - residualHz / Math.max(1e-6, limit));
   return { deltaF, n, residualHz, fitQuality, leverage };
 }
 
@@ -1475,6 +1483,34 @@ export function addScaleFit(pool, { deltaF, weight, accepted }, afterGap) {
   if (!afterGap && pool.at(-2)?.postGap) {
     for (let i = 0; i < pool.length - 2; i++) pool[i].recentWeight = pool[i].weight / (pool.length - 2);
   }
+}
+
+// Short vowels can be over before eight good observations. Only use the
+// last four onsets when all four peaks were resolved on consecutive
+// speech frames and the raw upper peaks agree with the tracked spacing.
+// Exclude any earlier warm-up votes, including votes from before a pause.
+export function poolLiveScale(entries, consecutive, fresh) {
+  const latest = entries.at(-1);
+  if (fresh && entries.length < 8 && consecutive >= 4 && entries.length >= 4 && latest.pattern?.[3] > 0) {
+    const votes = entries.slice(-4);
+    const stable = votes.every(({ pattern, patternHz, deltaF }) =>
+      pattern?.[3] > 0 && Math.abs(patternHz / deltaF - 1) < 0.03 &&
+      Math.abs(patternHz / latest.deltaF - 1) < 0.03 &&
+      Math.abs(pattern[2] / latest.pattern[2] - 1) < 0.05 &&
+      Math.abs(pattern[3] / latest.pattern[3] - 1) < 0.05);
+    if (stable) return poolFormantScale(votes, { minSamples: 4, includeRecent: true });
+  }
+  const pooled = poolFormantScale(entries, { includeRecent: true });
+  // In the first few observations after a gap, a very different old
+  // vowel can still carry most of the weight. Withhold the current value
+  // if it conflicts with both the raw and filtered four-peak estimates.
+  const recent = pooled.recentDeltaF;
+  if (fresh && recent > 0 && latest.pattern?.[3] > 0 &&
+      Math.abs(recent / latest.patternHz - 1) > 0.12 && Math.abs(recent / latest.deltaF - 1) > 0.12 &&
+      entries.slice(-6).some(e => e.postGap)) {
+    pooled.recentDeltaF = 0;
+  }
+  return pooled;
 }
 
 // Returns 0 when the window holds too little to pool — an explicit "no scale yet",

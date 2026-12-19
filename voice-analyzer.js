@@ -1,6 +1,8 @@
 import { Spectrum, realCepstrum } from './audio-spectrum.js';
 import { measuredResonance } from './live-feedback.js';
-import { F3_FLOOR_HZ, hasRhoticBand, LpcEstimator, periodicEvidence, supportedFormantBand } from './formant-estimator.js';
+import {
+  F3_FLOOR_HZ, ambiguousUpperAssignment, hasRhoticBand, LpcEstimator, periodicEvidence, supportedFormantBand,
+} from './formant-estimator.js';
 import { attachCapture, clippedWindow } from './audio-capture.js';
 import {
   clamp01, computeFrameReliability, normalizeAgainstPercentiles, normalizeAgainstRange,
@@ -9,7 +11,7 @@ import {
   snrTier, adaptiveOverSubtraction, NOISE_PROFILE_UPDATE_RATE, steadyStateWeight,
   selectResonanceMethod, semitoneSpread, noiseCalibrationKeepMask, roomCheckLooksLikeSpeech,
   fitPersonalRange, rangeFromExtremeSamples, fitFormantScale, formantPatternResiduals,
-  resonanceAbsoluteV2, addScaleFit, poolFormantScale, resonanceScoreV1,
+  resonanceAbsoluteV2, addScaleFit, poolLiveScale, resonanceScoreV1,
   classifyVowel, f2PositionFromResidual, normalizeResidualScale, VOWEL_TEMPLATE_FORMANTS,
   VOWEL_TEMPLATES, adaptVowelTemplates, ResonanceAggregator, frameValidity,
   formantMeasurementNoise, crossEstimatorAgreement, resonanceConfidence, RESONANCE_CONFIDENCE_FLOOR,
@@ -229,6 +231,8 @@ export class VoiceAnalyzer {
     this.formantScaleFitQuality = 0;
     this.formantScaleFormantsUsed = 0;
     this._scalePool = [];        // rolling window of per-frame weighted ΔF + confidence
+    this._freshScaleFrames = 0;
+    this._ambiguousPair = null;
     this._sinceScaleSec = 0;
     this.resonanceHeld = false;  // a visual bridge must never count as another observation
     this.resonanceEpoch = 0;
@@ -759,6 +763,8 @@ export class VoiceAnalyzer {
     this.formantScaleFitQuality = 0;
     this.formantScaleFormantsUsed = 0;
     this._scalePool = [];
+    this._freshScaleFrames = 0;
+    this._ambiguousPair = null;
     this._sinceScaleSec = 0;
     this.resonanceHeld = false;
     this.formantPatternNormalized = [];
@@ -2103,6 +2109,8 @@ export class VoiceAnalyzer {
       // when they have all gone stale, which is ~0.2 s of continuous non-phonation.
       this._canF1Age++; this._canF2Age++; this._canF3Age++; this._canF4Age++;
       this.resonanceHeld = this.resonancePresent;
+      this._freshScaleFrames = 0;
+      this._ambiguousPair = null;
       const previousQuiet = this._sinceScaleSec;
       this._sinceScaleSec += dt;
       this.canonicalConfidence *= 0.95;
@@ -2647,6 +2655,24 @@ export class VoiceAnalyzer {
     return hasRhoticBand(canonical) && !this._noiseMaskedFormants(canonical.measuredRhotic, canonical?.periodicHz)[2];
   }
 
+  _uncertainUpperFrame(canonical, frameSec) {
+    const [, f2, f3, f4] = canonical?.measuredRhotic ?? [];
+    const previous = this._ambiguousPair;
+    this._ambiguousPair = null;
+    if (this.rhoticFrame || ambiguousUpperAssignment(canonical)) {
+      this._ambiguousPair = { f2, f3, remaining: 0.06 };
+      return !this.rhoticFrame;
+    }
+    // On some holds F4 drops out at alternating window phases. Losing
+    // it briefly cannot resolve the same close pair. A new pair, a new
+    // fourth peak, a gap or 60 ms without confirmation ends this guard.
+    if (!previous || f4 || !(frameSec > 0 && frameSec < previous.remaining) ||
+        !(Math.abs(f2 / previous.f2 - 1) < 0.05 && Math.abs(f3 / previous.f3 - 1) < 0.05)) return false;
+    previous.remaining -= frameSec;
+    this._ambiguousPair = previous;
+    return true;
+  }
+
   get resonanceVowelId() {
     if (!this.vowelId || this._steadyId !== this.vowelId || !(this._steadySeconds >= 0.3)
         || !this.frameValid || this.rhoticFrame || measuredResonance(this) == null) return null;
@@ -2672,6 +2698,13 @@ export class VoiceAnalyzer {
     // the pooled scale where the surrounding vowels put it (see the scale pool below).
     let measured = this._selectCanonicalAssignment(canonical);
     this.rhoticFrame = this._rhoticBandFrame(canonical);
+    const uncertainUpper = this._uncertainUpperFrame(canonical, frameSec);
+    if (uncertainUpper) {
+      // Retain the lower measurements without feeding ambiguous peaks to
+      // the upper trackers or assigning a vowel name from this pattern.
+      const [f1, f2] = canonical.measuredRhotic;
+      measured = [f1, f2, 0, 0];
+    }
     if (this.rhoticFrame) {
       const rr = canonical.measuredRhotic;
       measured = [rr[0], rr[1], 0, rr[3]];
@@ -2795,8 +2828,9 @@ export class VoiceAnalyzer {
     // 0.9 has F3 = 2016 Hz, LPC places it just under the 2000 Hz floor, and the F1+F2 fit showed
     // ΔF ≈ 557 Hz against a true 780 Hz on 59 of 67 frames. Such a frame is absence, not a reading.
     const hasUpperFormant = scaleInputs[2] > 0 || scaleInputs[3] > 0;
+    const complete = accepted.every(f => f > 0);
     const scaleFit = hasUpperFormant
-      ? fitFormantScale(scaleInputs)
+      ? fitFormantScale(scaleInputs, { scaleTolerance: complete })
       : { deltaF: 0, n: 0, residualHz: 0, fitQuality: 0, leverage: [] };
     // A rhotic frame's own fit is not a tract length. Its F3 is gone and a Kalman F3 coasting
     // from the vowel before stands in, while its F4 (Hillenbrand men's /ɝ/: 3347 Hz, the lowest
@@ -2804,7 +2838,7 @@ export class VoiceAnalyzer {
     // /ɝ/ came out ~1300 Hz against the speaker's ~1010, and the shown scale climbed 7–30% over
     // the vowel. So a rhotic frame reports no frame scale, keeps the last ordinary frame's fit
     // quality, and adds nothing to the pool.
-    this.formantScaleFrameHz = this.rhoticFrame ? 0 : scaleFit.deltaF;
+    this.formantScaleFrameHz = this.rhoticFrame || uncertainUpper ? 0 : scaleFit.deltaF;
     if (!this.rhoticFrame) this._lastFitQuality = scaleFit.fitQuality;
     this.formantScaleFitQuality = this.rhoticFrame ? this._lastFitQuality : scaleFit.fitQuality;
     this.formantScaleFormantsUsed = scaleFit.n;
@@ -2812,8 +2846,15 @@ export class VoiceAnalyzer {
     // Only a fresh upper formant can support a new fit. A brief visual
     // bridge is useful across consonants, but a sustained voiced sound
     // without measurable F3/F4 must also let the previous vowel expire.
-    const freshUpperFormant = accepted[2] > 0 || accepted[3] > 0;
+    // An isolated fourth peak is suspect if the fit found both middle
+    // peaks and the validity checks rejected both assignments.
+    const middleRejected = measured[1] > 0 && measured[2] > 0 && !accepted[1] && !accepted[2];
+    const freshUpperFormant = accepted[2] > 0 || (accepted[3] > 0 && !middleRejected);
     this.resonanceHeld = !this.frameValid || !freshUpperFormant || this.rhoticFrame || !scaleFit.deltaF;
+    const resolved = complete && accepted[1] - accepted[0] > bandwidths[0] + bandwidths[1];
+    this._freshScaleFrames = !this.resonanceHeld && this._scalePool.length < 8 &&
+      this.isSpeechFrame && this.pitchConfidence > 0.35 && this.canonicalConfidence > 0 &&
+      scaleFit.fitQuality > 0 && resolved ? this._freshScaleFrames + 1 : 0;
     if (this.resonanceHeld) {
       this._sinceScaleSec += frameSec;
       if (this._sinceScaleSec >= RESONANCE_PAUSE_SEC && this._scalePool.length) {
@@ -2947,8 +2988,8 @@ export class VoiceAnalyzer {
     this.resonanceConfidenceV2 = resonanceConfidence({ ...terms, agreement: this.crossEstimatorAgreement });
     this.resonanceSuppressionConfidence = resonanceConfidence(terms);
 
-    const pooled = poolFormantScale(this._scalePool, { includeRecent: true });
-    const currentDeltaF = pooled.recentDeltaF;
+    const pooled = poolLiveScale(this._scalePool, this._freshScaleFrames, !this.resonanceHeld);
+    const currentDeltaF = uncertainUpper ? 0 : pooled.recentDeltaF;
     const belowFloor = this.resonanceSuppressionConfidence < RESONANCE_CONFIDENCE_FLOOR;
     const expired = this._sinceScaleSec > FORMANT_STALE_FRAMES / 60;
     if (belowFloor || !(currentDeltaF > 0) || expired) {
@@ -2964,6 +3005,7 @@ export class VoiceAnalyzer {
         && (!(currentDeltaF > 0) || !hasUpperFormant);
       this.resonanceSuppressReason = maskedUpperBand ? 'formants-masked-by-noise'
         : this.rhoticFrame ? 'rhotic'
+        : uncertainUpper ? 'ambiguous-formants'
         : expired || !(currentDeltaF > 0) ? 'no-pooled-scale' : this._weakestConfidenceTerm(pitchHz);
       this.resonanceAbsolute = null;
       this.resonanceControl = null;
@@ -3145,6 +3187,8 @@ export class VoiceAnalyzer {
     this._decayCanonicalStream();
     this.resonanceEpoch++;
     this._scalePool.length = this._rhoWindow.length = this._validityHistory.length = 0;
+    this._freshScaleFrames = 0;
+    this._ambiguousPair = null;
     this._lastValidRef.fill(0);
     this._lastValidRefAge.fill(Infinity);
     this._canF1Age = this._canF2Age = this._canF3Age = this._canF4Age = Infinity;

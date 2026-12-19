@@ -1,4 +1,6 @@
-import { LPC_DEFAULT_CEILING_HZ, formantBandSnrDb } from './dsp-utils.js';
+import {
+  LPC_DEFAULT_CEILING_HZ, RESONANCE_V2_REFERENCE_DELTA_F_HZ, formantBandSnrDb,
+} from './dsp-utils.js';
 import { PulseWeighting } from './pulse-weighting.js';
 
 // F4 admission bounds for the downsampled-LPC path (RESONANCE_REDESIGN.md §1.6). See the
@@ -41,6 +43,51 @@ export function hasRhoticBand(canonical, refDeltaF = 1078) {
     && rr[2] >= F3_RHOTIC_FLOOR_HZ && rr[2] < ceiling
     && rr[2] / rr[1] <= RHOTIC_MAX_F3_F2_RATIO
     && !(std[2] > 0 && std[2] < standardMin);
+}
+
+// A cluster near F2 may represent either a lowered F3 or an extra LPC
+// pole. In both cases a scale based on a shifted slot can move very far.
+// Use these shapes only to withhold live feedback. They cannot identify a
+// vowel. The bounds are engineering heuristics checked on development
+// speech, distinct from the published frequencies behind hasRhoticBand.
+export function ambiguousUpperAssignment(canonical) {
+  const [f1, f2, f3, f4] = canonical?.measuredRhotic ?? [];
+  const standard = canonical?.measured?.[2];
+  if (!(f1 > 0 && f2 > f1 && f3 > f2 && standard > 0)) return false;
+  const reference = RESONANCE_V2_REFERENCE_DELTA_F_HZ;
+  if (f3 < F3_FLOOR_HZ) {
+    // The standard pass can take a low fourth peak as its third.
+    return f3 >= F3_RHOTIC_FLOOR_HZ && standard >= 2.5 * reference &&
+      f3 < 0.70 * standard && f3 < 1.5 * f2 && f2 > 0.40 * standard && f2 < 0.55 * standard;
+  }
+  if (f3 !== standard) return false;
+  if (!f4) {
+    // Without F4 restrict this to a particularly close pair near the floor.
+    return f3 < 1.95 * reference && f3 - f2 < 0.5 * reference && f3 < 1.35 * f2;
+  }
+  // A higher-frequency pattern can put F3 above the absolute 2 kHz
+  // boundary. Require both a small gap and a low position relative to F4.
+  return f3 < 2.25 * reference && f3 < 0.65 * f4 && f2 < 0.52 * f4 &&
+    f3 - f2 < 0.19 * f4 && f3 < 1.5 * f2;
+}
+
+// The microphone frame starts part way through a waveform. Initializing
+// the filters with silence introduces a broadband step that can obscure
+// weak upper peaks on low-frequency sounds. Estimate the concentration
+// using RMS slope / RMS signal (approximately 2πf for a low sinusoid).
+// Fade in a constant extension below 600 Hz, reaching full weight at
+// 450 Hz. This proxy is independent of level and does not require an F0.
+export function liveFilterStartWeight(samples, sampleRate) {
+  let power = 0, slope = 0;
+  for (let i = 1; i < samples.length; i++) {
+    const sample = samples[i];
+    const difference = sample - samples[i - 1];
+    power += sample * sample;
+    slope += difference * difference;
+  }
+  if (!(power > 0)) return 0;
+  const frequency = Math.sqrt(slope / power) * sampleRate / (2 * Math.PI);
+  return Math.min(1, Math.max(0, (600 - frequency) / 150));
 }
 
 // A periodic signal can have a clear pitch but no measurable upper vocal
@@ -211,7 +258,9 @@ export class LpcEstimator {
     // than shifting the window by three samples. Linear interpolation is adequate here
     // precisely because the anti-alias filter above has already removed everything near the
     // new Nyquist — there is nothing left for it to distort.
-    let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+    const initialWeight = this.multiCeiling ? 0 : liveFilterStartWeight(td, sampleRate);
+    const first = td[0] * initialWeight;
+    let x1 = first, x2 = first, y1 = first, y2 = first;
     const filtered = this._getBuffer('filtered', Float32Array, dsN);
     let dsIdx = 0;
     let target = dsFactor - 1;
@@ -234,7 +283,7 @@ export class LpcEstimator {
     const averaged = steady && averageVoicedCycles(filtered, dsN, dsRate, periodicHz, this);
     const preEmphasis = averaged ? 0.90 : 0.97;
     const preEmph = this._getBuffer('preEmph', Float32Array, dsN);
-    preEmph[0] = filtered[0];
+    preEmph[0] = filtered[0] - first * preEmphasis;
     for (let i = 1; i < dsN; i++) {
       preEmph[i] = filtered[i] - preEmphasis * filtered[i - 1];
     }
@@ -261,6 +310,10 @@ export class LpcEstimator {
     for (let k = 0; k <= order; k++) {
       let sum = 0;
       for (let i = 0; i < dsN - k; i++) sum += windowed[i] * windowed[i + k];
+      // Removing the step can make the prediction problem ill-conditioned
+      // on very regular holds. Add up to one part per million of the
+      // signal power to the diagonal, including the weighted retry.
+      if (k === 0) sum *= 1 + initialWeight * 1e-6;
       raw[k] = sum;
       R[k] = lagFactor ? sum * Math.exp(-lagFactor * k * k) : sum;
     }
