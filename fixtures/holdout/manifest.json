@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "regression": {
+    "source": "https://doi.org/10.1121/1.411872",
+    "archive": "h95-alldata.zip",
+    "split": "Speaker number modulo 4 differs from 1. All twelve words per speaker.",
+    "languages": ["en"],
+    "speakers": 100,
+    "pitchTargets": 1200,
+    "spacingTargets": 913,
+    "priorCommit": "3a8751f",
+    "recording": {"pitchWithin5": 1175, "spacingEmitted": 898, "spacingWithin5": 839},
+    "live": {"pitchWithin5": 1172, "spacingEmitted": 814, "spacingWithin5": 725}
+  },
+  "independentCandidate": {
+    "source": "https://doi.org/10.7488/ds/139",
+    "annotations": "https://zenodo.org/records/14411925",
+    "languages": ["en", "es"],
+    "status": "unacquired",
+    "restriction": "Reserve the entire corpus for evaluation. Verify use rights, speaker disjointness and time alignments before scoring."
+  }
+}
