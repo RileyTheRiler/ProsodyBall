@@ -44,3 +44,27 @@ test('cycle averaging reduces additive noise, leaves non-repeating input untouch
     }
   }
 });
+
+test('pitch conditioning changes only repeating signals, including when the recent pitch is correct', () => {
+  const lpc = new LpcEstimator();
+  for (const sampleRate of [44100, 48000]) {
+    const f0 = 171;
+    const length = 4096;
+    const samples = (drift) => Float32Array.from({ length }, (_, i) => {
+      const phase = 2 * Math.PI * (f0 * i + drift * i * (i / length - 1)) / sampleRate;
+      return 0.2 * Math.sin(phase) + 0.04 * Math.sin(3 * phase) + 0.01 * Math.sin(14 * phase);
+    });
+    const hold = samples(0), glide = samples(53);
+    const saved = hold.slice();
+    const first = lpc.measure(hold, sampleRate, 5512.5, f0);
+    assert.equal(first.averaged, true);
+    assert.deepEqual(hold, saved);
+    // The glide is at f0 exactly at the window center, but the waveform
+    // changes over four periods. The solve must equal ordinary LPC.
+    const plain = lpc.measure(glide, sampleRate, 5512.5);
+    const moving = lpc.measure(glide, sampleRate, 5512.5, f0);
+    assert.equal(moving.averaged, false);
+    assert.deepEqual(moving, plain);
+    assert.deepEqual(lpc.measure(hold, sampleRate, 5512.5, f0), first);
+  }
+});

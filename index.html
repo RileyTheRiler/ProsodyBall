@@ -5040,6 +5040,7 @@
       }
     }
   </style>
+  <link rel="stylesheet" href="recording-review.css">
 </head>
 
 <body>
@@ -5364,6 +5365,7 @@
                 </div>
               </div>
               <button class="btn-big" id="playBtn">🎙 Start Speaking</button>
+              <button class="btn" type="button" id="reviewFileBtn">Review a recording</button>
               <div class="mic-note">Requires microphone access · All processing is local</div>
             </div>
             <div class="iframe-notice" id="iframeNotice"></div>
@@ -5386,6 +5388,7 @@
               <div class="summary-prosody-bar" id="summaryProsodyBar"></div>
             </div>
             <div class="summary-actions">
+              <button class="btn" type="button" id="summaryReviewBtn" hidden>Review last take</button>
               <button class="btn btn-start" id="summaryBackBtn">↩ Menu</button>
               <button class="btn btn-start" id="summaryAgainBtn">🎙 Again</button>
             </div>
@@ -5535,6 +5538,7 @@
         <button class="btn practice-record" id="practiceRecordBtn"><span class="rec-dot"></span>&nbsp;Record</button>
         <button class="btn" id="practiceSkipBtn">Skip</button>
         <button class="btn" id="practicePlayBtn" hidden>▶ Play</button>
+        <button class="btn" id="practiceReviewBtn" hidden>Review audio</button>
         <button class="btn" id="practiceSpeakBtn" hidden aria-label="Hear a spoken summary of your results">🔊 Hear feedback</button>
         <button class="btn" id="practiceRetryBtn" hidden>Retry</button>
         <button class="btn practice-record" id="practiceNextBtn" hidden>Next phrase</button>
@@ -5715,6 +5719,73 @@
     </div>
   </div>
 
+  <input type="file" id="reviewFileInput" accept="audio/*,.wav,.mp3,.m4a,.webm,.ogg,.flac" hidden>
+  <dialog id="recordingReview" class="recording-review" aria-labelledby="reviewTitle">
+    <header class="review-header">
+      <div>
+        <h2 id="reviewTitle">Recording review</h2>
+        <p id="reviewName" dir="auto"></p>
+      </div>
+      <button id="reviewClose" type="button" aria-label="Close recording review" autofocus>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+      </button>
+    </header>
+    <div class="review-scroll" id="reviewContent">
+      <p id="reviewStatus" role="status" aria-live="polite"></p>
+      <progress id="reviewProgress" max="100" aria-label="Analyzing recording"></progress>
+      <section id="reviewResults" aria-label="Measurements" hidden>
+        <div class="review-readings">
+          <button type="button" id="reviewPitchTab" aria-pressed="true" aria-controls="reviewPlot">
+            <span>Median pitch</span><strong id="reviewPitch"></strong><small id="reviewPitchRange"></small>
+          </button>
+          <button type="button" id="reviewSpacingTab" aria-pressed="false" aria-controls="reviewPlot">
+            <span>Resonance cue</span><strong id="reviewSpacing"></strong><small id="reviewSpacingRange"></small>
+          </button>
+        </div>
+        <div class="review-plot" id="reviewPlot">
+          <div class="review-plot-title"><span id="reviewTrackName">Pitch</span><span id="reviewValue"></span></div>
+          <div class="review-graph" id="reviewGraph">
+            <canvas id="reviewCanvas" aria-hidden="true"></canvas>
+            <div id="reviewCursor" aria-hidden="true"></div>
+          </div>
+          <p class="review-caption">Drag to explore. Gaps mark uncertain or missing readings.</p>
+        </div>
+      </section>
+      <audio id="reviewAudio" preload="metadata" aria-label="Recording"></audio>
+      <div id="reviewPlayer" class="review-player" hidden>
+        <button type="button" id="reviewPlay" aria-label="Play recording">
+          <svg id="reviewPlayIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4v16l13-8z"/></svg>
+          <svg id="reviewPauseIcon" viewBox="0 0 24 24" aria-hidden="true" hidden><path d="M8 5v14M16 5v14"/></svg>
+        </button>
+        <input type="range" min="0" max="1" value="0" step="0.02" id="reviewSeek" aria-label="Position in recording">
+        <span id="reviewTime"></span>
+      </div>
+      <p class="review-caption" id="reviewPlayerMessage" role="status" hidden></p>
+      <section class="review-notes" id="reviewNotes" aria-label="Interpretation" hidden>
+        <p id="reviewGuidance"></p>
+        <p id="reviewSupport"></p>
+        <details id="reviewDetails">
+          <summary>How to read these numbers</summary>
+          <p>Pitch tracks the rate of vocal vibration. Its range covers the middle 80% of detected pitches. Other periodic sounds can register too.</p>
+          <p>The resonance cue is the median estimated spacing of formants, the frequencies your vocal tract emphasizes. The range covers the middle half of accepted estimates. Pitch, vowel, microphone and noise can all change it.</p>
+          <p id="reviewScale"></p>
+          <p>Use these cues to explore what feels right for you. They can’t measure gender, health or vocal effort.</p>
+        </details>
+      </section>
+      <section class="review-compare" id="reviewCompare" aria-label="Compare recordings" hidden>
+        <h3>Compare takes</h3>
+        <p id="reviewReferenceNote"></p>
+        <label id="reviewMatchLabel" hidden><input type="checkbox" id="reviewMatch"> I used the same words or vowel and a similar mic setup.</label>
+        <p id="reviewDifference" role="status" hidden></p>
+        <div class="review-actions">
+          <button id="reviewPin" type="button">Use as reference</button>
+          <button id="reviewForget" type="button" hidden>Clear reference</button>
+        </div>
+      </section>
+      <button type="button" id="reviewAnother">Choose another file</button>
+      <p class="review-privacy">Audio stays in this tab. Files up to 10 minutes and 64 MB.</p>
+    </div>
+  </dialog>
   <script type="module" src="app.js"></script>
 </body>
 

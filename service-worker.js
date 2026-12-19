@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'prosodyball-shell-';
-const CACHE_NAME = `${CACHE_PREFIX}v12`;
+const CACHE_NAME = `${CACHE_PREFIX}v13`;
 const APP_SHELL = [
   './',
   './index.html',
@@ -9,6 +9,11 @@ const APP_SHELL = [
   './audio-spectrum.js',
   './capture-worklet.js',
   './recording-lifecycle.js',
+  './recording-analysis.js',
+  './recording-analysis-worker.js',
+  './recording-review-client.js',
+  './recording-review.js',
+  './recording-review.css',
   './dsp-utils.js',
   './dsp-constants.generated.js',
   './speech-gate.js',

@@ -71,6 +71,22 @@ export function periodicEvidence(spectrum, noiseProfile, binHz, { hz, confidence
   return snr < 10 ? hz : 0;
 }
 
+// A correct pitch can still change within the analysis window. Check
+// repetition of the unmodified waveform before conditioning a noisy frame.
+function repeatsAtLag(samples, length, delay, limit) {
+  const lag = Math.floor(delay);
+  const mix = delay - lag;
+  let error = 0, power = 0;
+  for (let i = 0; i + lag + 1 < length; i++) {
+    const j = i + lag;
+    const y = samples[j] + mix * (samples[j + 1] - samples[j]);
+    const x = samples[i];
+    error += (x - y) ** 2;
+    power += x * x + y * y;
+  }
+  return power > 0 && error < limit * power;
+}
+
 // Keep the original input unmodified until coherence has been checked.
 // Adjacent voiced cycles reinforce each other and reduce uncorrelated
 // noise. A changing vowel or pitch should not be smeared across cycles.
@@ -78,17 +94,7 @@ export function averageVoicedCycles(filtered, length, rate, pitchHz, scratch) {
   if (!(pitchHz > 0 && pitchHz <= rate / 4)) return false;
   const period = rate / pitchHz;
   if (4 * period > length) return false;
-  const lag = Math.floor(2 * period);
-  const mix = 2 * period - lag;
-  let error = 0, power = 0;
-  for (let i = 0; i + lag + 1 < length; i++) {
-    const j = i + lag;
-    const y = filtered[j] + mix * (filtered[j + 1] - filtered[j]);
-    const x = filtered[i];
-    error += (x - y) ** 2;
-    power += x * x + y * y;
-  }
-  if (!(power > 0 && error < 0.15 * power)) return false;
+  if (!repeatsAtLag(filtered, length, 2 * period, 0.15)) return false;
 
   // Fractional lags matter. Rounding can cancel upper harmonics at 11 kHz.
   const count = scratch._getBuffer('periodCount', Uint8Array, length);
@@ -102,7 +108,15 @@ export function averageVoicedCycles(filtered, length, rate, pitchHz, scratch) {
     const to = Math.min(length, length - Math.ceil(shift));
     for (let i = from; i < to; i++) {
       const j = i + offset;
-      sum[i] += frac ? filtered[j] + frac * (filtered[j + 1] - filtered[j]) : filtered[j];
+      // Cubic interpolation reduces attenuation of the upper harmonics.
+      // Only the two boundary samples need linear interpolation.
+      if (frac && j > 0 && j + 2 < length) {
+        const a = filtered[j - 1], b = filtered[j], c = filtered[j + 1], d = filtered[j + 2];
+        sum[i] += b + 0.5 * frac * (c - a + frac * (2 * a - 5 * b + 4 * c - d
+          + frac * (3 * b - 3 * c + d - a)));
+      } else {
+        sum[i] += frac ? filtered[j] + frac * (filtered[j + 1] - filtered[j]) : filtered[j];
+      }
       count[i]++;
     }
   }
@@ -114,8 +128,9 @@ export function averageVoicedCycles(filtered, length, rate, pitchHz, scratch) {
 // LPC solver. One workspace per stream. The measured arrays have zeros for
 // missing poles and remain independent of display defaults and prior frames.
 export class LpcEstimator {
-  constructor() {
+  constructor({ multiCeiling = false } = {}) {
     this._buffers = {};
+    this.multiCeiling = multiCeiling;
   }
 
   _getBuffer(name, ArrayType, size) {
@@ -140,7 +155,15 @@ export class LpcEstimator {
     // Cutoff below the Nyquist of the target rate (which is the ceiling itself) to prevent
     // spectral aliasing. This is critical — without it, energy above the ceiling folds back
     // into the formant region and corrupts F1/F2/F3 estimates.
-    const cutoffHz = ceilingHz * 0.9; // slightly below Nyquist to avoid ringing
+    // Compare cycles across the entire span of the five-cycle average.
+    // Keep at least half the window available when the period is long.
+    // Changing speech stays on ordinary LPC, even in a calibrated noisy room.
+    const period = periodicHz > 0 ? sampleRate / periodicHz : 0;
+    const cycles = period > 0 ? Math.min(4, Math.floor(N / (2 * period))) : 0;
+    const steady = cycles >= 2 && repeatsAtLag(td, N, cycles * period, 0.10);
+    // A two-pole filter rolls off gradually. In steady, noisy windows,
+    // attenuate more noise before downsampling to avoid spurious upper poles.
+    const cutoffHz = ceilingHz * (steady ? 2 / 3 : 0.9);
     const wc = Math.tan(Math.PI * cutoffHz / sampleRate);
     const wc2 = wc * wc;
     const sqrt2 = Math.SQRT2;
@@ -176,7 +199,7 @@ export class LpcEstimator {
     // Keep ordinary LPC unchanged. In a calibrated noisy band, average only
     // when the waveform repeats, then temper pre-emphasis so the residual
     // high-frequency noise does not dominate the fit.
-    const averaged = periodicHz > 0 && averageVoicedCycles(filtered, dsN, dsRate, periodicHz, this);
+    const averaged = steady && averageVoicedCycles(filtered, dsN, dsRate, periodicHz, this);
     const preEmphasis = averaged ? 0.90 : 0.97;
     const preEmph = this._getBuffer('preEmph', Float32Array, dsN);
     preEmph[0] = filtered[0];
@@ -194,11 +217,14 @@ export class LpcEstimator {
     const order = Math.min(20, Math.max(8, Math.round(2 + dsRate / 1000)));
 
     // Autocorrelation
+    // A 60 Hz Gaussian lag window discourages narrow noise peaks after
+    // averaging. Adapt ITU-T G.729 §3.2.1, Eq. 6 to this LPC sample rate.
+    const lagFactor = averaged ? 0.5 * (2 * Math.PI * 60 / dsRate) ** 2 : 0;
     const R = this._getBuffer('R', Float64Array, order + 1);
     for (let k = 0; k <= order; k++) {
       let sum = 0;
       for (let i = 0; i < dsN - k; i++) sum += windowed[i] * windowed[i + k];
-      R[k] = sum;
+      R[k] = averaged ? sum * Math.exp(-lagFactor * k * k) : sum;
     }
     if (R[0] < 1e-10) return null;
 
@@ -230,6 +256,11 @@ export class LpcEstimator {
     // Extract formants from roots: each complex conjugate pair with positive
     // imaginary part gives a formant frequency and bandwidth
     const formants = [];
+    // Only a recording pass can corroborate a candidate across several
+    // independent ceiling settings. Let that pass search up to the
+    // anti-alias corner for higher F4s and keep a narrow F2 candidate.
+    // Dropping that candidate can shift F3 and F4 into the F2 and F3 slots.
+    const maxF4 = this.multiCeiling ? cutoffHz : F4_CEILING_HZ;
     for (let i = 0; i < order; i++) {
       const re = rootsRe[i];
       const im = rootsIm[i];
@@ -244,7 +275,7 @@ export class LpcEstimator {
       // pole up as F1. /ɑ/ at F0 180 reached the F1 slot as 1079 Hz on every frame and read as
       // /æ/; /ɛ/ lost its 536 Hz F1 entirely and abstained. Above F1 a pole that narrow is
       // still treated as a line, not a resonance, so nothing else changes.
-      if (freq >= 90 && freq <= 5000 && bw > 0 && bw < 600) {
+      if (freq >= 90 && freq <= Math.max(5000, maxF4) && bw > 0 && bw < 600) {
         formants.push({ freq, bw, narrow: bw <= F1_LOCK_MAX_BW_HZ });
       }
     }
@@ -265,14 +296,16 @@ export class LpcEstimator {
       // which would corrupt the multi-ceiling comparison the search depends on.
       const minSep = 200;
       for (const fm of formants) {
-        if (fm.narrow && !(f1 === 0 && fm.freq >= 150 && fm.freq <= 1200)) continue;
+        const narrowF2 = this.multiCeiling && f1 && !f2 && fm.freq >= 600
+          && fm.freq <= 3500 && fm.freq > f1 + minSep;
+        if (fm.narrow && !narrowF2 && !(f1 === 0 && fm.freq >= 150 && fm.freq <= 1200)) continue;
         if (f1 === 0 && fm.freq >= 150 && fm.freq <= 1200) {
           f1 = fm.freq; f1Bw = fm.bw;
         } else if (f2 === 0 && fm.freq >= 600 && fm.freq <= 3500 && fm.freq > f1 + minSep) {
           f2 = fm.freq; f2Bw = fm.bw;
         } else if (f3 === 0 && fm.freq >= f3FloorHz && fm.freq <= 4500 && fm.freq > f2 + minSep) {
           f3 = fm.freq; f3Bw = fm.bw;
-        } else if (f3 > 0 && f4 === 0 && fm.freq >= 3000 && fm.freq <= F4_CEILING_HZ
+        } else if (f3 > 0 && f4 === 0 && fm.freq >= 3000 && fm.freq <= maxF4
                  && fm.freq > f3 + minSep && fm.bw < F4_MAX_BW_HZ) {
         // --- F4 (docs/RESONANCE_REDESIGN.md §1.6, §5) ---
         // F4 sits inside the band this path already analyses -- after 4x decimation the
@@ -327,6 +360,7 @@ export class LpcEstimator {
       bandwidthsRhotic: [rhoticSlots.f1Bw < 999 ? rhoticSlots.f1Bw : 0,
         rhoticSlots.f2Bw < 999 ? rhoticSlots.f2Bw : 0, rhoticSlots.f3Bw, rhoticSlots.f4Bw],
       modelResidual,
+      averaged,
       converged,
       ceilingHz,
     };

@@ -1,0 +1,93 @@
+# Voice acoustics for practice and review
+
+Start with the sound the client wants to explore. Ask how it felt and what they
+noticed on playback. A higher or lower reading can serve different goals.
+[ASHA’s guidance](https://www.asha.org/practice-portal/professional-issues/gender-affirming-voice-and-communication/)
+emphasizes individual goals, language and privacy. [Research with trans women](https://pubmed.ncbi.nlm.nih.gov/38503674/)
+and [research on transmasculine voices](https://pubmed.ncbi.nlm.nih.gov/40673777/)
+show that listeners use several cues and can weigh them differently. No meter
+here determines gender, voice health or success.
+
+## Compare two takes
+
+1. Use one voice in a quiet space. Keep the microphone, distance and input
+   settings the same. During the room check, let the mic hear the room alone.
+2. Hold a comfortable vowel such as “eh” in “bed” for two or three seconds.
+   Pause, then repeat it at a similar pitch and volume. Choose a familiar
+   vowel in the client’s language. For speech practice, repeat the same phrase.
+3. Listen back. Compare the middle of each vowel, then the whole phrase.
+   Look for a change that repeats across takes. A small difference can come
+   from the microphone, the vowel or measurement variation.
+4. A blank means there was too little usable evidence. If only pitch appears,
+   try recording a longer, steady vowel. Move back or reduce input gain if the
+   sound clips. If the reading stays uncertain, use playback and the client’s
+   impressions.
+
+## Read the feedback
+
+**Pitch** estimates fundamental frequency (F0) in hertz. The vocal tract
+reinforces certain frequencies, called formants. **Resonance** on this meter
+estimates their spacing (ΔF). Moving the tongue or lips can shift the meter
+even at a steady pitch. [Anikin and colleagues](https://link.springer.com/article/10.3758/s13428-023-02288-x)
+explain why comparing matched vowels matters and why the estimate cannot
+establish anatomical vocal tract length.
+
+At higher pitches the harmonics lie farther apart. A strong harmonic can
+pull the estimated formant away from the actual resonance, a bias seen in
+[physical vocal tract models](https://pmc.ncbi.nlm.nih.gov/articles/PMC10858790/).
+The weight display is also an indirect cue. [Vowel shape affects harmonic
+levels](https://pubmed.ncbi.nlm.nih.gov/17471742/) and [nasalization affects
+cepstral prominence](https://pmc.ncbi.nlm.nih.gov/articles/PMC6767134/).
+Neither establishes vocal effort or strain.
+
+## How the estimates work
+
+- **Live analysis.** A [YIN-based pitch estimate](https://pubmed.ncbi.nlm.nih.gov/12002874/)
+  follows recent audio. A separate voicing check targets the center of the
+  4,096-sample formant window. [Linear predictive coding](../formant-estimator.js)
+  (LPC) estimates formants F1–F4. The app checks their order, bandwidth,
+  continuity, model fit and noise exposure. A fresh fit requires upper-formant
+  evidence from F3 or F4. An r-colored vowel can lower F3 enough to mislead
+  the fit, so detected rhotic frames add no new spacing evidence.
+- **Noise conditioning.** When the 2–4.8 kHz band is less than 10 dB above
+  calibrated room power, a reliable pitch can enable an extra check. If the
+  waveform repeats over up to four periods, the solver lowers the low-pass
+  cutoff before downsampling. A second check lets it average up to five
+  aligned cycles, reduce pre-emphasis and apply a 60 Hz Gaussian window to
+  the autocorrelations, adapted from [G.729, equation 6](https://course.ece.cmu.edu/~ece796/documents/g729.pdf#page=13).
+  After averaging, the original spectrum must also support harmonics near
+  each accepted upper formant.
+- **Live display.** The [weighted fit](../dsp-utils.js) estimates ΔF from
+  `Fᵢ ≈ (i − 0.5) × ΔF`. The [analyzer](../app.js) pools 8–100 fresh fits
+  using a weighted median. Brief holds bridge gaps without adding evidence.
+  The pool expires after 0.6 seconds without a fresh fit.
+- **Recorded review.** The [clip analyzer](../recording-analysis.js) checks
+  three upper frequency limits for LPC. At least two estimates must agree,
+  with support from a neighboring frame. Reporting median spacing requires
+  at least 0.32 seconds of supported estimates covering at least 12% of
+  pitched time. This independent analysis can differ from the live display.
+
+The [absolute scale](../dsp-utils.js) divides spacing by twice a fixed
+1,078 Hz reference derived from [Peterson and Barney’s vowels](https://doi.org/10.1121/1.1906875).
+The [control scale](../resonance-metric.js) maps that value into the personal
+or default span and clips it to 0–100%. Changing the span can change the
+percentage for identical audio. Compare spacing in Hz across matched takes.
+Zero is a valid meter position. Missing readings remain separate.
+
+## Reproduce a live check
+
+Run from the repository root after installing dependencies.
+
+```sh
+node --test formant-estimator.test.mjs resonance-noise.test.mjs resonance-freshness.test.mjs
+node tools/frame-validity.mjs --capture --rate=48000 --seed=3 --check
+```
+
+In the second command’s synthetic 12 dB white-noise condition, 92.8% of
+displayed readings were within 5% of the generated spacing. The analyzer
+withheld 88.3% of all frames. Only 335 of 4,020 frames had enough F3 energy
+to count toward eligible recall, all on /ɛ/. It gave an accurate reading on
+61.2% of those frames. These are engineering checks on overlapping windows.
+[Published live LPC usability work](https://www.isca-archive.org/interspeech_2025/mcallister25_interspeech.html)
+supports the feasibility of visual feedback. Clinical accuracy and benefits
+for this app remain unestablished.

@@ -1,0 +1,391 @@
+import { checkRecordingSize, reviewAudio } from './recording-review-client.js';
+
+const AXIS = 33; // keep the cursor and time series clear of the Hz labels
+
+const formatTime = seconds => {
+  const total = Math.max(0, Math.floor(seconds));
+  return Math.floor(total / 60) + ':' + String(total % 60).padStart(2, '0');
+};
+const Hz = x => Math.round(x).toLocaleString() + ' Hz';
+const range = x => Math.round(x.lowHz).toLocaleString() + '–' + Hz(x.highHz);
+const seconds = x => x.toFixed(1) + ' s';
+const signed = delta => (delta > 0 ? '+' : '') + delta;
+const fullFit = result => result.resonance?.fourFormantSec >= 0.5 * result.supportedSec;
+
+// A reference keeps only these numbers. In particular there is no Blob,
+// object URL, name, device ID or time series keeping a deleted take alive.
+export function referenceFor(result, id, phrase) {
+  return {
+    id, phrase, pitch: result.pitch?.medianHz, spacing: result.resonance?.spacingHz,
+    pairedPitch: result.resonance?.pairedPitchHz, fullFit: fullFit(result),
+    ceilingHz: result.ceilingHz, version: result.metricVersion,
+  };
+}
+
+export function compareTakes(reference, result, phrase) {
+  if (reference.phrase && phrase && reference.phrase !== phrase) {
+    return 'These prompts differ. Repeat the reference phrase for a closer comparison.';
+  }
+  if (!reference.pitch || !result.pitch) return 'Both takes need a clear pitch to compare.';
+  const delta = Math.round(result.pitch.medianHz - reference.pitch);
+  const pitch = 'Median pitch ' + signed(delta) + ' Hz.';
+  const r = result.resonance;
+  if (!reference.spacing || !r) return pitch + ' One take has too little resonance evidence.';
+  if (reference.ceilingHz !== result.ceilingHz || reference.version !== result.metricVersion) {
+    return pitch + ' Use the same analysis settings to compare formant spacing.';
+  }
+  if (fullFit(result) !== reference.fullFit) {
+    return pitch + ' The upper formants differed in clarity. Try again in a quiet space.';
+  }
+  // A practice safeguard, not a perceptual threshold. Compare pitch in
+  // the actual formant-bearing portions, which can differ from clip pitch.
+  if (Math.abs(12 * Math.log2(r.pairedPitchHz / reference.pairedPitch)) > 2) {
+    return pitch + ' Pitch differed by over two semitones during the vowels. Match pitch more closely to compare spacing.';
+  }
+  const spacing = Math.round(r.spacingHz - reference.spacing);
+  return pitch + ' Formant spacing ' + signed(spacing) + ' Hz. Small differences may be measurement variation.';
+}
+
+// A real gap always stays blank, including at the clip boundaries.
+export function valueAt(result, track, time) {
+  if (!Number.isFinite(time)) return null;
+  const i = Math.round((time - result.startSec) / result.stepSec);
+  return track[i] || null;
+}
+
+export function recordingGuidance(r) {
+  if (r.reason === 'clipped') return 'The signal overloaded. Move back from the mic or reduce its input level and try again.';
+  if (r.reason === 'no-voice') return 'No steady pitch detected. Try recording one voice in a quiet room, with the mic a little closer.';
+  if (r.reason === 'short') return 'Try a longer take. Hold a comfortable vowel for two or three seconds.';
+  if (!r.resonance) return 'There’s a pitch reading, but too little clear vowel sound for resonance. Try a steady “eh” as in “bed” for two or three seconds.';
+  if (r.clippedSec > 0.1) return 'Some audio overloaded and was skipped. Try a lower input level before comparing takes.';
+  if (r.coverage < 0.35 || !fullFit(r)) return 'Limited resonance evidence. For a clearer reading, repeat the same vowel at a comfortable pitch in a quiet space.';
+  return 'Listen back and notice what feels comfortable. Repeat the same vowel or phrase at a similar pitch and mic distance to compare resonance.';
+}
+
+function drawTrack(canvas, series, result, isPitch) {
+  const width = canvas.clientWidth, height = canvas.clientHeight;
+  if (!width || !height) return;
+  const dpr = Math.min(3, window.devicePixelRatio || 1);
+  canvas.width = Math.round(width * dpr);
+  canvas.height = Math.round(height * dpr);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  ctx.scale(dpr, dpr);
+  const center = isPitch ? result.pitch.medianHz : result.resonance.spacingHz;
+  let low = center * 0.92, high = center * 1.08;
+  for (const value of series) {
+    if (value) { low = Math.min(low, value); high = Math.max(high, value); }
+  }
+  const yFor = hz => 10 + (height - 20) * (high - hz) / (high - low);
+  ctx.font = '11px system-ui, sans-serif';
+  ctx.fillStyle = '#bdc4de';
+  ctx.textBaseline = 'middle';
+  ctx.strokeStyle = '#333751';
+  ctx.lineWidth = 1;
+  for (const hz of [low, (high + low) / 2, high]) {
+    const y = yFor(hz);
+    ctx.beginPath();
+    ctx.moveTo(AXIS, y);
+    ctx.lineTo(width, y);
+    ctx.stroke();
+    ctx.fillText(Math.round(hz), 0, y);
+  }
+  ctx.strokeStyle = isPitch ? '#6ee7d1' : '#c2acff';
+  ctx.lineWidth = 2;
+  ctx.lineJoin = ctx.lineCap = 'round';
+  ctx.beginPath();
+  let gap = true;
+  for (let i = 0; i < series.length; i++) {
+    if (!series[i]) { gap = true; continue; }
+    const x = AXIS + (width - AXIS) * (result.startSec + i * result.stepSec) / result.duration;
+    const y = yFor(series[i]);
+    if (gap) ctx.moveTo(x, y);
+    ctx.lineTo(x, y);
+    gap = false;
+  }
+  ctx.stroke();
+}
+
+export class RecordingReview {
+  constructor({ urls, fileSettings, onActiveChange, canOpen }) {
+    this.urls = urls;
+    this.fileSettings = fileSettings;
+    this.onActiveChange = onActiveChange;
+    this.canOpen = canOpen;
+    this.dialog = document.getElementById('recordingReview');
+    this.audio = this.el('Audio');
+    this.reference = null;
+    this.current = null;
+    this.result = null;
+    this.controller = null;
+    this.raf = null;
+    this.fileInput = this.el('FileInput');
+    this.fileInput.addEventListener('change', () => {
+      const file = this.fileInput.files?.[0];
+      this.fileInput.value = '';
+      if (file) this.open({ id: Symbol(), name: file.name, blob: file, reviewSettings: this.fileSettings() });
+    });
+    for (const name of ['FileBtn', 'Another']) {
+      this.el(name).addEventListener('click', () => {
+        if (this.canOpen()) this.fileInput.click();
+      });
+    }
+    this.dialog.addEventListener('click', e => e.stopPropagation());
+    this.el('Close').addEventListener('click', () => this.close());
+    this.dialog.addEventListener('close', () => { if (!this.dialog.open) this.close(); });
+    this.dialog.addEventListener('cancel', e => { e.preventDefault(); this.close(); });
+    this.el('PitchTab').addEventListener('click', () => this.select(true));
+    this.el('SpacingTab').addEventListener('click', () => this.select(false));
+    this.el('Play').addEventListener('click', () => this.play());
+    this.el('Seek').addEventListener('input', e => this.seek(Number(e.target.value)));
+    const graph = this.el('Graph');
+    const point = e => {
+      if (!this.result) return;
+      const rect = graph.getBoundingClientRect();
+      const fraction = Math.max(0, Math.min(1, (e.clientX - rect.left - AXIS) / (rect.width - AXIS)));
+      this.seek(fraction * this.result.duration);
+    };
+    graph.addEventListener('pointerdown', e => {
+      if (!e.isPrimary || e.button !== 0) return;
+      graph.setPointerCapture(e.pointerId);
+      point(e);
+    });
+    graph.addEventListener('pointermove', e => { if (graph.hasPointerCapture(e.pointerId)) point(e); });
+    this.audio.addEventListener('play', () => this.playState());
+    this.audio.addEventListener('pause', () => this.playState());
+    this.audio.addEventListener('ended', () => this.playState());
+    this.audio.addEventListener('timeupdate', () => this.cursor(this.audio.currentTime));
+    this.el('Pin').addEventListener('click', () => {
+      if (!this.result?.pitch) return;
+      this.reference = referenceFor(this.result, this.current.id, this.current.phrase);
+      this.renderComparison();
+      this.el('Forget').focus({ preventScroll: true });
+    });
+    this.el('Forget').addEventListener('click', () => {
+      this.reference = null;
+      this.renderComparison();
+      this.el('Pin').focus({ preventScroll: true });
+    });
+    this.el('Match').addEventListener('change', () => this.renderComparison());
+    if (typeof ResizeObserver === 'function') {
+      this.observer = new ResizeObserver(() => this.plot());
+      this.observer.observe(graph);
+    } else {
+      window.addEventListener('resize', () => this.plot());
+    }
+  }
+
+  el(name) { return document.getElementById('review' + name); }
+  get active() { return this.current !== null; }
+
+  async open(source) {
+    if (!source?.blob || !this.canOpen()) return;
+    const wasActive = this.active;
+    this.release();
+    const controller = this.controller = new AbortController();
+    const { signal } = controller;
+    this.current = { id: source.id, phrase: source.phrase };
+    this.el('Name').textContent = source.label || source.name;
+    this.el('Status').textContent = 'Reading audio on this device…';
+    this.el('Status').classList.remove('is-error');
+    this.el('Progress').hidden = false;
+    this.el('Progress').removeAttribute('value');
+    for (const id of ['Results', 'Notes', 'Player', 'PlayerMessage', 'Compare']) this.el(id).hidden = true;
+    this.el('Match').checked = false;
+    this.el('Details').open = false;
+    if (!wasActive) {
+      this.onActiveChange(true);
+      this.dialog.showModal();
+    }
+    this.el('Content').scrollTop = 0;
+    this.el('Close').focus({ preventScroll: true });
+    try {
+      checkRecordingSize(source.blob, source.duration);
+      this.url = this.urls.create(source.blob, 'review');
+      this.audio.src = this.url;
+      // MediaRecorder WebM can have an infinite metadata duration. Use
+      // decoded sample time in that case and always check again after decode.
+      const duration = source.duration ?? await this.readDuration(signal);
+      if (signal.aborted) return;
+      this.el('Status').textContent = 'Checking pitch and resonance…';
+      const result = await reviewAudio(source.blob, {
+        settings: source.reviewSettings, signal, duration,
+        onProgress: percent => {
+          if (!signal.aborted) this.el('Progress').value = percent;
+        },
+      });
+      if (signal.aborted) return;
+      this.result = result;
+      this.render();
+    } catch (error) {
+      if (signal.aborted) return;
+      this.el('Status').textContent = error.message || 'Couldn’t open this audio. Try a WAV or MP3.';
+      this.el('Status').classList.add('is-error');
+      this.releaseAudio();
+    } finally {
+      if (!signal.aborted) this.el('Progress').hidden = true;
+    }
+  }
+
+  readDuration(signal) {
+    if (this.audio.readyState >= 1) return this.audio.duration;
+    return new Promise(resolve => {
+      const settle = () => {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', settle);
+        this.audio.removeEventListener('loadedmetadata', settle);
+        this.audio.removeEventListener('error', settle);
+        resolve(this.audio.duration);
+      };
+      const timer = setTimeout(settle, 2500);
+      signal.addEventListener('abort', settle, { once: true });
+      this.audio.addEventListener('loadedmetadata', settle, { once: true });
+      this.audio.addEventListener('error', settle, { once: true });
+    });
+  }
+
+  render() {
+    const r = this.result;
+    this.el('Status').textContent = formatTime(r.duration) + ' total · ' + seconds(r.voicedSec) + ' pitched'
+      + (r.channels > 1 ? ' · Channel ' + r.channel + ' of ' + r.channels : '');
+    this.el('Results').hidden = false;
+    this.el('Pitch').textContent = r.pitch ? Hz(r.pitch.medianHz) : '—';
+    this.el('PitchRange').textContent = r.pitch ? range(r.pitch) : 'No clear pitch';
+    this.el('Spacing').textContent = r.resonance ? Hz(r.resonance.spacingHz) : '—';
+    this.el('SpacingRange').textContent = r.resonance ? range(r.resonance) : 'Too little evidence';
+    this.el('PitchTab').disabled = !r.pitch;
+    this.el('SpacingTab').disabled = !r.resonance;
+    this.el('Player').hidden = false;
+    this.el('Seek').max = r.duration;
+    this.el('Notes').hidden = false;
+    this.el('Guidance').textContent = recordingGuidance(r);
+    this.el('Support').textContent = seconds(r.supportedSec) + ' of ' + seconds(r.voicedSec)
+      + ' pitched audio supported a formant estimate.'
+      + (r.clippedSec ? ' Overloaded windows skipped · ' + seconds(r.clippedSec) + '.' : '');
+    this.el('Scale').hidden = !r.resonance;
+    if (r.resonance) {
+      this.el('Scale').textContent = 'On the ' + (r.span.source === 'population' ? 'default' : 'personal')
+        + ' meter, the spacing estimate falls at ' + Math.round(100 * r.resonance.control)
+        + '%. This is a position within a range. The live meter smooths recent sounds, so it can differ from this recording median.';
+    }
+    this.select(true);
+    this.renderComparison();
+    this.playState();
+  }
+
+  renderComparison() {
+    const ref = this.reference, current = this.current;
+    const same = ref && ref.id === current.id;
+    const compare = ref && !same;
+    this.el('Compare').hidden = !this.result?.pitch && !ref;
+    this.el('Pin').hidden = !!same || !this.result?.pitch;
+    this.el('Pin').textContent = ref ? 'Replace reference' : 'Use as reference';
+    this.el('Forget').hidden = !ref;
+    this.el('ReferenceNote').textContent = !ref ? 'Keep this take’s measurements in this tab to compare with your next take.'
+      : same ? 'Reference set. Review another recording to compare with this one.'
+        : 'Reference · ' + Hz(ref.pitch) + ' pitch' + (ref.spacing ? ' · ' + Hz(ref.spacing) + ' spacing' : '');
+    const mismatch = ref?.phrase && current.phrase && ref.phrase !== current.phrase;
+    this.el('MatchLabel').hidden = !compare || !!mismatch;
+    const show = compare && (mismatch || this.el('Match').checked);
+    this.el('Difference').hidden = !show;
+    this.el('Difference').textContent = show ? compareTakes(ref, this.result, current.phrase) : '';
+  }
+
+  select(isPitch) {
+    this.isPitch = isPitch;
+    this.el('PitchTab').setAttribute('aria-pressed', String(isPitch && !!this.result.pitch));
+    this.el('SpacingTab').setAttribute('aria-pressed', String(!isPitch));
+    this.el('Plot').hidden = !this.result.pitch;
+    this.el('TrackName').textContent = isPitch ? 'Pitch' : 'Formant spacing';
+    this.plot();
+    this.cursor(this.audio.currentTime);
+  }
+
+  get track() { return this.isPitch ? this.result.pitchTrack : this.result.spacingTrack; }
+
+  plot() {
+    if (this.result?.pitch) drawTrack(this.el('Canvas'), this.track, this.result, this.isPitch);
+  }
+
+  async play() {
+    if (!this.audio.paused) { this.audio.pause(); return; }
+    try {
+      this.el('PlayerMessage').hidden = true;
+      await this.audio.play();
+    } catch (e) {
+      if (!this.active || e.name === 'AbortError') return;
+      this.el('PlayerMessage').textContent = 'The browser couldn’t play this format. Try a WAV or MP3 file.';
+      this.el('PlayerMessage').hidden = false;
+    }
+  }
+
+  playState() {
+    cancelAnimationFrame(this.raf);
+    if (!this.result) return;
+    const playing = !this.audio.paused && !this.audio.ended;
+    this.el('Play').setAttribute('aria-label', playing ? 'Pause recording' : 'Play recording');
+    this.el('PlayIcon').toggleAttribute('hidden', playing);
+    this.el('PauseIcon').toggleAttribute('hidden', !playing);
+    const tick = () => {
+      if (!this.result) return;
+      this.cursor(this.audio.currentTime);
+      if (!this.audio.paused && !this.audio.ended) this.raf = requestAnimationFrame(tick);
+    };
+    tick();
+  }
+
+  seek(time) {
+    if (!this.result) return;
+    this.audio.currentTime = time;
+    this.cursor(time);
+  }
+
+  cursor(time) {
+    if (!this.result) return;
+    const t = Math.min(time, this.result.duration);
+    const value = valueAt(this.result, this.track, t);
+    const reading = value ? Hz(value) : '—';
+    const ratio = t / this.result.duration;
+    this.el('Cursor').style.left = 'calc(' + 100 * ratio + '% + ' + AXIS * (1 - ratio) + 'px)';
+    this.el('Value').textContent = reading;
+    this.el('Time').textContent = formatTime(t) + ' / ' + formatTime(this.result.duration);
+    const slider = this.el('Seek');
+    slider.value = t;
+    slider.setAttribute('aria-valuetext', seconds(t) + ', ' + (value ? this.el('TrackName').textContent + ' ' + reading : 'no reading'));
+  }
+
+  remove(id) {
+    if (this.reference && (id === undefined || id === this.reference.id)) this.reference = null;
+    if (this.current && (id === undefined || id === this.current.id)) this.close();
+  }
+
+  releaseAudio() {
+    if (!this.url) return;
+    this.audio.pause();
+    this.audio.removeAttribute('src');
+    this.audio.load();
+    this.urls.release(this.url);
+    this.url = null;
+  }
+
+  release() {
+    this.controller?.abort();
+    this.controller = this.result = this.current = null;
+    cancelAnimationFrame(this.raf);
+    this.releaseAudio();
+    this.el('Canvas').width = 0;
+    for (const id of ['Name', 'Pitch', 'PitchRange', 'Spacing', 'SpacingRange', 'Status',
+      'Support', 'Scale', 'ReferenceNote', 'Difference', 'Time', 'Value', 'Guidance']) {
+      this.el(id).textContent = '';
+    }
+    this.el('Seek').removeAttribute('aria-valuetext');
+  }
+
+  close() {
+    if (!this.active) return;
+    this.release();
+    this.dialog.close();
+    this.onActiveChange(false);
+  }
+}

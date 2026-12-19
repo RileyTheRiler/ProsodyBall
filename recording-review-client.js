@@ -1,0 +1,143 @@
+// Keep the recording in this tab. Only mono samples cross the worker boundary.
+// No URL, filename, device ID or microphone permission is needed for analysis.
+import { analyzeRecording, REVIEW_SAMPLE_RATE } from './recording-analysis.js';
+import { RECORDING_LIMITS } from './recording-lifecycle.js';
+
+const MAX_SECONDS = RECORDING_LIMITS.maxDurationMs / 1000;
+const MAX_BYTES = RECORDING_LIMITS.maxActiveAudioBytes;
+const limitMessage = 'Choose a recording up to 10 minutes and 64 MB.';
+const decodeMessage = 'This browser couldn’t read that recording. Try a WAV or MP3 file.';
+
+function ensureActive(signal) {
+  if (signal?.aborted) throw new DOMException('Review cancelled', 'AbortError');
+}
+
+export function checkRecordingSize(blob, duration = null) {
+  if (!blob?.size) throw new Error('This recording is empty. Choose another file.');
+  if (blob.size > MAX_BYTES || (Number.isFinite(duration) && duration > MAX_SECONDS + 1)) {
+    throw new Error(limitMessage);
+  }
+}
+
+// Pick the strongest channel instead of summing stereo into silence on
+// opposite-polarity microphones. Use variance so DC bias cannot win.
+// copyFromChannel returns an independently transferable buffer.
+export function readMono(buffer) {
+  if (buffer.length > REVIEW_SAMPLE_RATE * (MAX_SECONDS + 1)) throw new Error(limitMessage);
+  if (!buffer.length || !buffer.numberOfChannels || buffer.sampleRate !== REVIEW_SAMPLE_RATE) {
+    throw new Error(decodeMessage);
+  }
+  let best = 0, max = -1;
+  if (buffer.numberOfChannels > 1) {
+    for (let channel = 0; channel < buffer.numberOfChannels; channel++) {
+      const input = buffer.getChannelData(channel);
+      let sum = 0, squares = 0, count = 0;
+      const stride = Math.max(1, Math.floor(input.length / 50000));
+      for (let i = 0; i < input.length; i += stride) {
+        const x = input[i];
+        sum += x;
+        squares += x * x;
+        count++;
+      }
+      const variance = squares / count - (sum / count) ** 2;
+      if (variance > max) {
+        max = variance;
+        best = channel;
+      }
+    }
+  }
+  const samples = new Float32Array(buffer.length);
+  if (buffer.copyFromChannel) buffer.copyFromChannel(samples, best);
+  else samples.set(buffer.getChannelData(best));
+  return { samples, channel: best + 1, channels: buffer.numberOfChannels };
+}
+
+async function decode(blob, signal) {
+  const Context = globalThis.OfflineAudioContext || globalThis.webkitOfflineAudioContext;
+  if (!Context) throw new Error('Audio review needs a browser with Web Audio support.');
+  let audio;
+  try {
+    const context = new Context(1, 1, REVIEW_SAMPLE_RATE);
+    const bytes = await blob.arrayBuffer();
+    ensureActive(signal);
+    // Support browsers implementing either decodeAudioData signature.
+    audio = await new Promise((resolve, reject) => {
+      context.decodeAudioData(bytes, resolve, reject)?.then(resolve, reject);
+    });
+  } catch {
+    ensureActive(signal);
+    throw new Error(decodeMessage);
+  }
+  ensureActive(signal);
+  return readMono(audio);
+}
+
+async function analyzeLocally(samples, settings, signal, progress) {
+  return analyzeRecording(samples, settings, async ratio => {
+    ensureActive(signal);
+    progress(Math.floor(ratio * 100));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    ensureActive(signal);
+  });
+}
+
+// Wait for a ready signal before transferring ownership. Browsers that
+// reject module workers (or an unavailable offline worker script) can
+// still use precisely the same solver without a second copy of the audio.
+function analyzeInWorker(samples, settings, signal, progress) {
+  return new Promise((resolve, reject) => {
+    let worker, timer;
+    let sent = false, done = false;
+    const finish = (error, review) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
+      worker?.terminate();
+      if (error) reject(error);
+      else resolve(review);
+    };
+    const abort = () => finish(new DOMException('Review cancelled', 'AbortError'));
+    const fail = () => finish(sent ? new Error('Analysis stopped. Try a shorter recording.') : null, null);
+    try {
+      worker = new Worker(new URL('./recording-analysis-worker.js', import.meta.url), { type: 'module' });
+      signal?.addEventListener('abort', abort, { once: true });
+      timer = setTimeout(fail, 5000);
+      worker.onerror = worker.onmessageerror = event => {
+        event.preventDefault?.();
+        fail();
+      };
+      worker.onmessage = ({ data }) => {
+        if (done) return;
+        if (data?.ready && !sent) {
+          clearTimeout(timer);
+          try {
+            worker.postMessage({ samples, settings }, [samples.buffer]);
+            sent = true;
+          } catch { fail(); }
+        } else if (data?.review) finish(null, data.review);
+        else if (Number.isFinite(data?.percent)) progress(data.percent);
+        else fail();
+      };
+    } catch { fail(); }
+  });
+}
+
+export async function reviewAudio(blob, {
+  settings, signal, duration, onProgress = () => {},
+} = {}) {
+  ensureActive(signal);
+  checkRecordingSize(blob, duration);
+  const { samples, channel, channels } = await decode(blob, signal);
+  ensureActive(signal);
+  onProgress(0);
+  let result;
+  if (typeof Worker === 'function') {
+    result = await analyzeInWorker(samples, settings, signal, onProgress);
+  }
+  ensureActive(signal);
+  if (!result) result = await analyzeLocally(samples, settings, signal, onProgress);
+  ensureActive(signal);
+  onProgress(100);
+  return { ...result, channel, channels };
+}

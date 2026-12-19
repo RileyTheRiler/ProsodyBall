@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer';
+import { checkRecordingReview } from './review-browser-check.mjs';
 
 const browserName = process.env.BROWSER || 'chrome'; // chrome | firefox
 const port = Number(process.env.PORT || 4173);
@@ -429,6 +430,7 @@ async function checkOfflinePractice(browser) {
     if (await fetch(baseUrl).then(() => true, () => false)) throw new Error('Smoke origin still online');
     await p.reload({ waitUntil: 'domcontentloaded' });
     await p.waitForFunction(() => !!window.voxGame, { timeout: 5000 });
+    await checkRecordingReview(p, { offline: true });
     await installTestMicrophone(p);
     const click = id => p.evaluate(key => document.getElementById(key).click(), id);
     await click('playBtn');
@@ -452,6 +454,18 @@ async function checkOfflinePractice(browser) {
       await p.waitForFunction(() => window.voxGame.practice.stage === 'results', { timeout: 8000 });
     };
     await take();
+    await click('practiceReviewBtn');
+    await p.waitForFunction(() => window.voxGame.review.result?.pitch, { timeout: 12000 });
+    const pause = await p.evaluate(async () => {
+      const game = window.voxGame;
+      const { pitchCount } = game.session;
+      await new Promise(resolve => setTimeout(resolve, 350));
+      return game.analyzer.feedbackPaused && pitchCount === game.session.pitchCount &&
+        Math.abs(game.review.result.pitch.medianHz - 180) < 4 && !game.review.result.resonance;
+    });
+    if (!pause) throw new Error('Review changed live measurement or treated a sine wave as a vowel');
+    await click('reviewClose');
+    await p.waitForFunction(() => !window.voxGame.analyzer.feedbackPaused && window.voxGame.analyzer.lastPitch > 0);
     await click('practiceRetryBtn');
     await take();
     const reviewed = await p.evaluate(() => {
@@ -904,6 +918,8 @@ try {
     throw new Error('File analysis failed: ' + JSON.stringify(fileStats));
   }
   console.log('File analysis:', fileStats);
+  await filePage.setViewport({ width: 320, height: 568 });
+  await checkRecordingReview(filePage);
   await filePage.close();
 
   // Blocked site storage: reading window.localStorage throws. The app used to read saved settings

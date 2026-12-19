@@ -1,5 +1,6 @@
 import { F3_FLOOR_HZ, hasRhoticBand, LpcEstimator, periodicEvidence, supportedFormantBand } from './formant-estimator.js';
 import { attachCapture, clippedWindow, captureSuffix } from './audio-capture.js';
+import { RecordingReview } from './recording-review.js';
 import { safeStorage } from './safe-storage.js';
 import { computeProsodyScore, computeRawProsody, pitchHzToPosition, getMicDiagnostics, ensureAudioContextRunning, clamp01, computeFrameReliability, normalizeAgainstPercentiles, normalizeAgainstRange, computeWeightTarget, computeAttackHardness, computeGenderScore, genderScoreToHue, computeSpectralCentroid, fitFormantDispersion, formantEstimateConfidence, computeCepstrum, computeCPP, computeGenderScoreMulti, computeModalF0Femininity, computeSibilantFemininity, dispersionToFemininity, cppToFemininity, aPosterioriSnrDb, snrToConfidence, snrTier, adaptiveOverSubtraction, NOISE_PROFILE_UPDATE_RATE, steadyStateWeight, selectResonanceMethod, FEMINIZATION_CUE_WEIGHTS, MASCULINIZATION_CUE_WEIGHTS, pitchHzToLogPosition, semitoneSpread, noiseCalibrationKeepMask, roomCheckLooksLikeSpeech, summarizeVoiceCloud, voiceMapZoneFromRules, fitPersonalRange, rangeFromExtremeSamples, summarizeClipMetrics, summarizePhraseTake, fitFormantScale, formantPatternResiduals, resonanceAbsoluteV2, poolFormantScale, resonanceScoreV1, classifyVowel, f2PositionFromResidual, normalizeResidualScale, VOWEL_TEMPLATE_FORMANTS, VOWEL_TEMPLATES, adaptVowelTemplates, ResonanceAggregator, frameValidity, formantMeasurementNoise, crossEstimatorAgreement, resonanceConfidence, RESONANCE_CONFIDENCE_FLOOR, spectralBrightness, windowHomogeneity, rhoticFromRho, residualScaleFactor, selectLpcCeiling, LPC_DEFAULT_CEILING_HZ, LPC_CEILING_CANDIDATES_HZ, LPC_CEILING_MIN_FRAMES, FORMANT_NOISE_F0_REF_HZ, formantMaskedByNoise, FORMANT_MASK_MIN_SNR_DB } from './dsp-utils.js';
 import {
@@ -1457,6 +1458,7 @@ export class VoiceAnalyzer {
   }
 
   _analyzeFrame(dt, now) {
+    if (this.feedbackPaused) return;
     this.inputClipped = clippedWindow(this.timeDomainData);
     if (this.inputClipped) {
       if (this.captureStats) this.captureStats.clipped++;
@@ -2676,12 +2678,13 @@ export class VoiceAnalyzer {
   // common case costs exactly what it cost before Phase 3.
   _lpcAtCeiling(ceilingHz, periodicHz = 0) {
     if (this._lpcCacheFrame === this._resFrameSeq && this._lpcCacheCeiling === ceilingHz
-        && this._lpcCache?.periodicHz === periodicHz) {
+        && this._lpcCachePeriodicHz === periodicHz) {
       return this._lpcCache;
     }
     const r = this._resonanceLPC({ ceilingHz, periodicHz });
     this._lpcCacheFrame = this._resFrameSeq;
     this._lpcCacheCeiling = ceilingHz;
+    this._lpcCachePeriodicHz = periodicHz;
     this._lpcCache = r;
     this._lpcSolveCount++;      // read by tools/estimator-budget.mjs; §5 requires the cost measured
     return r;
@@ -3489,7 +3492,7 @@ export class VoiceAnalyzer {
 
   _resonanceLPC({ ceilingHz = LPC_DEFAULT_CEILING_HZ, periodicHz = 0 } = {}) {
     const r = this.lpc.measure(this.timeDomainData, this.audioCtx.sampleRate, ceilingHz, periodicHz);
-    if (!r) return { f1: 0, f2: 0, f3: 0, confidence: 0, ceilingHz, periodicHz };
+    if (!r) return { f1: 0, f2: 0, f3: 0, confidence: 0, ceilingHz, periodicHz: 0 };
     const confidence = formantEstimateConfidence({
       structure: r.structure,
       gain: FORMANT_CONF_GAIN.lpc,
@@ -3499,7 +3502,10 @@ export class VoiceAnalyzer {
     // Only the legacy display stream substitutes F1 and F2. The canonical
     // estimator and clip review always use the measured array.
     const [f1, f2, f3, f4] = r.measured;
-    return { ...r, f1: f1 || 500, f2: f2 || 1500, f3, f4, confidence, periodicHz };
+    // Require harmonic support only when the cycle average ran. In moving
+    // speech, the smoothed FFT can still contain the previous vowel's pitch.
+    return { ...r, f1: f1 || 500, f2: f2 || 1500, f3, f4, confidence,
+      periodicHz: r.averaged ? periodicHz : 0 };
   }
 
   // ============================================
@@ -4083,6 +4089,7 @@ export class VoxBallGame {
     this.setupUI();
     const onPageHide = () => {
       this.cancelRecording('pagehide');
+      this.review?.remove();
       this.stopPlayback();
       this._recordingUrls.releaseAll();
     };
@@ -4132,7 +4139,7 @@ export class VoxBallGame {
 
     // 1. Close drawers/panels when tapping outside on mobile
     const onMobilePointerDown = (e) => {
-      if (!mobileQuery.matches) return;
+      if (!mobileQuery.matches || this.review?.active) return;
       const vibPanel = document.getElementById('vibPanel');
       const vibToggle = document.getElementById('vibToggle');
       if (vibPanel?.classList.contains('show') && !vibPanel.contains(e.target) && e.target !== vibToggle) {
@@ -4368,7 +4375,9 @@ export class VoxBallGame {
   // worklet support poll the recording analyser.
   startRecording() {
     const a = this.analyzer;
-    if (!a.audioCtx || !a.analyserRec || this.isRecording || this._recordingFinalizePromise) return false;
+    if (!a.audioCtx || !a.analyserRec || this.isRecording || this._recordingFinalizePromise
+        || this.review?.active || this.calibrationWizard?.isWizardLoopActive) return false;
+    this.stopPlayback();
     const capacity = recordingCapacity(this.recordings);
     if (!capacity.ok) {
       const message = capacity.reason === 'clip-count'
@@ -4632,6 +4641,7 @@ export class VoxBallGame {
           // object URLs and release them when that consumer finishes.
           const clip = {
             id: `clip-${token}`,
+            sessionId: this.session?.startTimeId,
             blob: audioBlob,
             duration,
             timestamp: ts,
@@ -4903,9 +4913,49 @@ export class VoxBallGame {
     }
   }
 
+  // Playback through speakers can generate a very convincing second
+  // "performance" at the microphone. Keep it out of the session and
+  // calibration, and pause delayed feedback for the whole review.
+  _syncReviewAudio() {
+    const a = this.analyzer;
+    const pause = !!(this.review?.active || this.currentPlayback || this.currentSpeech);
+    if (!this.isRunning || !a || pause === !!a.feedbackPaused) return;
+    a.feedbackPaused = pause;
+    document.getElementById('app')?.classList.toggle('listening-back', pause);
+    if (pause) {
+      this._feedbackPausedAt = Date.now();
+      this._resumeDAF = this.dafActive;
+      if (this._resumeDAF) this.stopDAF();
+      this._pausedSource = a.audioElement && !a.audioElement.paused ? a.audioElement : null;
+      this._pausedSource?.pause();
+      a._invalidateInput('playback');
+      a.speechGate.reset();
+      for (const series of Object.values(this._avgBuffers)) series.length = 0;
+      this._avgCache = {};
+      this._avgLastRefresh = -Infinity;
+      this._resDisplayValue = null;
+      this.updateMeters();
+    } else {
+      this.session.startTime += Math.max(0, Date.now() - this._feedbackPausedAt);
+      if (this._resumeDAF && this.dafEnabled) this.startDAF();
+      if (this._pausedSource && this._pausedSource === a.audioElement) {
+        this._pausedSource.play().catch(() => this._notifyRecording('Couldn’t resume the audio file.'));
+      }
+      this._pausedSource = null;
+      this.lastTime = performance.now();
+      this.analysisClock.reset();
+    }
+  }
+
+  _reviewClip(clip) {
+    if (clip) this.review?.open({
+      ...clip, name: 'Take ' + (this.recordings.indexOf(clip) + 1) + ' · ' + clip.timestamp,
+    });
+  }
+
   playRecording(index) {
     const rec = this.recordings[index];
-    if (!rec) return;
+    if (!rec || this.review?.active || this.isRecording || this.calibrationWizard?.isWizardLoopActive) return;
     this.stopPlayback();
 
     const audio = new Audio();
@@ -4920,6 +4970,7 @@ export class VoxBallGame {
       listeners: [],
     };
     this.currentPlayback = playback;
+    this._syncReviewAudio();
     this.updateRecItemState(index, true);
     this._updateVoiceRecBtn();
 
@@ -4930,7 +4981,8 @@ export class VoxBallGame {
     };
     on('timeupdate', () => {
       if (this.currentPlayback !== playback) return;
-      const progress = audio.duration > 0 ? (audio.currentTime / audio.duration) * 100 : 0;
+      const duration = Number.isFinite(audio.duration) ? audio.duration : rec.duration;
+      const progress = duration > 0 ? Math.min(100, audio.currentTime / duration * 100) : 0;
       const currentIndex = this.recordings.findIndex((item) => item.id === playback.recordingId);
       const el = document.getElementById(`rec-progress-${currentIndex}`);
       if (el) el.style.width = progress + '%';
@@ -4945,20 +4997,16 @@ export class VoxBallGame {
       const detail = audio.error ? `${audio.error.code}: ${audio.error.message}` : String(e);
       console.error(`Audio playback error: ${detail}`);
       this._cleanupPlayback(playback);
+      this._notifyRecording('This browser couldn’t play that clip. You can still download it.');
     });
 
-    // Wait for audio to be loadable before playing
-    on('canplay', () => {
-      if (this.currentPlayback !== playback) return;
-      audio.play().catch(e => {
-        if (this.currentPlayback !== playback) return;
-        console.error('Playback failed:', e);
-        this._cleanupPlayback(playback);
-      });
-    }, { once: true });
-
+    // Initiate play during the user gesture, including on mobile Safari.
     audio.src = url;
-    audio.load();
+    audio.play().catch(() => {
+      if (this.currentPlayback !== playback) return;
+      this._cleanupPlayback(playback);
+      this._notifyRecording('Couldn’t start playback. Try playing the clip again.');
+    });
   }
 
   stopPlayback() {
@@ -4982,27 +5030,35 @@ export class VoxBallGame {
     const oldProgress = document.getElementById(`rec-progress-${playback.indexAtStart}`);
     if (oldProgress) oldProgress.style.width = '0%';
     if (this.currentPlayback === playback) this.currentPlayback = null;
+    this._syncReviewAudio();
     this._updateVoiceRecBtn();
   }
 
   // Speak a short summary of the practice results via the browser's built-in TTS.
   // Returns false (and does nothing) when speechSynthesis isn't available.
   speakPhraseSummary(text) {
-    if (!('speechSynthesis' in window)) return false;
+    if (!('speechSynthesis' in window) || this.isRecording || this.review?.active || !text) return false;
     this.stopPlayback(); // mutual exclusion with recorded-clip playback (also cancels prior speech)
     const utter = new SpeechSynthesisUtterance(text);
-    utter.onend = () => { this.currentSpeech = null; this._updatePracticeSpeakBtn(); };
-    utter.onerror = () => { this.currentSpeech = null; this._updatePracticeSpeakBtn(); };
+    utter.onend = utter.onerror = () => {
+      if (this.currentSpeech !== utter) return;
+      this.currentSpeech = null;
+      this._syncReviewAudio();
+      this._updatePracticeSpeakBtn();
+    };
     this.currentSpeech = utter;
-    window.speechSynthesis.speak(utter);
+    this._syncReviewAudio();
+    try { window.speechSynthesis.speak(utter); }
+    catch { utter.onerror(); return false; }
     this._updatePracticeSpeakBtn();
     return true;
   }
 
   stopSpeech() {
     if (this.currentSpeech) {
-      window.speechSynthesis.cancel();
       this.currentSpeech = null;
+      window.speechSynthesis.cancel();
+      this._syncReviewAudio();
       this._updatePracticeSpeakBtn();
     }
   }
@@ -5228,6 +5284,8 @@ export class VoxBallGame {
     }
     const playBtn = document.getElementById('practicePlayBtn');
     if (playBtn) playBtn.hidden = !results;
+    const reviewBtn = document.getElementById('practiceReviewBtn');
+    if (reviewBtn) reviewBtn.hidden = !results;
     const speakBtn = document.getElementById('practiceSpeakBtn');
     if (speakBtn) speakBtn.hidden = !results || !('speechSynthesis' in window);
     if (!results) this.stopSpeech(); // don't keep talking about a take the user has left
@@ -5436,6 +5494,7 @@ export class VoxBallGame {
   deleteRecording(index) {
     const recording = this.recordings[index];
     if (!recording) return;
+    this.review?.remove(recording.id);
     if (this.currentPlayback && this.currentPlayback.recordingId === recording.id) {
       this.stopPlayback();
     }
@@ -5446,6 +5505,7 @@ export class VoxBallGame {
 
   clearAllRecordings() {
     this.stopPlayback();
+    this.review?.remove();
     this.recordings = [];
     if (this.practice?.takeId) this._practiceRetry();
     this.updateRecordingsUI();
@@ -5500,6 +5560,9 @@ export class VoxBallGame {
     const clearAllBtn = document.getElementById('clearAllRecs');
 
     badge.textContent = this.recordings.length;
+    recBtn.setAttribute('aria-label', 'Clips, ' + this.recordings.length + ' saved');
+    const summaryReview = document.getElementById('summaryReviewBtn');
+    if (summaryReview) summaryReview.hidden = !this.recordings.some(clip => clip.sessionId === this.session.startTimeId);
     recBtn.classList.toggle('visible', this.recordings.length > 0);
     if (clearAllBtn) {
       clearAllBtn.disabled = this.recordings.length === 0;
@@ -5584,6 +5647,13 @@ export class VoxBallGame {
       actions.children[0].dataset.action = 'play'; actions.children[0].dataset.index = i;
       actions.children[1].dataset.action = 'download'; actions.children[1].dataset.index = i;
       actions.children[2].dataset.action = 'delete'; actions.children[2].dataset.index = i;
+      const review = Object.assign(document.createElement('button'), {
+        className: 'rec-btn rec-review', textContent: 'Review', type: 'button',
+      });
+      review.dataset.action = 'review';
+      review.dataset.index = i;
+      review.setAttribute('aria-label', 'Review recording ' + (i + 1));
+      actions.prepend(review);
 
       item.append(info, actions);
       list.appendChild(item);
@@ -5602,6 +5672,8 @@ export class VoxBallGame {
         }
       } else if (action === 'download') {
         this.downloadRecording(idx);
+      } else if (action === 'review') {
+        this._reviewClip(this.recordings[idx]);
       } else if (action === 'delete') {
         this.deleteRecording(idx);
       }
@@ -5871,6 +5943,28 @@ export class VoxBallGame {
     // Recording limit/failure paths route through the shared accessible banner; the
     // lifecycle code owns resources, not a parallel notification element.
     this._showRecordingStatus = showError;
+    this.review = new RecordingReview({
+      urls: this._recordingUrls,
+      // An imported recording could be from a different speaker.
+      fileSettings: () => ({ span: RESONANCE_POPULATION_SPAN, ceilingHz: LPC_DEFAULT_CEILING_HZ }),
+      canOpen: () => {
+        if (!this.isRecording && !this._recordingFinalizePromise && !this._isStarting
+            && !this.calibrationWizard?.isWizardLoopActive) return true;
+        showError('Finish the recording or microphone check before reviewing audio.', { tone: 'info', autoHideMs: 4500 });
+        return false;
+      },
+      onActiveChange: active => {
+        if (active) {
+          clearError();
+          this.stopPlayback();
+        }
+        this._syncReviewAudio();
+      },
+    });
+    document.getElementById('practiceReviewBtn').addEventListener('click', () =>
+      this._reviewClip(this.recordings.find(clip => clip.id === this.practice.takeId)));
+    document.getElementById('summaryReviewBtn').addEventListener('click', () =>
+      this._reviewClip(this.recordings.filter(clip => clip.sessionId === this.session.startTimeId).at(-1)));
 
     const updateAdaptiveProfileStatus = () => {
       if (pitchProfileLearned) {
@@ -6156,7 +6250,7 @@ export class VoxBallGame {
     };
 
     const startGame = async () => {
-      if (this._isStarting) return; // prevent concurrent start/stop race
+      if (this._isStarting || this.review?.active) return; // prevent concurrent start/stop race
       this._isStarting = true;
       try {
       // A new session owns a fresh analyzer graph. Finish any prior take and release
@@ -6406,6 +6500,7 @@ export class VoxBallGame {
 
       // Initialize session stats
       this.session.startTime = Date.now();
+      this.session.startTimeId = this.session.startTime;
       this.session.duration = 0;
       this.session.pitchSum = 0;
       this.session.pitchCount = 0;
@@ -6467,6 +6562,7 @@ export class VoxBallGame {
     };
 
     const stopGame = async (showSummary = true) => {
+      this.review?.close();
       // Clear any pending timeouts from the game session
       for (const id of this._pendingTimeouts) clearTimeout(id);
       this._pendingTimeouts = [];
@@ -6563,9 +6659,11 @@ export class VoxBallGame {
 
     // Keyboard shortcuts
     document.addEventListener('keydown', (e) => {
+      if (e.defaultPrevented || this.review?.active || e.altKey || e.ctrlKey || e.metaKey) return;
       // Don't capture when typing in inputs
       const tag = (e.target.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'select' || tag === 'textarea') return;
+      if (e.code === 'Space' && (tag === 'button' || tag === 'summary' || e.target.isContentEditable)) return;
 
       if (e.code === 'Space') {
         e.preventDefault();
@@ -7740,7 +7838,8 @@ export class VoxBallGame {
   // Called once per completed analysis window, independently of paint frequency.
   _accumulateMeasurement(dt) {
     const a = this.analyzer;
-    if (this._readoutEpoch !== a.resonanceEpoch) {
+    if (a.feedbackPaused) return;
+    if (this._avgBuffers && this._readoutEpoch !== a.resonanceEpoch) {
       this._readoutEpoch = a.resonanceEpoch;
       this._avgBuffers.resonance.length = 0;
       this._avgLastRefresh = -Infinity;
@@ -7837,6 +7936,10 @@ export class VoxBallGame {
     const elapsed = (now - this.lastTime) / 1000;
     const dt = Math.min(0.05, elapsed);
     this.lastTime = now;
+    if (this.analyzer.feedbackPaused) {
+      requestAnimationFrame(() => this.loop());
+      return;
+    }
 
     this._stepFallbackAnalysis(elapsed);
 
@@ -8889,6 +8992,8 @@ export class VoxBallGame {
     const overlay = document.getElementById('summaryOverlay');
     const grid = document.getElementById('summaryGrid');
     const bar = document.getElementById('summaryProsodyBar');
+    document.getElementById('summaryReviewBtn').hidden =
+      !this.recordings?.some(clip => clip.sessionId === sess.startTimeId);
 
     // Format duration
     const mins = Math.floor(sess.duration / 60);
