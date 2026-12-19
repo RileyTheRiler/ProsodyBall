@@ -1,6 +1,91 @@
 // Exercise a real File, decoder, module worker, comparison and player at
 // phone size. Also run this after killing the server for the PWA smoke test.
 import { synthVowel } from './synth-vowel.mjs';
+import wav from 'node-wav';
+
+// Two distinct voices on separate channels. Test the actual player URLs,
+// not just the selected number, including the pinned audio after another file opens.
+async function checkVoiceChannel(page) {
+  const tone = (hz, gain) => Float32Array.from({ length: 44100 }, (_, i) =>
+    gain * Math.sin(2 * Math.PI * hz * i / 22050));
+  const stereo = wav.encode([tone(145, 0.15), tone(221, 0.45)], { sampleRate: 22050, bitDepth: 16 });
+  await page.evaluate(data => {
+    // The deployment CSP permits playback of blob URLs but blocks fetch
+    // on them. Keep the last test blob alongside the actual URL it got.
+    const pool = window.voxGame.review.urls;
+    const create = pool.create;
+    pool.create = function (blob, owner) {
+      const url = create.call(this, blob, owner);
+      window.lastReviewAudio = { blob, url };
+      return url;
+    };
+    const file = new File([Uint8Array.from(atob(data), c => c.charCodeAt(0))], 'two voices.wav', { type: 'audio/wav' });
+    const transfer = new DataTransfer();
+    transfer.items.add(file);
+    const el = document.getElementById('reviewFileInput');
+    el.files = transfer.files;
+    el.dispatchEvent(new Event('change'));
+  }, Buffer.from(stereo).toString('base64'));
+  const wait = channel => page.waitForFunction(n =>
+    window.voxGame.review.result?.channel === n, { timeout: 15000 }, channel);
+  const check = async (hz, ref = false) => {
+    await page.waitForFunction(reference => {
+      const view = window.voxGame.review;
+      const source = reference ? view.referencePlayer.active?.audio : view.audio;
+      return source?.readyState >= 1 && source.currentSrc === window.lastReviewAudio.url;
+    }, { timeout: 5000 }, ref);
+    const ok = await page.evaluate(async (expected, reference) => {
+      const view = window.voxGame.review;
+      const { reviewAudio } = await import('/recording-review-client.js');
+      const track = await reviewAudio(window.lastReviewAudio.blob);
+      const chosen = reference ? view.reference.pitch : view.result.pitch.medianHz;
+      const el = id => document.getElementById('review' + id);
+      return track.channels === 1 && Math.abs(track.pitch.medianHz - expected) < 1 &&
+        Math.abs(chosen - expected) < 1 && el('Content').scrollWidth <= el('Content').clientWidth + 1 &&
+        (reference ? el('ReferenceNote').textContent.includes('Channel 1') :
+          !el('Channels').hidden && el('Channel').value === String(view.result.channel));
+    }, hz, ref);
+    if (!ok) throw new Error('Playback or measured voice did not match ' + hz + ' Hz');
+  };
+  await wait(2);
+  await check(221);
+  await page.click('#reviewPin');
+  await page.click('#reviewRetain');
+  await page.select('#reviewChannel', '1');
+  await page.click('#reviewUseChannel');
+  await wait(1);
+  if (!await page.evaluate(() => {
+    const r = window.voxGame.review;
+    return !r.reference && !r.retainedAudio && document.getElementById('reviewUseChannel').disabled
+      && window.voxGame.getRecordingResourceSnapshot().activeObjectUrls === 1;
+  })) throw new Error('A channel switch kept a different voice pinned');
+  await check(145);
+  await page.click('#reviewFocus');
+  await page.evaluate(() => {
+    document.getElementById('reviewStart').value = '0.2';
+    document.getElementById('reviewEnd').value = '1.6';
+  });
+  await page.click('#reviewApply');
+  await page.waitForFunction(() => window.voxGame.review.result?.fromSec === .2);
+  await check(145);
+  await page.click('#reviewWhole');
+  await check(145);
+  await page.click('#reviewPin');
+  await page.click('#reviewRetain');
+  await page.evaluate(() => window.reviewFile());
+  await page.waitForFunction(() => window.voxGame.review.result?.channels === 1);
+  if (!await page.$eval('#reviewChannels', el => el.hidden)) throw new Error('Mono take showed a channel picker');
+  await page.click('#reviewListenRef');
+  await page.waitForFunction(() => !!window.voxGame.review.referencePlayer.active?.audio);
+  await check(145, true);
+  await page.click('#reviewForget');
+  await page.click('#reviewClose');
+  await page.evaluate(() => {
+    delete window.voxGame.review.urls.create;
+    delete window.lastReviewAudio;
+  });
+  console.log('Voice channel choice, section, whole playback and retained reference passed');
+}
 
 async function checkListening(page, duration) {
   await page.click('#reviewListenRef');
@@ -239,6 +324,7 @@ export async function checkRecordingReview(page, { offline = false } = {}) {
       g.getRecordingResourceSnapshot().activeObjectUrls === 0 && !g.isRunning;
   });
   if (!clean) throw new Error('Review retained source audio after closing');
+  await checkVoiceChannel(page);
   await page.evaluate(() => window.reviewFile('bad'));
   await ready();
   if (!await page.$eval('#reviewStatus', el => el.classList.contains('is-error'))) {

@@ -26,3 +26,11 @@ test('a missing recording measurement cannot fall back to an unrelated live valu
   assert.equal(clipReadout({ metrics, reviewed: clipSummary({ pitch: { medianHz: 175 } }) }),
     'Median pitch 175 Hz · No spacing estimate');
 });
+
+test('a multichannel clip identifies which voice was measured when reopened', () => {
+  const reviewed = clipSummary({ channels: 2, channel: 1, pitch: { medianHz: 142.2 } });
+  assert.equal(reviewed.channel, 1);
+  assert.match(clipReadout({ reviewed }), /Channel 1 .*142 Hz/);
+  assert.match(clipReadout({ reviewed: clipSummary({ channels: 2, channel: 2 }) }), /Channel 2 .*too little/);
+  assert.ok(!('channel' in clipSummary({ channel: 1, channels: 1 })));
+});

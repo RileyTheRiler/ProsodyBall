@@ -219,6 +219,18 @@ test('channel selection finds a sustained vowel whose period equals a regular su
   }).channel, 2);
 });
 
+test('the selected voice channel overrides a louder speaker and never silently falls back', () => {
+  const left = tone(134), right = tone(196).map(v => v / 5);
+  const audio = { length: sr, sampleRate: sr, numberOfChannels: 2,
+    getChannelData: i => [left, right][i], copyFromChannel: (dest, i) => dest.set([left, right][i]) };
+  assert.deepEqual(readMono(audio).samples, left);
+  const chosen = readMono(audio, 2);
+  assert.equal(chosen.channel, 2);
+  assert.deepEqual(chosen.samples, right);
+  assert.notEqual(chosen.samples.buffer, right.buffer);
+  for (const invalid of [-1, 0, 1.5, 3, NaN, '2']) assert.throws(() => readMono(audio, invalid), /channel/);
+});
+
 test('review enforces limits and cancels before allocating a decoder', async () => {
   assert.throws(() => checkRecordingSize(new Blob()), /empty/);
   assert.throws(() => checkRecordingSize({ size: 64 * 1024 * 1024 + 1 }), /64 MB/);

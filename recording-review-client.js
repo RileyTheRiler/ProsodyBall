@@ -22,13 +22,16 @@ export function checkRecordingSize(blob, duration = null) {
 // Pick the strongest channel instead of summing stereo into silence on
 // opposite-polarity microphones. Use variance so DC bias cannot win.
 // copyFromChannel returns an independently transferable buffer.
-export function readMono(buffer) {
+export function readMono(buffer, channel) {
   if (buffer.length > REVIEW_SAMPLE_RATE * (MAX_SECONDS + 1)) throw new Error(limitMessage);
   if (!buffer.length || !buffer.numberOfChannels || buffer.sampleRate !== REVIEW_SAMPLE_RATE) {
     throw new Error(decodeMessage);
   }
-  let best = 0, max = -1;
-  if (buffer.numberOfChannels > 1) {
+  if (channel != null && (!Number.isInteger(channel) || channel < 1 || channel > buffer.numberOfChannels)) {
+    throw new Error('This channel is unavailable. Open the recording again.');
+  }
+  let best = (channel ?? 1) - 1, max = -1;
+  if (channel == null && buffer.numberOfChannels > 1) {
     for (let channel = 0; channel < buffer.numberOfChannels; channel++) {
       const input = buffer.getChannelData(channel);
       let sum = 0, squares = 0;
@@ -52,7 +55,7 @@ export function readMono(buffer) {
   return { samples, channel: best + 1, channels: buffer.numberOfChannels };
 }
 
-async function decode(blob, signal) {
+async function decode(blob, signal, channel) {
   const Context = globalThis.OfflineAudioContext || globalThis.webkitOfflineAudioContext;
   if (!Context) throw new Error('Audio review needs a browser with Web Audio support.');
   let audio;
@@ -69,7 +72,19 @@ async function decode(blob, signal) {
     throw new Error(decodeMessage);
   }
   ensureActive(signal);
-  return readMono(audio);
+  return readMono(audio, channel);
+}
+
+// A section decode can reuse its input. A multichannel review still needs
+// the original float samples for measurement, before worker transfer.
+function pcmPreview(samples, preserve = false) {
+  const size = samples.length * 2;
+  const pcm = preserve ? new DataView(new ArrayBuffer(size)) : new DataView(samples.buffer, samples.byteOffset, size);
+  for (let i = 0; i < samples.length; i++) {
+    const value = Math.max(-1, Math.min(1, samples[i]));
+    pcm.setInt16(i * 2, Math.round(value * (value < 0 ? 32768 : 32767)), true);
+  }
+  return new Blob([pcm]);
 }
 
 // Some MediaRecorder files cannot seek accurately and a timer that pauses
@@ -79,18 +94,12 @@ async function decode(blob, signal) {
 export async function sectionAudio(blob, whole, signal) {
   ensureActive(signal);
   checkRecordingSize(blob, whole.duration);
-  const { samples, channel } = await decode(blob, signal);
+  const { samples, channel } = await decode(blob, signal, whole.channel);
   ensureActive(signal);
   if (channel !== whole.channel || samples.length !== Math.round(whole.duration * REVIEW_SAMPLE_RATE)) {
     throw new Error(decodeMessage);
   }
-  // Compact in place. Each write ends before the next input sample.
-  const pcm = new DataView(samples.buffer, samples.byteOffset, samples.length * 2);
-  for (let i = 0; i < samples.length; i++) {
-    const value = Math.max(-1, Math.min(1, samples[i]));
-    pcm.setInt16(i * 2, Math.round(value * (value < 0 ? 32768 : 32767)), true);
-  }
-  return new Blob([pcm]);
+  return pcmPreview(samples);
 }
 
 export function playbackWav(pcm, from, to) {
@@ -159,14 +168,15 @@ function analyzeInWorker(samples, settings, signal, progress) {
 }
 
 export async function reviewAudio(blob, {
-  settings, signal, duration, onProgress = () => {},
+  settings, signal, duration, onProgress = () => {}, channel: requested, onChannelAudio,
 } = {}) {
   ensureActive(signal);
   checkRecordingSize(blob, duration);
-  const { samples, channel, channels } = await decode(blob, signal);
+  const { samples, channel, channels } = await decode(blob, signal, requested);
   ensureActive(signal);
   onProgress(0);
   ensureActive(signal);
+  if (channels > 1 && onChannelAudio) onChannelAudio(pcmPreview(samples, true));
   let result;
   if (typeof Worker === 'function') {
     result = await analyzeInWorker(samples, settings, signal, onProgress);

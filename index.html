@@ -944,6 +944,14 @@
         <span id="reviewTime"></span>
       </div>
       <p class="review-caption" id="reviewPlayerMessage" role="status" hidden></p>
+      <form id="reviewChannels" hidden>
+        <p class="review-caption" id="reviewChannelNote"></p>
+        <div class="review-channel-row">
+          <label for="reviewChannel">Voice channel</label>
+          <select id="reviewChannel" aria-describedby="reviewChannelNote"></select>
+          <button id="reviewUseChannel" type="submit" disabled>Use channel</button>
+        </div>
+      </form>
       <div id="reviewSections" hidden>
         <div class="review-section-row">
           <button id="reviewFocus" type="button" aria-controls="reviewSectionForm" aria-expanded="false">

@@ -16,14 +16,14 @@ export class ReferencePlayer {
     const job = this.active = { controller: new AbortController() };
     const current = () => this.active === job;
     try {
-      // A section of a saved clip may have been pinned during an earlier
-      // review. Rebuild that exact selection only when asked to listen.
+      // A section or single channel of a saved clip can be pinned during
+      // an earlier review. Rebuild that exact selection only on demand.
       if (section) {
         if (this.preview?.section !== section) {
           this.notify('Preparing the reference…');
           const pcm = await sectionAudio(blob, section, job.controller.signal);
           if (!current()) return;
-          this.preview = { section, blob: playbackWav(pcm, section.fromSec, section.toSec) };
+          this.preview = { section, blob: playbackWav(pcm, section.fromSec ?? 0, section.toSec ?? section.duration) };
         }
         blob = this.preview.blob;
       }

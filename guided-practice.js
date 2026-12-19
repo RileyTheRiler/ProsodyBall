@@ -150,14 +150,15 @@ export class GuidedPracticeView {
     }
   }
 
-  async analyze(clip, def) {
+  async analyze(clip, def = practicePrompt(this.game.practice), prepared) {
     this.clear();
     this.clip = clip;
     const { signal } = this.controller = new AbortController();
     el('Takeaway').textContent = 'Checking the recorded audio on this device…';
     el('ReviewBtn').disabled = true;
     try {
-      const r = await reviewAudio(clip.blob, { settings: clip.reviewSettings, duration: clip.duration, signal });
+      const r = prepared ?? await reviewAudio(clip.blob, { settings: clip.reviewSettings, duration: clip.duration,
+        channel: clip.reviewed?.channel, signal });
       if (signal.aborted) return;
       const feedback = phraseFeedback(r, def);
       this.feedback = feedback;
@@ -174,7 +175,8 @@ export class GuidedPracticeView {
       const spacing = r.resonance
         ? meterRange(r.span) + ' · Resonance available for ' + Math.round(100 * r.coverage) + '% of pitched audio.'
         : 'Too little clear vowel sound to estimate spacing.';
-      el('Support').textContent = r.voicedSec.toFixed(1) + ' s pitched. ' + spacing;
+      el('Support').textContent = (r.channels > 1 ? 'Channel ' + r.channel + ' in Review. ' : '')
+        + r.voicedSec.toFixed(1) + ' s pitched. ' + spacing;
       el('Caption').textContent = 'Pitch in Hz' + (Number.isFinite(feedback.movement)
         ? ' · ' + feedback.movement.toFixed(1) + ' semitones across the middle 80%' : '')
         + (feedback.endingText && !feedback.takeaway.includes(feedback.endingText) ? '. ' + feedback.endingText : '');

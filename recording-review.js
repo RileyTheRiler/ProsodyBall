@@ -34,7 +34,7 @@ export function referenceFor(result, id, phrase, whole = result) {
     holdFourth: result.hold?.useFourth, holdSeconds: result.hold?.supportedSec,
     ceilingHz: result.ceilingHz, version: result.metricVersion,
     fromSec: result.fromSec, toSec: result.toSec,
-    duration: whole.duration, channel: whole.channel,
+    duration: whole.duration, channel: whole.channel, channels: whole.channels,
   };
 }
 
@@ -252,6 +252,16 @@ export class RecordingReview {
     this.el('PitchTab').addEventListener('click', () => this.select(true));
     this.el('SpacingTab').addEventListener('click', () => this.select(false));
     this.el('Play').addEventListener('click', () => this.play());
+    this.el('Channel').addEventListener('change', e => {
+      this.el('UseChannel').disabled = Number(e.target.value) === this.whole?.channel;
+    });
+    this.el('Channels').addEventListener('submit', e => {
+      e.preventDefault();
+      const channel = Number(this.el('Channel').value);
+      if (!this.whole || !(channel >= 1 && channel <= this.whole.channels) || channel === this.whole.channel) return;
+      this.open({ ...this.current, name: this.el('Name').textContent, blob: this.sourceBlob,
+        duration: this.whole.duration, channel });
+    });
     this.el('ListenRef').addEventListener('click', () => this.playReference());
     this.el('ListenCurrent').addEventListener('click', () => {
       if (!this.result) return;
@@ -265,8 +275,7 @@ export class RecordingReview {
     });
     this.el('Retain').addEventListener('change', e => {
       if (!this.current?.imported || comparisonScope(this.reference, this.result, this.current.id) !== 'same') return;
-      this.retainedAudio = !e.target.checked ? null : this.result.toSec
-        ? playbackWav(this.pcm, this.result.fromSec, this.result.toSec) : this.sourceBlob;
+      this.retainedAudio = e.target.checked ? this.playbackFor(this.result) : null;
     });
     this.el('Seek').addEventListener('input', e => this.seek(Number(e.target.value)));
     this.el('Seek').addEventListener('keydown', e => {
@@ -378,13 +387,13 @@ export class RecordingReview {
     this.release();
     const controller = this.controller = new AbortController();
     const { signal } = controller;
-    this.current = { id: source.id, phrase: source.phrase, imported: !!source.imported };
+    this.current = { id: source.id, phrase: source.phrase, imported: !!source.imported, reviewSettings: source.reviewSettings };
     this.el('Name').textContent = source.label || source.name;
     this.el('Status').textContent = 'Reading audio on this device…';
     this.el('Status').classList.remove('is-error');
     this.el('Progress').hidden = false;
     this.el('Progress').removeAttribute('value');
-    for (const id of ['Results', 'Notes', 'Player', 'PlayerMessage', 'Sections', 'Compare']) this.el(id).hidden = true;
+    for (const id of ['Results', 'Notes', 'Player', 'PlayerMessage', 'Sections', 'Compare', 'Channels']) this.el(id).hidden = true;
     this.el('Match').checked = false;
     this.el('Details').open = false;
     if (!wasActive) {
@@ -402,21 +411,44 @@ export class RecordingReview {
       const duration = source.duration ?? await this.readDuration(signal);
       if (signal.aborted) return;
       this.el('Status').textContent = 'Checking pitch and resonance…';
-      const result = source.prepared ?? await reviewAudio(source.blob, {
+      const channel = source.channel ?? source.reviewed?.channel;
+      const prepared = channel == null || channel === source.prepared?.channel ? source.prepared : null;
+      let pcm;
+      const result = prepared ?? await reviewAudio(source.blob, {
         settings: source.reviewSettings, signal, duration,
+        channel, onChannelAudio: data => { pcm = data; },
         onProgress: percent => {
           if (!signal.aborted) this.el('Progress').value = percent;
         },
       });
       if (signal.aborted) return;
+      if (result.channels > 1 && !pcm) pcm = await sectionAudio(source.blob, result, signal);
+      if (signal.aborted) return;
+      if (this.reference && this.reference.id === source.id && this.reference.channel !== result.channel) {
+        this.clearReference();
+      }
+      this.pcm = pcm ?? null;
       this.sourceBlob = source.blob;
       this.whole = this.result = result;
+      if (result.channels > 1) {
+        // Whole, excerpt and pinned playback must all match the measured
+        // voice even if another person is louder on a different channel.
+        this.releaseAudio();
+        this.url = this.urls.create(this.playbackFor(result), 'review');
+        this.audio.src = this.url;
+        this.el('Channel').replaceChildren(...Array.from({ length: result.channels }, (_, i) =>
+          new Option(String(i + 1), String(i + 1))));
+        this.el('Channel').value = String(result.channel);
+        this.el('UseChannel').disabled = true;
+        this.el('Channels').hidden = false;
+      }
       this.el('Start').value = '0.00';
       this.el('End').value = this.el('Start').max = this.el('End').max = (Math.ceil(result.duration * 100) / 100).toFixed(2);
       this.toggleEditor(false);
       this.isPitch = true;
       this.render();
       this.onResult?.(this.current.id, result);
+      if (source.channel && result.channels > 1) this.el('Play').focus();
     } catch (error) {
       if (signal.aborted) return;
       this.el('Status').textContent = error.message || 'Couldn’t open this audio. Try a WAV or MP3.';
@@ -504,9 +536,13 @@ export class RecordingReview {
     }
   }
 
+  playbackFor(result) {
+    if (result.toSec) return playbackWav(this.pcm, result.fromSec, result.toSec);
+    return result.channels > 1 ? playbackWav(this.pcm, 0, result.duration) : this.sourceBlob;
+  }
+
   displaySection(result) {
-    const selected = result !== this.whole;
-    const clip = selected ? playbackWav(this.pcm, result.fromSec, result.toSec) : this.sourceBlob;
+    const clip = this.playbackFor(result);
     this.releaseAudio();
     this.result = result;
     this.url = this.urls.create(clip, 'review');
@@ -526,7 +562,8 @@ export class RecordingReview {
     this.el('Focus').hidden = selected;
     this.el('Whole').hidden = this.el('LoopLabel').hidden = !selected;
     const extent = selected ? 'Section ' + interval(r) : formatTime(r.duration) + ' total';
-    this.el('Status').textContent = extent + ' · ' + seconds(r.voicedSec) + ' pitched';
+    this.el('Status').textContent = extent + ' · ' + seconds(r.voicedSec) + ' pitched'
+      + (r.channels > 1 ? ' · Channel ' + r.channel + ' of ' + r.channels : '');
     this.el('Results').hidden = false;
     this.el('Pitch').textContent = r.pitch ? Hz(r.pitch.medianHz) : '—';
     this.el('PitchRange').textContent = r.pitch ? range(r.pitch) : 'No clear pitch';
@@ -559,7 +596,14 @@ export class RecordingReview {
     this.el('Forget').hidden = !ref;
     const canSelect = scope === 'same' && !!otherSection(ref, this.whole.duration);
     this.el('OtherSection').hidden = !canSelect;
-    const label = ref?.toSec ? 'Reference ' + interval(ref) : 'Reference';
+    if (this.whole.channels > 1) {
+      this.el('ChannelNote').textContent = 'Review plays and measures channel ' + this.whole.channel +
+        '. Listen for your voice before comparing.' + (ref?.id === current.id
+          ? ' Switching channels clears this recording’s reference.' : this.result.toSec
+            ? ' Switching channels returns to the whole recording.' : '');
+    }
+    const label = (ref?.toSec ? 'Reference ' + interval(ref) : 'Reference')
+      + (ref?.channels > 1 ? ' · Channel ' + ref.channel : '');
     this.el('ReferenceNote').textContent = !ref ? 'Keep these measurements in this tab to compare with another take or section.'
       : scope === 'same' ? label + ' set. ' + (ref.toSec
         ? canSelect ? 'Pick a separate section of this recording or try another take.'
@@ -600,7 +644,7 @@ export class RecordingReview {
       this.referencePlayer.play(this.retainedAudio);
     } else {
       const clip = this.clipAudio(ref.id);
-      if (clip) this.referencePlayer.play(clip, ref.toSec ? ref : null);
+      if (clip) this.referencePlayer.play(clip, ref.toSec || ref.channels > 1 ? ref : null);
       else this.listeningState('Reference audio is no longer available.');
     }
   }
@@ -732,6 +776,9 @@ export class RecordingReview {
     this.el('Seek').max = 1;
     this.el('Seek').value = 0;
     this.el('SectionMessage').textContent = '';
+    this.el('Channel').replaceChildren();
+    this.el('ChannelNote').textContent = '';
+    this.el('Channels').hidden = true;
     this.el('Canvas').width = 0;
     for (const id of ['Name', 'Pitch', 'PitchRange', 'Spacing', 'SpacingRange', 'Status',
       'Support', 'Scale', 'ReferenceNote', 'Difference', 'HoldValues', 'Time', 'Value', 'Guidance']) {

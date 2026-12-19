@@ -125,6 +125,19 @@
 #reviewPauseIcon { stroke-width: 3.5; }
 #reviewSeek { flex: 1; min-width: min(7em, calc(100% - 60px)); min-height: 44px; margin: 0; accent-color: var(--rv-pitch); cursor: pointer; }
 #reviewTime { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--rv-muted); font-size: .9em; }
+#reviewChannels { margin: 0 0 16px; }
+.review-channel-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 6px; }
+.review-channel-row label { min-height: 0; }
+#reviewChannel {
+  font: inherit;
+  color: inherit;
+  background: #101223;
+  border: 1px solid #868fac;
+  border-radius: 10px;
+  min-height: 44px;
+  max-width: 100%;
+  padding: 6px 10px;
+}
 #reviewSections { margin: -4px 0 14px; }
 .review-section-row { display: flex; gap: 4px 16px; flex-wrap: wrap; align-items: center; }
 #reviewFocus, #reviewWhole {

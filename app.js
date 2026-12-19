@@ -1511,7 +1511,12 @@ export class VoxBallGame extends SessionController {
         showError('Finish the recording or microphone check before reviewing audio.', { tone: 'info', autoHideMs: 4500 });
         return false;
       },
-      onResult: (id, result) => this.clips?.reviewed(id, result),
+      onResult: (id, result) => {
+        const view = this.practiceView;
+        if (view?.clip && view.clip.id === id && result.channels > 1 && view.result !== result) {
+          view.analyze(view.clip, undefined, result);
+        } else this.clips?.reviewed(id, result);
+      },
       onActiveChange: active => {
         if (active) {
           clearError();

@@ -11,6 +11,7 @@ export function clipSummary(result) {
   return {
     pitch: result.pitch?.medianHz ?? null,
     spacing: result.resonance?.spacingHz ?? null,
+    ...(result.channels > 1 ? { channel: result.channel } : {}),
     ...(Number.isFinite(result.resonance?.control)
       ? { position: result.resonance.control, range: meterRange(result.span) } : {}),
     coverage: result.coverage,
@@ -21,12 +22,13 @@ export function clipSummary(result) {
 export function clipReadout(clip) {
   const r = clip.reviewed;
   if (r) {
-    if (!r.pitch) return 'Review found too little clear pitch.';
+    const prefix = r.channel ? 'Channel ' + r.channel + ' · ' : '';
+    if (!r.pitch) return prefix + 'Review found too little clear pitch.';
     if (Number.isFinite(r.position)) {
-      return 'Median pitch ' + hz(r.pitch) + ' · Resonance ' + positionWord(r.position) +
+      return prefix + 'Median pitch ' + hz(r.pitch) + ' · Resonance ' + positionWord(r.position) +
         ' · ' + r.range + ' · ' + Math.round(100 * r.coverage) + '% coverage';
     }
-    return 'Median pitch ' + hz(r.pitch) + (r.spacing
+    return prefix + 'Median pitch ' + hz(r.pitch) + (r.spacing
       ? ' · Spacing ' + hz(r.spacing) + ' (' + Math.round(100 * r.coverage) + '% coverage)'
       : ' · No spacing estimate');
   }
