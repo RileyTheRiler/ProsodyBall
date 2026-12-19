@@ -188,6 +188,23 @@ export async function checkRecordingReview(page, { offline = false } = {}) {
   if (!await page.$eval('#reviewDifference', el => !el.hidden && el.textContent.includes('Formant spacing'))) {
     throw new Error('Could not compare separate sections of a take');
   }
+  await page.click('#reviewHold');
+  if (!await page.evaluate(() => {
+    const result = window.voxGame.review.result;
+    const text = document.getElementById('reviewDifference').textContent;
+    return result.hold?.reason === 'ok' && !document.getElementById('reviewHoldDetails').hidden &&
+      text.includes('overlap') && document.getElementById('reviewHoldValues').textContent.includes('Median spacing');
+  })) throw new Error('Matched centers of a steady vowel were not compared');
+  await page.click('#reviewHoldDetails summary');
+  if (await page.$eval('#reviewContent', el => el.scrollWidth > el.clientWidth + 1)) {
+    throw new Error('Hold measurements overflowed the review panel');
+  }
+  await page.click('#reviewMatch');
+  if (!await page.evaluate(() => document.getElementById('reviewHoldLabel').hidden &&
+    !document.getElementById('reviewHold').checked && !document.getElementById('reviewHoldDetails').open &&
+    !document.getElementById('reviewHoldValues').textContent && !document.getElementById('reviewDifference').textContent)) {
+    throw new Error('Removing the matching-vowel confirmation left a comparison visible');
+  }
   await checkListening(page, .8);
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => !window.voxGame.review.active);

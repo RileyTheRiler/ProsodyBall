@@ -5,7 +5,7 @@ import { analyzerFor } from './tools/frame-validity.mjs';
 import { synthVowel } from './tools/synth-vowel.mjs';
 import { measuredResonance } from './live-feedback.js';
 import { addScaleFit, fitFormantScale, poolFormantScale, poolLiveScale } from './dsp-utils.js';
-import { ambiguousUpperAssignment, liveFilterStartWeight } from './formant-estimator.js';
+import { ambiguousUpperAssignment, filterStartWeight } from './formant-estimator.js';
 
 test('scaling a complete vowel preserves relative fit quality without moving the spacing estimate', () => {
   const reference = [270, 2290, 3010, 3400];
@@ -64,12 +64,12 @@ test('starting the live filter depends on spectral concentration, independent of
     const tone = (hz, level) => Float32Array.from({ length: rate / 10 }, (_, i) =>
       level * Math.sin(2 * Math.PI * i * hz / rate));
     for (const level of [0.001, 0.5]) {
-      assert.equal(liveFilterStartWeight(tone(370, level), rate), 1);
-      assert.equal(liveFilterStartWeight(tone(900, level), rate), 0);
-      const mid = liveFilterStartWeight(tone(525, level), rate);
+      assert.equal(filterStartWeight(tone(370, level), rate), 1);
+      assert.equal(filterStartWeight(tone(900, level), rate), 0);
+      const mid = filterStartWeight(tone(525, level), rate);
       assert.ok(mid > 0.45 && mid < 0.55);
     }
-    assert.equal(liveFilterStartWeight(tone(370, 0), rate), 0);
+    assert.equal(filterStartWeight(tone(370, 0), rate), 0);
   }
 });
 

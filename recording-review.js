@@ -27,6 +27,9 @@ export function referenceFor(result, id, phrase, whole = result) {
     id, phrase, pitch: result.pitch?.medianHz, spacing: result.resonance?.spacingHz,
     pairedPitch: result.resonance?.pairedPitchHz, fullFit: fullFit(result),
     comparable: comparableCoverage(result),
+    holdReason: result.hold?.reason, holdPitch: result.hold?.pitchHz,
+    holdSpacing: result.hold?.spacingHz, holdLow: result.hold?.lowHz, holdHigh: result.hold?.highHz,
+    holdFourth: result.hold?.useFourth, holdSeconds: result.hold?.supportedSec,
     ceilingHz: result.ceilingHz, version: result.metricVersion,
     fromSec: result.fromSec, toSec: result.toSec,
     duration: whole.duration, channel: whole.channel,
@@ -73,6 +76,45 @@ export function compareTakes(reference, result, phrase) {
     ? ' At higher pitches individual formants are harder to locate. Repeat both takes before interpreting a difference.'
     : ' Small differences may be measurement variation.';
   return pitch + ' Formant spacing ' + signed(spacing) + ' Hz.' + caution;
+}
+
+// Call only for separate recordings or disjoint sections, after the
+// speaker has confirmed a single matching vowel and microphone setup.
+export function compareHeldVowels(reference, result, phrase) {
+  const wait = message => ({ message, details: '' });
+  if (reference.phrase && phrase && reference.phrase !== phrase) return wait('These prompts differ.');
+  if (reference.ceilingHz !== result.ceilingHz || reference.version !== result.metricVersion) {
+    return wait('Use the same analysis settings for both holds.');
+  }
+  const current = result.hold;
+  const guidance = {
+    clipped: 'The sound overloaded the microphone. Try a little more distance.',
+    short: 'Select a longer section of one comfortable vowel.',
+    gap: 'There was a gap in the reading. Choose the steady middle of one vowel.',
+    coverage: 'Too few comparable readings. Choose a clearer part of each hold.',
+    pitch: 'Pitch varied during the hold. Try a smaller steady section.',
+    spacing: 'Spacing varied during the hold. Choose the middle of a single vowel.',
+  };
+  for (const [which, reason] of [['Reference', reference.holdReason], ['Repeat', current?.reason]]) {
+    if (reason !== 'ok') return wait(which + ' · ' + (guidance[reason] || guidance.coverage));
+  }
+  if (!reference.comparable || !comparableCoverage(result) || ![reference.holdSpacing, reference.holdPitch,
+    reference.holdLow, reference.holdHigh, reference.holdSeconds, current.spacingHz, current.pitchHz,
+    current.lowHz, current.highHz, current.supportedSec].every(positive)) return wait(guidance.coverage);
+  if (reference.holdFourth !== current.useFourth) {
+    return wait('The fourth formant was clearer in one hold. Choose sections with similar sound quality.');
+  }
+  if (Math.abs(12 * Math.log2(current.pitchHz / reference.holdPitch)) > 2) {
+    return wait('Pitch differed by over two semitones. Compare at a similar pitch if comfortable.');
+  }
+  const message = current.lowHz > reference.holdHigh ? 'Spacing was higher on the repeat.'
+    : current.highHz < reference.holdLow ? 'Spacing was lower on the repeat.'
+      : 'The middle halves of the two spacing ranges overlap.';
+  const change = signed(Math.round(current.spacingHz - reference.holdSpacing));
+  const details = 'Median spacing ' + Hz(reference.holdSpacing) + ' → ' + Hz(current.spacingHz) +
+    ' (' + change + ' Hz). Pitch ' + Hz(reference.holdPitch) + ' → ' + Hz(current.pitchHz) +
+    '. Matched time ' + seconds(reference.holdSeconds) + ' → ' + seconds(current.supportedSec) + '.';
+  return { message: message + ' Small differences can come from measurement variation.', details };
 }
 
 // A real gap always stays blank, including at the clip boundaries.
@@ -267,6 +309,7 @@ export class RecordingReview {
       this.el('Pin').focus({ preventScroll: true });
     });
     this.el('Match').addEventListener('change', () => this.renderComparison());
+    this.el('Hold').addEventListener('change', () => this.renderComparison());
     if (typeof ResizeObserver === 'function') {
       this.observer = new ResizeObserver(() => this.plot());
       this.observer.observe(graph);
@@ -486,8 +529,14 @@ export class RecordingReview {
     const mismatch = ref?.phrase && current.phrase && ref.phrase !== current.phrase;
     this.el('MatchLabel').hidden = !compare || !!mismatch;
     const show = compare && (mismatch || this.el('Match').checked);
+    this.el('HoldLabel').hidden = !show || !!mismatch;
+    if (!show || mismatch) this.el('Hold').checked = false;
+    const hold = this.el('Hold').checked ? compareHeldVowels(ref, this.result, current.phrase) : null;
     this.el('Difference').hidden = !show;
-    this.el('Difference').textContent = show ? compareTakes(ref, this.result, current.phrase) : '';
+    this.el('Difference').textContent = show ? hold?.message ?? compareTakes(ref, this.result, current.phrase) : '';
+    this.el('HoldDetails').hidden = !hold?.details;
+    if (!hold?.details) this.el('HoldDetails').open = false;
+    this.el('HoldValues').textContent = hold?.details || '';
   }
 
   playReference() {
@@ -594,6 +643,9 @@ export class RecordingReview {
     this.referencePlayer.clear();
     this.reference = this.retainedAudio = null;
     this.el('Retain').checked = false;
+    this.el('Match').checked = this.el('Hold').checked = false;
+    this.el('HoldDetails').open = false;
+    this.el('HoldValues').textContent = '';
     this.listeningState('');
   }
 
@@ -622,6 +674,8 @@ export class RecordingReview {
     cancelAnimationFrame(this.raf);
     this.releaseAudio();
     this.el('Loop').checked = this.audio.loop = false;
+    this.el('Match').checked = this.el('Hold').checked = false;
+    this.el('HoldDetails').open = false;
     this.el('Start').value = this.el('End').value = '';
     this.el('Start').removeAttribute('max');
     this.el('End').removeAttribute('max');
@@ -630,7 +684,7 @@ export class RecordingReview {
     this.el('SectionMessage').textContent = '';
     this.el('Canvas').width = 0;
     for (const id of ['Name', 'Pitch', 'PitchRange', 'Spacing', 'SpacingRange', 'Status',
-      'Support', 'Scale', 'ReferenceNote', 'Difference', 'Time', 'Value', 'Guidance']) {
+      'Support', 'Scale', 'ReferenceNote', 'Difference', 'HoldValues', 'Time', 'Value', 'Guidance']) {
       this.el(id).textContent = '';
     }
     this.el('Seek').removeAttribute('aria-valuetext');

@@ -3,7 +3,9 @@
 import { clippedWindow } from './audio-capture.js';
 import { Spectrum } from './audio-spectrum.js';
 import { estimatePitchYin } from './pitch-estimator.js';
-import { LpcEstimator, hasRhoticBand, supportedFormantBand } from './formant-estimator.js';
+import {
+  LpcEstimator, F3_FLOOR_HZ, ambiguousUpperAssignment, hasRhoticBand, supportedFormantBand,
+} from './formant-estimator.js';
 import {
   fitFormantScale, frameValidity, formantBandSnrDb, LPC_CEILING_CANDIDATES_HZ,
   LPC_DEFAULT_CEILING_HZ, resonanceAbsoluteV2,
@@ -121,13 +123,13 @@ function airyScale(solvers, frame, mag, pitch) {
   const votes = [];
   for (const {lpc, ceiling} of solvers) {
     const result = lpc.prepareRecording(frame, REVIEW_SAMPLE_RATE, ceiling)?.();
-    if (!result?.converged || hasRhoticBand(result)) continue;
+    if (!result?.converged || hasRhoticBand(result) || ambiguousUpperAssignment(result)) continue;
     const {valid, accepted} = frameValidity(result.measured, {
       bandwidths: result.bandwidths, residual: result.modelResidual,
     });
     if (!valid || !accepted.every((f, i) => f > 3 * result.bandwidths[i])) continue;
     if (!accepted.slice(1).every(f => supportedFormantBand(mag, f, pitch, BIN_HZ) || prominent(mag, f))) continue;
-    const fit = fitFormantScale(accepted);
+    const fit = fitFormantScale(accepted, { scaleTolerance: true });
     if (fit.fitQuality > 0) votes.push(fit.deltaF);
   }
   votes.sort(ascending);
@@ -197,6 +199,11 @@ function fitCeilings(models, pitch, magnitudes, noise, totalPower, reducedOrder,
   for (const model of models) {
     const r = model?.(options);
     if (!r?.converged || hasRhoticBand(r)) continue;
+    // With a low alternative F3 the standard slots can be shifted by
+    // one. Above that boundary allow cross-ceiling agreement to resolve
+    // ambiguity, but keep the stricter absolute residual limit.
+    const ambiguous = ambiguousUpperAssignment(r);
+    if (ambiguous && r.measuredRhotic[2] < F3_FLOOR_HZ) continue;
     const { valid, accepted } = frameValidity(r.measured, {
       bandwidths: r.bandwidths, residual: r.modelResidual,
     });
@@ -208,7 +215,11 @@ function fitCeilings(models, pitch, magnitudes, noise, totalPower, reducedOrder,
         || !supportedBand(magnitudes, noise, f3, pitch)) continue;
     // Without a background sample, a weak second or third harmonic
     // can masquerade as F2 and push the real F2 into the F3 slot.
-    if (!noise && f2 < 3.5 * pitch && power(magnitudes, f2) < totalPower * 0.01
+    // At high pitch a fixed 170 Hz band can miss both adjacent harmonics.
+    // Include the nearest harmonic for the energy check. The independent
+    // spectral support and model agreement requirements still apply.
+    const strongF2 = power(magnitudes, f2, Math.max(170, pitch / 2)) >= totalPower * 0.01;
+    if (!noise && f2 < 3.5 * pitch && !strongF2
         && !hasShoulder(magnitudes, f2, pitch)) continue;
     const p3 = power(magnitudes, f3);
     if (!noise && p3 < totalPower * 1e-7) continue;
@@ -220,17 +231,18 @@ function fitCeilings(models, pitch, magnitudes, noise, totalPower, reducedOrder,
     // Very wide F1-to-F2 gaps (e.g. a close front vowel) make a
     // three-pole spacing fit particularly sensitive to a missing F4.
     if (!accepted[3] && f2 > 5 * f1) continue;
-    // A broad low-frequency shoulder next to a sharp pole can create a
-    // spurious extra formant, even across several model orders. Without
-    // F4, require the lower pair to be either separated by at least
-    // two of the wider bandwidths, or both reasonably selective (Q ≥ 3).
-    if (!accepted[3] && f2 - f1 < 2 * Math.max(b1, b2)
-        && (3 * b1 > f1 || 3 * b2 > f2)) continue;
-    // Two nearby poles can model the two shoulders of a single broad
-    // resonance. A remote third pole alone cannot disambiguate that split.
-    if (!noise && !accepted[3] && f2 - f1 < 2 * Math.max(b1,b2)
-        && f3 - f2 > 3 * (f2 - f1)) continue;
-    const fit = fitFormantScale(accepted);
+    // A split low peak can create a convincing but spurious fourth
+    // formant. Check both lower peaks even when a fourth was found.
+    // When fewer than two harmonics reach F1 its bandwidth is less useful.
+    // In that case require a supported F4 and a strong, separated F2.
+    const separation = f2 - f1;
+    const resolved = accepted[3] && f1 < 2 * pitch && strongF2 &&
+      separation > Math.max(b1, b2, 1.25 * pitch);
+    if (!resolved && separation < 2 * Math.max(b1, b2)) {
+      if (3 * b1 > f1 || 3 * b2 > f2) continue;
+      if (!noise && f3 - f2 > 3 * separation) continue;
+    }
+    const fit = fitFormantScale(accepted, { scaleTolerance: !ambiguous });
     if (!(fit.fitQuality > 0)) continue;
     // Without a room sample or F4, a weighted retry that depends on
     // a very weak F3 (below -50 dB) also needs a good spacing fit.
@@ -276,6 +288,45 @@ function supportedNeighbor(series, i, tolerance) {
   return close(series[i], series[i - 1], tolerance) || close(series[i], series[i + 1], tolerance);
 }
 
+// An optional comparison of user-selected single vowels. Use only the
+// middle of the voiced interval and one type of support on both sides.
+// These practice thresholds cannot establish that two vowels match.
+export function steadyHoldSummary(pitchTrack, spacingTrack, hasF4, clipped) {
+  if (clipped) return { reason: 'clipped' };
+  const start = pitchTrack.findIndex(hz => hz > 0);
+  let end = pitchTrack.length;
+  while (end > 0 && !pitchTrack[end - 1]) end--;
+  if (start < 0 || (end - start) * STEP < 0.5) return { reason: 'short' };
+  const trim = Math.floor(Math.min(0.15 / STEP, (end - start) * 0.1));
+  const lower = start + trim, upper = end - trim;
+  let fourth = 0;
+  for (let i = lower; i < upper; i++) {
+    if (spacingTrack[i] > 0 && hasF4[i]) fourth++;
+  }
+  const useFourth = fourth >= 0.5 * (upper - lower);
+  const pitches = [], spacing = [];
+  let gap = 0;
+  for (let i = lower; i < upper; i++) {
+    if (!(pitchTrack[i] > 0 && spacingTrack[i] > 0) || !!hasF4[i] !== useFourth) {
+      if (++gap * STEP > 0.15) return { reason: 'gap' };
+      continue;
+    }
+    gap = 0;
+    pitches.push(pitchTrack[i]);
+    spacing.push(spacingTrack[i]);
+  }
+  if (spacing.length * STEP < 0.4 || spacing.length < 0.70 * (upper - lower)) return { reason: 'coverage' };
+  pitches.sort(ascending);
+  spacing.sort(ascending);
+  if (12 * Math.log2(quantile(pitches, 0.9) / quantile(pitches, 0.1)) > 2) return { reason: 'pitch' };
+  const lowHz = quantile(spacing, 0.25), highHz = quantile(spacing, 0.75);
+  if (highHz / lowHz > 1.05) return { reason: 'spacing' };
+  return {
+    reason: 'ok', pitchHz: quantile(pitches, 0.5), spacingHz: quantile(spacing, 0.5),
+    lowHz, highHz, useFourth, supportedSec: spacing.length * STEP,
+  };
+}
+
 function summarize({ pitches, scales, hasF4, overloaded }, duration, ceilingHz, span) {
   let withF4 = 0, clipped = 0;
   const hz = [], delta = [], pairedPitch = [];
@@ -312,8 +363,9 @@ function summarize({ pitches, scales, hasF4, overloaded }, duration, ceilingHz, 
   } : null;
   if (!resonance) spacingTrack.fill(0);
   if (!pitch) pitchTrack.fill(0);
+  const hold = steadyHoldSummary(pitchTrack, spacingTrack, hasF4, clipped);
   return {
-    duration, pitch, resonance, voicedSec, supportedSec, coverage,
+    duration, pitch, resonance, hold, voicedSec, supportedSec, coverage,
     clippedSec: clipped * STEP,
     metricVersion: RESONANCE_METRIC_VERSION, span, ceilingHz,
     reason: resonance ? 'ok' : clipped * STEP > duration * 0.1 ? 'clipped'

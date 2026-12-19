@@ -47,8 +47,8 @@ export function hasRhoticBand(canonical, refDeltaF = 1078) {
 
 // A cluster near F2 may represent either a lowered F3 or an extra LPC
 // pole. In both cases a scale based on a shifted slot can move very far.
-// Use these shapes only to withhold live feedback. They cannot identify a
-// vowel. The bounds are engineering heuristics checked on development
+// Use these shapes to withhold feedback or require stronger corroboration.
+// They cannot identify a vowel. The bounds are heuristics checked on development
 // speech, distinct from the published frequencies behind hasRhoticBand.
 export function ambiguousUpperAssignment(canonical) {
   const [f1, f2, f3, f4] = canonical?.measuredRhotic ?? [];
@@ -77,7 +77,7 @@ export function ambiguousUpperAssignment(canonical) {
 // using RMS slope / RMS signal (approximately 2πf for a low sinusoid).
 // Fade in a constant extension below 600 Hz, reaching full weight at
 // 450 Hz. This proxy is independent of level and does not require an F0.
-export function liveFilterStartWeight(samples, sampleRate) {
+export function filterStartWeight(samples, sampleRate) {
   let power = 0, slope = 0;
   for (let i = 1; i < samples.length; i++) {
     const sample = samples[i];
@@ -258,7 +258,8 @@ export class LpcEstimator {
     // than shifting the window by three samples. Linear interpolation is adequate here
     // precisely because the anti-alias filter above has already removed everything near the
     // new Nyquist — there is nothing left for it to distort.
-    const initialWeight = this.multiCeiling ? 0 : liveFilterStartWeight(td, sampleRate);
+    // The recorded noise-reduction path already tapers its block.
+    const initialWeight = alreadyWindowed ? 0 : filterStartWeight(td, sampleRate);
     const first = td[0] * initialWeight;
     let x1 = first, x2 = first, y1 = first, y2 = first;
     const filtered = this._getBuffer('filtered', Float32Array, dsN);

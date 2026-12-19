@@ -6,6 +6,7 @@ import { synthVowel } from './synth-vowel.mjs';
 import { measuredResonance } from '../live-feedback.js';
 import { fitFormantScale, resonanceAbsoluteV2 } from '../dsp-utils.js';
 import { resonanceControl } from '../resonance-metric.js';
+import { analyzeRecording, REVIEW_SAMPLE_RATE } from '../recording-analysis.js';
 
 function quantile(samples, fraction) {
   if (!samples.length) return null;
@@ -14,7 +15,16 @@ function quantile(samples, fraction) {
 }
 
 const ms = [];
+const recorded = process.argv.includes('--recorded');
 async function hold(formants, f0) {
+  if (recorded) {
+    const pcm = synthVowel({ formants, f0, seconds: 1.2, sampleRate: REVIEW_SAMPLE_RATE });
+    const result = await analyzeRecording(pcm);
+    const first = Math.ceil((0.35 - result.startSec) / result.stepSec);
+    const supported = Array.from(result.spacingTrack.slice(first));
+    const readings = supported.filter(hz => hz > 0).map(hz => resonanceControl(resonanceAbsoluteV2(hz)));
+    return { f0, frames: supported.length, readings, median: quantile(readings, 0.5) };
+  }
   const { a, advance, sampleRate, window, hop } = await analyzerFor(null, {capture:true});
   const pcm = synthVowel({ formants, f0, seconds: 1.2, sampleRate });
   const readings = [];
@@ -33,6 +43,7 @@ async function hold(formants, f0) {
 }
 
 const check = process.argv.includes('--check');
+console.log(recorded ? 'Recorded, ' + REVIEW_SAMPLE_RATE + ' Hz' : 'Live capture replay');
 const total = { holds: 0, measured: 0, frames: 0, emitted: 0, outside: 0, unscored: 0 };
 const vowels = { 'ʌ': [640,1190,2390], i: [270,2290,3010], u: [300,870,2240], 'ɑ': [730,1090,2440] };
 for (const k of [1,1.17]) {
@@ -66,5 +77,5 @@ console.log('Total', total.measured + '/' + total.holds, 'holds,', total.emitted
 if (check && (total.unscored || total.outside || total.measured !== total.holds || total.emitted !== total.frames)) {
   process.exitCode = 1;
 }
-console.log('Timed capture steps after warm-up', ms.length, 'median', quantile(ms,0.5).toFixed(2),
+if (!recorded) console.log('Timed capture steps after warm-up', ms.length, 'median', quantile(ms,0.5).toFixed(2),
   'ms, p95', quantile(ms,0.95).toFixed(2), 'ms');

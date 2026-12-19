@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import wav from 'node-wav';
 import { synthVowel } from './tools/synth-vowel.mjs';
 import { fitFormantScale, LPC_DEFAULT_CEILING_HZ } from './dsp-utils.js';
-import { analyzeRecording, analyzeSection, REVIEW_SAMPLE_RATE as sr } from './recording-analysis.js';
+import { analyzeRecording, analyzeSection, steadyHoldSummary, REVIEW_SAMPLE_RATE as sr } from './recording-analysis.js';
 import { readMono, checkRecordingSize, reviewAudio, playbackWav } from './recording-review-client.js';
 import { addNoise, gaussianNoise } from './tools/frame-validity.mjs';
 
@@ -236,5 +236,61 @@ test('a room profile cannot turn separated harmonics into vowels', async () => {
       const v = await analyzeRecording(noisy(held));
       assert.ok(Math.abs(v.resonance.spacingHz / 1140 - 1) < .05);
     }
+  }
+});
+
+test('single-hold summaries trim the edges and decline a pitch shift, gap, clipping or mixed evidence', () => {
+  function hold(change = () => {}) {
+    const pitch = new Float32Array(100).fill(160);
+    const spacing = new Float32Array(100).fill(1100);
+    const fourth = new Uint8Array(100).fill(1);
+    const clipped = change(pitch, spacing, fourth);
+    return steadyHoldSummary(pitch, spacing, fourth, clipped);
+  }
+  const clean = hold((p, s) => { p.fill(350, 0, 5); s.fill(1600, 95); });
+  assert.equal(clean.reason, 'ok');
+  assert.equal(clean.pitchHz, 160);
+  assert.equal(clean.spacingHz, 1100);
+  assert.equal(clean.useFourth, true);
+  assert.equal(hold(() => true).reason, 'clipped');
+  assert.equal(hold(p => { p.fill(0); }).reason, 'short');
+  assert.equal(hold(p => { p.fill(215, 50); }).reason, 'pitch');
+  assert.equal(hold((p, s) => { s.fill(1300, 50); }).reason, 'spacing');
+  assert.equal(hold((p, s) => { s.fill(0, 40, 50); }).reason, 'gap');
+  assert.equal(hold((p, s, f) => { for (let i = 0; i < f.length; i += 2) f[i] = 0; }).reason, 'coverage');
+  const three = hold((p, s, f) => { f.fill(0); });
+  assert.equal(three.reason, 'ok');
+  assert.equal(three.useFourth, false);
+});
+
+test('each separate section can give a steady comparison while a gap disqualifies the whole take', async () => {
+  const samples = new Float32Array(sr * 3);
+  samples.set(vowel(155, 1, 1.2));
+  samples.set(vowel(155, 1.06, 1.2), Math.round(1.8 * sr));
+  const whole = await analyzeRecording(samples);
+  assert.notEqual(whole.hold.reason, 'ok');
+  const first = analyzeSection(whole, 0.1, 1.1), second = analyzeSection(whole, 1.9, 2.9);
+  for (const r of [first, second]) {
+    assert.equal(r.hold.reason, 'ok');
+    assert.ok(r.hold.supportedSec > 0.55 && r.hold.supportedSec < 1);
+    assert.ok(Math.abs(r.hold.pitchHz - 155) < 2);
+  }
+  assert.ok(Math.abs(second.hold.spacingHz / first.hold.spacingHz - 1.06) < 0.025);
+  assert.deepEqual(whole.hold, analyzeSection(whole, 0, 3).hold);
+});
+
+test('recorded steady holds preserve their spacing at sparse harmonic intervals and high filter scales', async () => {
+  for (const [peaks, k, f0] of [
+    [[640,1190,2390], 1.17, 400],
+    [[270,2290,3010], 1.17, 130],
+    [[300,870,2240], 1.17, 180],
+    [[300,870,2240], 1, 350],
+  ]) {
+    const formants = [...peaks, 3400, 4500].map(f => f * k);
+    const target = fitFormantScale(formants.slice(0, 4)).deltaF;
+    const pcm = synthVowel({ formants, f0, seconds: 1.2, sampleRate: sr });
+    const result = await analyzeRecording(pcm);
+    assert.ok(result.resonance && result.coverage > 0.9, 'no coverage at ' + f0);
+    assert.ok(Math.abs(result.resonance.spacingHz / target - 1) < 0.05, 'wrong spacing at ' + f0);
   }
 });

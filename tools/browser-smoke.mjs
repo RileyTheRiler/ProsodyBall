@@ -256,6 +256,9 @@ async function checkMeterLayout(page, width, height) {
     more.open = true;
     if (panel.scrollWidth > panel.clientWidth + 1 || panel.clientHeight < 90) errors.push('chart area');
     for (const el of panel.querySelectorAll('select,summary,.metric-card')) {
+      // The second hold reveals this nested control. Its hit area is
+      // checked with real comparison data below.
+      if (el.closest('#vowelNumbers[hidden]')) continue;
       el.scrollIntoView({ block: 'center', behavior: 'instant' });
       if (el.clientHeight < panel.clientHeight) check(el);
     }

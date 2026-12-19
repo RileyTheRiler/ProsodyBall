@@ -979,7 +979,13 @@
         </div>
         <p id="reviewListenMessage" class="review-caption" role="status" hidden></p>
         <label id="reviewMatchLabel" hidden><input type="checkbox" id="reviewMatch"> I used the same words or vowel and a similar mic setup.</label>
+        <label id="reviewHoldLabel" hidden><input type="checkbox" id="reviewHold"> Both are single holds of the same vowel. Compare their steady centers.</label>
         <p id="reviewDifference" role="status" hidden></p>
+        <details id="reviewHoldDetails" hidden>
+          <summary>See hold measurements</summary>
+          <p id="reviewHoldValues"></p>
+          <p>Reference first, repeat second. Direction compares the middle half of the supported spacing readings in each hold. Only portions with similar fourth-formant support count.</p>
+        </details>
         <div class="review-actions">
           <button id="reviewPin" type="button">Use as reference</button>
           <button id="reviewForget" type="button" hidden>Clear reference</button>

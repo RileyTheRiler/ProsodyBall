@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { compareTakes, comparisonScope, recordingGuidance, referenceFor, valueAt } from './recording-review.js';
+import { compareTakes, compareHeldVowels, comparisonScope, recordingGuidance, referenceFor, valueAt } from './recording-review.js';
 
 const result = {
   pitch: { medianHz: 190 }, resonance: { spacingHz: 1120, fourFormantSec: 1.5, pairedPitchHz: 182 },
@@ -69,4 +69,25 @@ test('higher pitches get a consistency prompt without directing the speaker to l
   const r = { ...result, resonance: { ...result.resonance, pairedPitchHz: 280 } };
   assert.match(recordingGuidance(r), /Keep your comfortable pitch/);
   assert.match(compareTakes(referenceFor(r, 'other', 'hello'), r, 'hello'), /higher pitches/);
+});
+
+test('recorded single holds compare only the matching centers and keep scalar summaries', () => {
+  const hold = { reason: 'ok', pitchHz: 160, spacingHz: 1000, lowHz: 990, highHz: 1010, useFourth: true, supportedSec: 1.3 };
+  const base = referenceFor({ ...result, hold }, 'clip', 'word');
+  assert.ok(Object.values(base).every(v => typeof v !== 'object'));
+  const compare = (changes = {}, source = base) => compareHeldVowels(source, { ...result, hold: { ...hold, ...changes } }, 'word');
+  const up = compare({ spacingHz: 1060, lowHz: 1050, highHz: 1070 });
+  assert.match(up.message, /higher/);
+  assert.match(up.details, /\+60 Hz/);
+  assert.match(compare({ spacingHz: 940, lowHz: 930, highHz: 950 }).message, /lower/);
+  assert.match(compare().message, /overlap/);
+  for (const reason of ['clipped', 'short', 'gap', 'coverage', 'pitch', 'spacing']) {
+    assert.equal(compare({ reason }).details, '');
+    assert.match(compare({ reason }).message, /Repeat/);
+    assert.match(compare({}, { ...base, holdReason: reason }).message, /Reference/);
+  }
+  for (const change of [{ pitchHz: 211 }, { useFourth: false }, { spacingHz: NaN }]) assert.equal(compare(change).details, '');
+  for (const change of [{ version: 4 }, { ceilingHz: 6100 }, { phrase: 'other' }, { comparable: false }]) {
+    assert.equal(compare({}, { ...base, ...change }).details, '');
+  }
 });

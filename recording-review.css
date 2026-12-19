@@ -151,13 +151,13 @@
 .recording-review .review-notes { margin-top: 8px; }
 #reviewGuidance, #reviewDifference { color: #e7eaff; }
 #reviewSupport, #reviewDifference { margin-top: 6px; }
-#reviewDetails { margin-top: 8px; font-size: .93em; }
-#reviewDetails summary { color: var(--rv-spacing); font-weight: 600; padding-block: 12px; }
-#reviewDetails p { margin-bottom: 10px; color: var(--rv-muted); }
+#reviewDetails, #reviewHoldDetails { margin-top: 8px; font-size: .93em; }
+.recording-review details summary { color: var(--rv-spacing); font-weight: 600; padding-block: 12px; min-height: 46px; }
+.recording-review details p { margin-bottom: 10px; color: var(--rv-muted); }
 .review-compare { margin: 8px 0 0; padding-top: 16px; border-top: 1px solid var(--rv-line); }
 .review-compare h3 { font-size: 1.04em; line-height: 1.3; margin: 0 0 5px; }
-#reviewMatchLabel, #reviewRetainLabel { display: flex; align-items: center; line-height: 1.45; color: var(--rv-text); gap: 12px; margin-top: 7px; }
-#reviewMatch, #reviewRetain { accent-color: var(--rv-pitch); width: 20px; height: 20px; flex: none; }
+#reviewMatchLabel, #reviewRetainLabel, #reviewHoldLabel { display: flex; align-items: center; line-height: 1.45; color: var(--rv-text); gap: 12px; margin-top: 7px; min-height: 46px; cursor: pointer; }
+#reviewMatch, #reviewRetain, #reviewHold { accent-color: var(--rv-pitch); width: 20px; height: 20px; flex: none; }
 #reviewListen { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(8em, 100%), 1fr)); gap: 8px; margin: 12px 0; }
 #reviewListen button { padding-inline: 8px; color: var(--marker); }
 #reviewListenRef { --marker: var(--rv-spacing); }
