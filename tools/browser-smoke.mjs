@@ -1171,6 +1171,53 @@ try {
       for (const el of panel.querySelectorAll('summary, select, #vowelCapture')) {
         if (el.getClientRects().length) check(el);
       }
+      // Exercise the same controls on a very short screen with a finished
+      // result. No microphone or stored recording is needed for this view.
+      const { drill, analyzer } = window.voxGame;
+      const frame = {
+        frameValid: true, pitchConfidence: 1, lastPitch: 160, isSpeechFrame: true,
+        canonicalSteadiness: 1, resonanceControl: 0.5, resonancePresent: true,
+        resonanceHeld: false, feedbackPaused: false, inputClipped: false, rhoticFrame: false,
+        waitingForRoomCheck: false, lastAnalysisAt: performance.now(), canonicalAccepted: [400,1500,2700,3700],
+      };
+      const original = Object.fromEntries(Object.keys(frame).map(k => [k, analyzer[k]]));
+      const action = document.getElementById('vowelCapture');
+      const clear = document.getElementById('vowelClear');
+      const numbers = document.getElementById('vowelNumbers');
+      const hold = scale => {
+        action.click();
+        analyzer.canonicalAccepted = frame.canonicalAccepted.map(f => f * scale);
+        for (let i = 0; i < 50; i++) {
+          analyzer.lastAnalysisAt = performance.now();
+          drill.sample(analyzer, 0.04);
+        }
+        drill.render();
+      };
+      try {
+        Object.assign(analyzer, frame);
+        hold(1);
+        check(action);
+        check(clear);
+        if (clear.hidden || !action.textContent.includes('second')) problems.push('baseline');
+        hold(1.06);
+        analyzer.resonancePresent = false;
+        drill.render();
+        if (document.getElementById('vowelResult').hidden ||
+            !document.getElementById('vowelSummary').textContent.includes('higher')) problems.push('hold result');
+        numbers.open = true;
+        check(numbers.querySelector('summary'));
+        if (!numbers.textContent.includes('+101 cents')) problems.push('matched measurements');
+        check(action);
+        check(clear);
+        if (panel.scrollWidth > panel.clientWidth + 1) problems.push('hold overflow');
+        clear.focus();
+        clear.click();
+        if (document.activeElement !== action || !clear.hidden || !numbers.hidden ||
+            document.getElementById('vowelValues').textContent) problems.push('clear hold');
+      } finally {
+        drill.reset();
+        Object.assign(analyzer, original);
+      }
       if (app.scrollWidth > innerWidth + 1 || panel.scrollWidth > panel.clientWidth + 1) problems.push('overflow');
       for (const el of panel.querySelectorAll('details')) el.open = false;
       toggle.click();

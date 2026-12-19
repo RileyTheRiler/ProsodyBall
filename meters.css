@@ -280,6 +280,19 @@
 }
 .voice-inspect span { display: block; margin: 10px 0 14px; font-variant-numeric: tabular-nums; }
 .voice-inspect canvas { display: block; width: 100%; height: auto; background: #101425; }
+#metersPanel #vowelDrill [hidden] { display: none; }
+.vowel-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+#metersPanel .vowel-actions button { justify-content: center; align-items: center; text-align: center; }
+#metersPanel #vowelClear { background: #252b47; color: #f3f5ff; border-color: #838cac; }
+#vowelDrill :is(#vowelStatus, #vowelChange, #vowelValues) { font-variant-numeric: tabular-nums; }
+#vowelStatus:empty { display: none; }
+#vowelDrill #vowelStatus { margin-top: 12px; color: #f3f5ff; }
+#vowelProgress { display: block; width: 100%; height: 12px; margin-bottom: 10px; accent-color: #79ecd4; }
+#vowelResult { padding: 12px; margin-top: 10px; border-radius: 10px; background: #222a45; }
+#vowelResult strong { display: block; color: #96f4df; margin-bottom: 6px; }
+#vowelResult p:last-child { margin: 0; }
+#vowelDrill .vowel-note { margin-top: 12px; }
+#vowelNumbers { border-bottom: 1px solid #555e82; }
 
 /* When the toolbar alone occupies most of a zoomed screen, let the stage
    scroll past it. Keep at least one full chart control visible. */

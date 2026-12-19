@@ -705,10 +705,25 @@
         </div>
         <details class="voice-inspect" id="vowelDrill">
           <summary>Compare a held vowel</summary>
-          <p>Set a baseline while holding one vowel for two seconds. Repeat the same sound at a similar pitch. You choose the sound. The app can’t verify a match.</p>
-          <button id="vowelCapture" type="button">Set baseline</button>
-          <span id="vowelChange">Choose any vowel in any language.</span>
-          <p>Positive values mean higher frequencies. Pitch and vowel changes can affect the result. This baseline clears when the session ends.</p>
+          <p id="vowelInstructions">Choose a vowel in any language. Hold it comfortably for two seconds, rest, then repeat it at a similar pitch. You choose the sound. The app can’t verify a match.</p>
+          <div class="vowel-actions">
+            <button id="vowelCapture" type="button" aria-describedby="vowelInstructions">Set baseline</button>
+            <button id="vowelClear" type="button" hidden>Clear baseline</button>
+          </div>
+          <p id="vowelStatus" role="status" aria-atomic="true"></p>
+          <progress id="vowelProgress" max="2" value="0" aria-label="Steady sound collected in seconds" hidden></progress>
+          <p id="vowelChange" hidden></p>
+          <div id="vowelResult" hidden>
+            <strong>Last completed comparison</strong>
+            <p id="vowelSummary"></p>
+            <p>Small differences can come from pitch, pronunciation or the microphone.</p>
+          </div>
+          <details id="vowelNumbers" hidden>
+            <summary>See measurements</summary>
+            <p id="vowelValues"></p>
+            <p>F2 is the second formant. Shift combines matching formants in cents. Positive values mean higher frequencies.</p>
+          </details>
+          <p class="vowel-note">If a steady reading is hard to get, try recording the vowel and reviewing the middle. These comparisons clear when you end the session or change setup.</p>
         </details>
         <details class="voice-inspect" id="envelopePanel">
           <summary>LPC envelope and harmonics</summary>

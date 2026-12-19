@@ -2,80 +2,264 @@ import { measuredResonance } from './live-feedback.js';
 import { fitFormantScale } from './dsp-utils.js';
 import { VowelBaseline, vowelReferencedReading } from './resonance-metric.js';
 
+const HOLD_SECONDS = 2;
+const MAX_PITCH_SHIFT = 2;
+const pitchDistance = (x, y) => Math.abs(12 * Math.log2(x / y));
+
 function steady(a) {
+  const peaks = a.canonicalAccepted;
   return measuredResonance(a) != null && a.frameValid && !a.rhoticFrame &&
-    a.canonicalSteadiness >= 0.5 && a.canonicalAccepted.slice(0, 3).every(f => f > 0);
+    a.canonicalSteadiness >= 0.5 && Array.isArray(peaks) && peaks.length >= 3 &&
+    peaks.slice(0, 3).every((f, i) => Number.isFinite(f) && f >= 90 && f <= 7000 && (!i || f > peaks[i - 1]));
+}
+
+function summary(values) {
+  const sorted = values.slice().sort((a, b) => a - b);
+  const at = fraction => {
+    const index = fraction * (sorted.length - 1);
+    const base = Math.floor(index);
+    return sorted[base] + (sorted[Math.ceil(index)] - sorted[base]) * (index - base);
+  };
+  return { low: at(0.25), median: at(0.5), high: at(0.75) };
+}
+
+// Compare like with like. In particular, an occasional F4 cannot change
+// the fit used for the entire hold. Retain only summaries after the hold.
+function summarizeSlots(rows, count) {
+  const baseline = new VowelBaseline();
+  const frames = rows.map(row => row.slice(0, count));
+  baseline.add('ref', frames);
+  const peaks = baseline.entries.ref.logs.map(x => x == null ? 0 : Math.exp(x));
+  const spacing = summary(frames.map(row => fitFormantScale(row).deltaF));
+  return { peaks, spacing, baseline };
+}
+
+function summarizeHold(rows, pitches) {
+  const pitch = summary(pitches);
+  if (pitchDistance(pitch.high, pitch.low) > MAX_PITCH_SHIFT) return null;
+  // Reject a changing sound even if the pitch stayed constant. These are
+  // practice checks on the middle half of each hold, not vowel recognition.
+  for (const i of [0, 1, 2]) {
+    const values = summary(rows.map(row => row[i]));
+    if (values.high / values.low > 1.15) return null;
+  }
+  const full = rows.filter(row => row[3] > row[2] && row[3] <= 7000);
+  return {
+    pitch: pitch.median,
+    three: summarizeSlots(rows, 3),
+    four: full.length >= 0.6 * rows.length ? summarizeSlots(full, 4) : null,
+  };
+}
+
+function comparison(ref, peaks, spacing) {
+  const shift = vowelReferencedReading(peaks, 'ref', 1, ref.baseline);
+  if (!shift) return null;
+  const change = spacing.median - ref.spacing.median;
+  const direction = spacing.low > ref.spacing.high ? 'higher' :
+    spacing.high < ref.spacing.low ? 'lower' : 'overlap';
+  return {
+    direction, change, count: shift.count,
+    f2: peaks[1] - ref.peaks[1], cents: shift.cents,
+    from: ref.spacing.median, to: spacing.median,
+  };
+}
+
+function numbers(result) {
+  return 'Spacing ' + signed(result.change) + ' Hz · F2 ' + signed(result.f2) +
+    ' Hz · Shift ' + signed(result.cents) + ' cents';
+}
+
+function describeResult(result) {
+  if (result.direction === 'overlap') return 'The middle halves of your two spacing ranges overlap.';
+  return 'Spacing was ' + result.direction + ' in the second hold. The middle halves of the readings were separate.';
 }
 
 export class VowelDrill {
   constructor() { this.reset(); }
 
   reset() {
-    this.active = false;
-    this.reference = this.context = null;
+    this.reference = this.result = this.context = this.ceiling = null;
+    this._endHold('');
+  }
+
+  get active() { return this.capturing || !!this.reference; }
+  get pitch() { return this.reference?.pitch ?? null; }
+
+  _clearFrames() {
     this.frames = [];
     this.pitches = [];
-    this.pitch = null;
-    this.elapsed = this.gap = this.wait = 0;
-    this.message = '';
+    this.elapsed = this.gap = this.duration = 0;
+    this.epoch = null;
+  }
+
+  _endHold(message) {
+    this._clearFrames();
+    this.wait = 0;
+    this.capturing = false;
+    this.message = message;
+    this.hint = '';
+    if (!this.reference) this.context = this.ceiling = null;
   }
 
   start(a) {
     this.reset();
+    if (a.feedbackPaused) return this._endHold('Finish playback before starting a hold.');
     this.context = a.audioCtx;
     this.ceiling = a.lpcCeilingHz;
-    this.active = true;
+    this.capturing = true;
+  }
+
+  compare(a) {
+    if (!this.reference || this.capturing) return;
+    if (!this._sameInput(a)) return this.reset();
+    if (a.feedbackPaused) return this._endHold('Finish playback before starting a hold.');
+    this._endHold('');
+    this.capturing = true;
+  }
+
+  cancel() {
+    if (this.capturing) this._endHold(this.reference ? 'Comparison canceled. Your baseline is ready.' : 'Hold canceled.');
+  }
+
+  _sameInput(a) {
+    return this.context === a.audioCtx && this.ceiling === a.lpcCeilingHz;
   }
 
   sample(a, dt) {
     if (!this.active) return;
-    if (this.context !== a.audioCtx || this.ceiling !== a.lpcCeilingHz) return this.reset();
-    if (this.reference) return;
+    if (!this._sameInput(a)) return this.reset();
+    if (a.feedbackPaused) return this.cancel();
+    if (!this.capturing || !(dt > 0 && Number.isFinite(dt))) return;
     this.wait += dt;
-    if (this.wait > 12) {
-      this.reset();
-      this.message = 'No clear hold yet. Rest and try again when ready.';
-      return;
-    }
-    if (!steady(a)) {
+    if (this.wait > 12) return this._endHold('No clear hold yet. Rest and try again when ready.');
+    if (this.epoch !== a.resonanceEpoch || dt > 0.15 || a.inputClipped) this._clearFrames();
+    this.epoch = a.resonanceEpoch;
+    if (this.elapsed) this.duration += dt;
+    const ready = steady(a);
+    const changed = ready && this.reference && pitchDistance(a.lastPitch, this.pitch) > MAX_PITCH_SHIFT;
+    if (!ready || changed) {
+      this.hint = changed ? 'Pitch has changed. Try the baseline pitch if comfortable.' :
+        a.inputClipped ? 'Move a little farther from the microphone.' : 'Waiting for a steady sound.';
       this.gap += dt;
-      if (this.gap > 0.15) {
-        this.elapsed = 0;
-        this.frames.length = this.pitches.length = 0;
-      }
+      if (this.gap > 0.15 || changed) this._clearFrames();
       return;
     }
+    this.hint = '';
     this.gap = 0;
-    this.frames.push(a.canonicalAccepted.slice());
+    if (!this.elapsed) this.duration = dt;
+    this.frames.push(a.canonicalAccepted.slice(0, 4));
     this.pitches.push(a.lastPitch);
     this.elapsed += Math.min(0.05, dt);
-    if (this.elapsed < 2) return;
-    const baseline = new VowelBaseline();
-    baseline.add('ref', this.frames);
-    this.pitch = this.pitches.sort((a,b) => a-b)[this.pitches.length >> 1];
-    this.frames.length = this.pitches.length = 0;
-    this.reference = baseline;
+    if (this.elapsed + 1e-9 < HOLD_SECONDS) return;
+    const hold = this.elapsed >= 0.75 * this.duration ? summarizeHold(this.frames, this.pitches) : null;
+    if (!hold) return this._endHold('The sound varied during that hold. Rest, then try one steady vowel.');
+    if (!this.reference) {
+      this.reference = hold;
+      this._endHold('Baseline ready. Repeat the same vowel at a similar pitch.');
+      return;
+    }
+    const slots = this.reference.four && hold.four ? 'four' : 'three';
+    const next = comparison(this.reference[slots], hold[slots].peaks, hold[slots].spacing);
+    if (!next) return this._endHold('Too few matching formants. Rest and try again when ready.');
+    this.result = { ...next, pitch: hold.pitch };
+    this._endHold('Comparison ready.');
+  }
+
+  live(a) {
+    if (!this.reference || !steady(a) || !this._sameInput(a)) return null;
+    if (pitchDistance(a.lastPitch, this.pitch) > MAX_PITCH_SHIFT) return null;
+    const peaks = a.canonicalAccepted;
+    const full = this.reference.four && peaks[3] > peaks[2] && peaks[3] <= 7000;
+    const ref = full ? this.reference.four : this.reference.three;
+    const current = peaks.slice(0, full ? 4 : 3);
+    const hz = fitFormantScale(current).deltaF;
+    return comparison(ref, current, { low: hz, high: hz, median: hz });
   }
 
   describe(a) {
-    if (!this.active) {
+    if (this.capturing) return this.hint || 'Hold one comfortable vowel · ' +
+      Math.max(0, HOLD_SECONDS - this.elapsed).toFixed(1) + ' s left';
+    if (this.result) return numbers(this.result);
+    if (!this.reference) {
       if (this.message) return this.message;
       if (a.resonanceVowelCents == null) return 'Choose any vowel in any language.';
       return 'Estimated /' + a.resonanceVowelId + '/ vs setup · ' + signed(a.resonanceVowelCents) + ' cents';
     }
-    if (!this.reference) return 'Hold one comfortable vowel · ' + (2 - this.elapsed).toFixed(1) + ' s left';
-    if (!steady(a)) return 'Baseline ready. Repeat the same vowel at a similar pitch.';
-    if (Math.abs(12 * Math.log2(a.lastPitch / this.pitch)) > 2) {
-      return 'Pitch has changed. Repeat at a similar pitch or set a new comfortable baseline.';
-    }
-    const current = a.canonicalAccepted;
-    const match = vowelReferencedReading(current, 'ref', 1, this.reference);
-    if (!match) return 'Waiting for a clear reading';
-    // Fit the same slots on both sides, even if F4 appears or disappears.
-    const ref = this.reference.entries.ref.logs.map((x, i) => x != null && current[i] > 0 ? Math.exp(x) : 0);
-    const diff = fitFormantScale(current.map((x, i) => ref[i] ? x : 0)).deltaF - fitFormantScale(ref).deltaF;
-    return 'Spacing ' + signed(diff) + ' Hz · F2 ' + signed(current[1] - ref[1]) + ' Hz · Shift ' + signed(match.cents) + ' cents';
+    const result = this.live(a);
+    if (result) return numbers(result);
+    if (steady(a)) return 'Pitch has changed. Repeat at a similar pitch or set a new comfortable baseline.';
+    return 'Baseline ready. Repeat the same vowel at a similar pitch.';
   }
+}
+
+// Keep the live region quiet while a person is speaking. Announce actions
+// and completions, with changing numbers and countdowns in separate nodes.
+export function bindVowelDrill(panel, analyzer) {
+  const drill = new VowelDrill();
+  const find = name => panel.querySelector('#vowel' + name);
+  const primary = find('Capture'), clear = find('Clear'), status = find('Status');
+  const progress = find('Progress'), change = find('Change'), result = find('Result');
+  const details = find('Numbers'), values = find('Values'), summary = find('Summary');
+  const set = (node, value) => { if (node.textContent !== value) node.textContent = value; };
+
+  function render(showLive = true) {
+    if (drill.active && !drill._sameInput(analyzer)) drill.reset();
+    const { reference, capturing, result: last } = drill;
+    set(primary, capturing ? 'Cancel hold' : last ? 'Compare again' : reference ? 'Compare a second hold' : 'Set baseline');
+    clear.hidden = !reference || capturing;
+    progress.hidden = !capturing;
+    progress.value = Math.min(HOLD_SECONDS, drill.elapsed);
+    const action = reference ? 'Repeat your vowel for two seconds.' : 'Hold your vowel for two seconds.';
+    set(status, capturing ? action : drill.message);
+    result.hidden = !last;
+    set(summary, last ? describeResult(last) : '');
+
+    let live = '', detail = '';
+    if (capturing) live = drill.describe(analyzer);
+    else if (last) {
+      detail = 'Last comparison · ' + numbers(last) + '. Median spacing ' + Math.round(last.from) + ' → ' +
+        Math.round(last.to) + ' Hz with F1–F' + last.count + '. Pitch ' + Math.round(drill.pitch) +
+        ' → ' + Math.round(last.pitch) + ' Hz.';
+    } else if (reference) {
+      const now = showLive && drill.live(analyzer);
+      detail = 'Baseline pitch ' + Math.round(drill.pitch) + ' Hz.';
+      if (now) {
+        const position = now.direction === 'overlap' ? 'within' : now.direction === 'higher' ? 'above' : 'below';
+        live = 'Live spacing is ' + position + ' the middle half of your baseline readings.';
+        detail += ' Live · ' + numbers(now) + '.';
+      } else if (showLive && steady(analyzer)) live = drill.describe(analyzer);
+    } else if (showLive && !drill.message && analyzer.resonanceVowelCents != null) {
+      detail = drill.describe(analyzer);
+    }
+    set(change, live);
+    change.hidden = !live;
+    set(values, detail);
+    details.hidden = !detail;
+    if (!detail && !capturing) details.open = false;
+  }
+  const cancel = () => {
+    drill.cancel();
+    render(false);
+  };
+  const reset = () => {
+    drill.reset();
+    render(false);
+  };
+  primary.addEventListener('click', () => {
+    if (drill.capturing) drill.cancel();
+    else if (drill.reference) drill.compare(analyzer);
+    else drill.start(analyzer);
+    render();
+  });
+  clear.addEventListener('click', () => {
+    reset();
+    primary.focus({ preventScroll: true });
+  });
+  panel.addEventListener('toggle', () => {
+    if (panel.open) render();
+    else cancel();
+  });
+  return { render, reset, cancel, sample: (a, dt) => drill.sample(a, dt) };
 }
 
 function signed(n) { return (Math.round(n) > 0 ? '+' : '') + Math.round(n); }

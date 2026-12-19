@@ -72,3 +72,107 @@ test('LPC response uses prediction coefficient signs and the decimated sample ra
   assert.ok(Math.abs(envelopeDb([0,0.5], 0, 8000) - 6.0206) < 0.001);
   assert.ok(Math.abs(envelopeDb([0,0.5], 4000, 8000) + 3.5218) < 0.001);
 });
+
+function manualHold() {
+  const a = { audioCtx: {}, resonanceEpoch: 1, frameValid: true, pitchConfidence: 1, lastPitch: 160,
+    canonicalSteadiness: 1, resonanceControl: 0.5, resonancePresent: true, canonicalAccepted: ref };
+  const drill = new VowelDrill();
+  const feed = (n, update = () => {}) => {
+    for (let i = 0; i < n; i++) {
+      update(i);
+      drill.sample(a, 0.04);
+    }
+  };
+  drill.start(a);
+  return { a, drill, feed };
+}
+
+test('a completed comparison keeps the two medians for silent review and releases the frame sequences', () => {
+  const { a, drill, feed } = manualHold();
+  feed(50);
+  assert.ok(drill.reference);
+  assert.equal(drill.result, null);
+  drill.compare(a);
+  a.canonicalAccepted = ref.map(f => f * 1.06);
+  feed(50);
+  assert.equal(drill.result.direction, 'higher');
+  assert.equal(drill.result.count, 4);
+  assert.ok(Math.abs(drill.result.cents - 101) < 0.2);
+  assert.ok(Math.abs(drill.result.f2 - 90) < 0.1);
+  assert.equal(drill.frames.length + drill.pitches.length, 0);
+  a.resonancePresent = false;
+  feed(400);
+  assert.match(drill.describe(a), /Shift \+101 cents/);
+  a.lpcCeilingHz = 6000;
+  feed(1);
+  assert.equal(drill.result, null);
+  assert.equal(drill.reference, null);
+  assert.equal(drill.context, null);
+});
+
+test('a sporadic fourth peak never decides a whole hold, in either order', () => {
+  for (const partialFirst of [true, false]) {
+    const { a, drill, feed } = manualHold();
+    const full = [400, 1500, 2700, 4300];
+    const partial = i => { a.canonicalAccepted = i < 12 ? ref : [...ref.slice(0, 3), 0]; };
+    const complete = () => { a.canonicalAccepted = full; };
+    feed(50, partialFirst ? partial : complete);
+    drill.compare(a);
+    feed(50, partialFirst ? complete : partial);
+    assert.equal(drill.result.count, 3);
+    assert.equal(drill.result.direction, 'overlap');
+    assert.ok(Math.abs(drill.result.change) < 1e-6);
+    assert.ok(Math.abs(drill.result.cents) < 1e-6);
+  }
+});
+
+test('a mismatch, an interruption and a timeout cannot finish or replace a comparison', () => {
+  const { a, drill, feed } = manualHold();
+  feed(50);
+  drill.compare(a);
+  feed(42);
+  a.lastPitch = 245;
+  feed(1);
+  assert.match(drill.describe(a), /Pitch has changed/);
+  a.lastPitch = 160;
+  feed(32);
+  a.resonanceEpoch++;
+  feed(27);
+  assert.equal(drill.result, null);
+  a.inputClipped = true;
+  feed(1);
+  a.inputClipped = false;
+  feed(30);
+  assert.equal(drill.result, null);
+  drill.cancel();
+  assert.ok(drill.reference);
+  assert.equal(drill.frames.length, 0);
+  drill.compare(a);
+  a.canonicalAccepted = ref.map(f => f * 0.94);
+  feed(50);
+  const last = drill.result;
+  assert.equal(last.direction, 'lower');
+  drill.compare(a);
+  a.resonanceHeld = true;
+  feed(305);
+  assert.equal(drill.capturing, false);
+  assert.equal(drill.result, last);
+  assert.match(drill.message, /No clear hold/);
+  drill.reset();
+  assert.equal(drill.active, false);
+  assert.equal(drill.result, null);
+  assert.equal(drill.pitch, null);
+});
+
+test('a changing vowel or pitch within a single hold cannot create a reference', () => {
+  for (const change of ['vowel', 'pitch']) {
+    const { a, drill, feed } = manualHold();
+    feed(25);
+    if (change === 'pitch') a.lastPitch = 235;
+    else a.canonicalAccepted = [500, 2100, 2800, 3700];
+    feed(25);
+    assert.equal(drill.active, false);
+    assert.match(drill.message, /varied/);
+    assert.equal(drill.frames.length, 0);
+  }
+});

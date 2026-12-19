@@ -1,4 +1,4 @@
-import { VowelDrill, drawEnvelope } from './vowel-drill.js';
+import { bindVowelDrill, drawEnvelope } from './vowel-drill.js';
 import { colorMode, meterColor, updateBallColor } from './voice-color.js';
 import { ClipList } from './clips.js';
 import { PitchDistribution, renderSummary } from './session-summary.js';
@@ -828,6 +828,7 @@ export class VoxBallGame extends SessionController {
       if (this._resumeDAF) this.stopDAF();
       this._pausedSource = a.audioElement && !a.audioElement.paused ? a.audioElement : null;
       this._pausedSource?.pause();
+      this.drill?.cancel();
       a._invalidateInput('playback');
       a.speechGate.reset();
       for (const series of Object.values(this._avgBuffers)) series.length = 0;
@@ -1415,14 +1416,8 @@ export class VoxBallGame extends SessionController {
     const cameraZoom = document.getElementById('cameraZoom');
     const recBtn = document.getElementById('recBtn');
     this.timerEl = document.getElementById('sessionTimer');
-    this.drill = new VowelDrill();
     this.drillPanel = document.getElementById('vowelDrill');
-    this.drillButton = document.getElementById('vowelCapture');
-    this.drillOutput = document.getElementById('vowelChange');
-    this.drillButton.addEventListener('click', () => {
-      if (this.drill.active) this.drill.reset();
-      else this.drill.start(this.analyzer);
-    });
+    this.drill = bindVowelDrill(this.drillPanel, this.analyzer);
     const warmUp = document.getElementById('warmUp');
     const warmGuide = document.getElementById('warmUpGuide');
     warmUp.addEventListener('click', () => {
@@ -2530,6 +2525,7 @@ export class VoxBallGame extends SessionController {
       metersExpandToggle.setAttribute('aria-expanded', this.metersExpanded ? 'true' : 'false');
       document.getElementById('meterToggleTitle').textContent = this.metersExpanded ? 'Hide' : 'Charts';
       if (this.metersExpanded) metersExpanded.scrollTop = 0;
+      else this.drill.cancel();
       requestAnimationFrame(() => {
         this.resize();
         if (this.metersExpanded) this._sizeExpandedCanvases();
@@ -3761,12 +3757,7 @@ export class VoxBallGame extends SessionController {
     const now = performance.now();
     if (now - this._lastChartPaint < (this.lowMotion ? 160 : 50)) return;
     this._lastChartPaint = now;
-    if (this.drillPanel.open) {
-      const label = this.drill.reference ? 'Clear baseline' : this.drill.active ? 'Cancel hold' : 'Set baseline';
-      if (this.drillButton.textContent !== label) this.drillButton.textContent = label;
-      const message = this.drill.describe(this.analyzer);
-      if (this.drillOutput.textContent !== message) this.drillOutput.textContent = message;
-    }
+    if (this.drillPanel.open) this.drill.render();
     if (document.getElementById('envelopePanel').open) {
       document.getElementById('envelopeLegend').textContent =
         drawEnvelope(document.getElementById('envelopeCanvas'), this.analyzer);
