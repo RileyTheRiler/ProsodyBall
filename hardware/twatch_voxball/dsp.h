@@ -7,6 +7,11 @@
 // I2S, the display, or Arduino. That keeps it unit-reasoned and reusable.
 #pragma once
 
+#ifdef ARDUINO
+#include "dsp_constants_generated.h"
+#else
+#include "../dsp_constants_generated.h"
+#endif
 #include <stdint.h>
 #include <stddef.h>
 
@@ -15,8 +20,8 @@
 #define VOX_FRAME_SAMPLES 1024   // samples per analysis frame (~64 ms @ 16 kHz)
 
 // ---- Constants ported 1:1 from the web app ----
-#define YIN_THRESHOLD            0.15f  // CMND threshold for pitch detection (app.js:20)
-#define PITCH_CONFIDENCE_FACTOR  3.0f   // CMND -> confidence scaling (app.js detectPitch)
+using dsp_constants::YIN_THRESHOLD;
+using dsp_constants::PITCH_CONFIDENCE_FACTOR;
 #define INTONATION_ST_DIVISOR    6.0f   // semitone std-dev -> [0,1] bounce (app.js:22)
 #define SYLLABLE_DEBOUNCE_SECS   0.08f  // min seconds between syllable onsets (app.js:32)
 #define SYLLABLE_ON_MULT         0.6f   // energy-range mult for syllable-on (app.js:33)

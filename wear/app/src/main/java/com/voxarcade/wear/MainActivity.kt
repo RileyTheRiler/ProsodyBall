@@ -55,6 +55,9 @@ import androidx.wear.compose.material.CircularProgressIndicator
 import androidx.wear.compose.material.MaterialTheme
 import androidx.wear.compose.material.Text
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalView
 import kotlinx.coroutines.launch
 
 /** Teal used for normal/in-range readouts and the active meter. */
@@ -126,15 +129,26 @@ private fun VoxApp(engine: MicEngine) {
         }
     }
 
+    // Only a visible, actively listening screen stays awake. onStop still
+    // shuts down capture, including on an explicit screen-off action.
+    val view = LocalView.current
+    DisposableEffect(view, listening) {
+        val previous = view.keepScreenOn
+        view.keepScreenOn = listening || previous
+        onDispose { view.keepScreenOn = previous }
+    }
     // Freeze neither a number nor a buzz if the OS stops delivering audio.
     var current by remember { mutableStateOf(VoiceFrame()) }
     LaunchedEffect(listening, calibrating) {
         current = VoiceFrame()
         if (!listening || calibrating) return@LaunchedEffect
-        while (true) {
-            val f = engine.frames.value
-            current = if (f.fresh(SystemClock.elapsedRealtime())) f else VoiceFrame()
-            delay(40)
+        engine.frames.collectLatest { f ->
+            val now = SystemClock.elapsedRealtime()
+            if (f.fresh(now)) {
+                current = f
+                delay(121L - (now - f.atMs))
+            }
+            current = VoiceFrame()
         }
     }
     val frame = if (listening && !calibrating) current else VoiceFrame()

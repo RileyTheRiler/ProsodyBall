@@ -4935,13 +4935,22 @@ export class VoxBallGame {
 
     pushBtn?.addEventListener('click', async () => {
       try {
+        const pitch = hapticSrcSel.value === String(HapticSrc.PITCH);
+        const lower = document.getElementById('necklaceLowPct');
+        const fields = pitch ? [loInput, hiInput] : [lower, thrInput];
+        if (fields.some(field => !field.value || !field.checkValidity()) ||
+            (pitch ? +loInput.value + 10 > +hiInput.value : +lower.value > +thrInput.value)) {
+          setStatus(pitch ? 'Choose limits from 80 to 300 Hz at least 10 Hz apart.' : 'Choose a lower and upper limit from 0 to 100%.', 'err');
+          return;
+        }
         await ctrl.sendCalibration({
+          lowerPct: pitch ? 0 : Number(lower.value),
           hapticSrc: Number(hapticSrcSel?.value ?? HapticSrc.PITCH),
           hapticThrPct: Number(thrInput?.value ?? 50),
           targetLoHz: Number(loInput?.value ?? 145),
           targetHiHz: Number(hiInput?.value ?? 175),
         });
-        setStatus('Calibration pushed.', 'ok');
+        setStatus('Limits sent. Check that the necklace responds as expected.', 'ok');
       } catch (err) {
         setStatus(`Push failed: ${err && err.message ? err.message : err}`, 'err');
       }

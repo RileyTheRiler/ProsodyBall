@@ -1471,14 +1471,16 @@
                 <option value="1">Resonance</option>
               </select>
               <div id="necklacePitchFields" class="bulb-fields">
-                <label>Necklace pitch target low (Hz)<input id="necklaceTargetLoHz" class="bulb-input" type="number" min="50" max="500" step="5" placeholder="Target low (Hz)" aria-label="Necklace pitch target low (Hz)"></label>
-                <label>Necklace pitch target high (Hz)<input id="necklaceTargetHiHz" class="bulb-input" type="number" min="50" max="500" step="5" placeholder="Target high (Hz)" aria-label="Necklace pitch target high (Hz)"></label>
+                <label>Necklace pitch target low (Hz)<input id="necklaceTargetLoHz" class="bulb-input" type="number" min="80" max="300" step="5" placeholder="Target low (Hz)" aria-label="Necklace pitch target low (Hz)"></label>
+                <label>Necklace pitch target high (Hz)<input id="necklaceTargetHiHz" class="bulb-input" type="number" min="80" max="300" step="5" placeholder="Target high (Hz)" aria-label="Necklace pitch target high (Hz)"></label>
               </div>
               <div id="necklaceThrFields" class="bulb-fields" style="display:none">
-                <label>Necklace resonance threshold percent<input id="necklaceHapticThr" class="bulb-input" type="number" min="0" max="100" step="5" placeholder="Threshold (%, don't exceed)" aria-label="Necklace resonance threshold percent"></label>
+                <label>Resonance lower limit (%)<input id="necklaceLowPct" class="bulb-input" type="number" min="0" max="100" value="0"></label>
+                <label>Resonance upper limit (%)<input id="necklaceHapticThr" class="bulb-input" type="number" min="0" max="100" step="5" placeholder="Threshold (%, don't exceed)" aria-label="Necklace resonance threshold percent"></label>
               </div>
             </div>
-            <button id="necklacePushBtn" title="Send the settings above to the necklace" style="margin-top:6px">Send settings to necklace</button>
+            <button id="necklacePushBtn" title="Send the settings above to the necklace" style="margin-top:6px">Send limits and enable cues</button>
+            <p>On updated firmware, sending limits enables cues until power-off. Older firmware only supports an upper resonance limit. Nearby Bluetooth clients can also send settings.</p>
             <div id="necklaceLive" class="bulb-status" aria-live="polite"></div>
             <div id="necklaceStatus" class="bulb-status" aria-live="polite"></div>
           </div>

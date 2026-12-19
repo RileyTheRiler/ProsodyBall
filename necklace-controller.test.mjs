@@ -69,6 +69,9 @@ test('sendCalibration writes the exact 6-byte packet layout', async () => {
   await ctrl.sendCalibration({ hapticSrc: 1, hapticThrPct: 60, targetLoHz: 145, targetHiHz: 175 });
   // 145 = 0x0091, 175 = 0x00AF (little-endian)
   assert.deepEqual(writes[0], [1, 60, 0x91, 0x00, 0xaf, 0x00]);
+  await ctrl.sendCalibration({hapticSrc: 1, hapticThrPct: 60, lowerPct: 25, targetLoHz: 145, targetHiHz: 175});
+  assert.deepEqual(writes[1], [1, 60, 0x91, 0, 0xaf, 0, 25]);
+  await assert.rejects(ctrl.sendCalibration({hapticSrc: 1, hapticThrPct: 20, lowerPct: 25}));
 });
 
 test('sendCalibration clamps out-of-range values instead of sending garbage', async () => {

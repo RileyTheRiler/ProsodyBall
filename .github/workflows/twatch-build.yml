@@ -20,6 +20,12 @@ on:
     paths:
       - "hardware/twatch_voxball/**"
       - ".github/workflows/twatch-build.yml"
+      - "hardware/dsp_constants_generated.h"
+  pull_request:
+    paths:
+      - "hardware/twatch_voxball/**"
+      - ".github/workflows/twatch-build.yml"
+      - "hardware/dsp_constants_generated.h"
   workflow_dispatch:
 
 env:

@@ -22,6 +22,12 @@ on:
     paths:
       - "hardware/prosody_necklace/**"
       - ".github/workflows/necklace-build.yml"
+      - "hardware/dsp_constants_generated.h"
+  pull_request:
+    paths:
+      - "hardware/prosody_necklace/**"
+      - ".github/workflows/necklace-build.yml"
+      - "hardware/dsp_constants_generated.h"
   workflow_dispatch:
 
 jobs:

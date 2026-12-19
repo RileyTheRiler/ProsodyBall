@@ -14,7 +14,8 @@ NeoPixelBus<NeoGrbFeature, NeoEsp32Rmt0Ws2812xMethod> strip(NUM_LEDS, DATA_PIN);
 #define CHARACTERISTIC_UUID "5b1e0002-8a0e-4f1b-9c5a-2f3d4e5a6b7c"
 
 BLEServer* pServer = NULL;
-bool deviceConnected = false;
+volatile bool deviceConnected = false;
+volatile bool resumeAdvertising = false;
 
 struct ColorPacket { uint8_t r, g, b, res, wgt; };
 QueueHandle_t colorQueue;
@@ -37,7 +38,7 @@ class ColorPacketCallbacks: public BLECharacteristicCallbacks {
         };
         Serial.printf("Received -> R:%d G:%d B:%d Res:%d Wgt:%d (len=%u)\n",
                       pkt.r, pkt.g, pkt.b, pkt.res, pkt.wgt, (unsigned)n);
-        xQueueSend(colorQueue, &pkt, 0);
+        xQueueOverwrite(colorQueue, &pkt);
     }
 };
 
@@ -55,6 +56,7 @@ class ServerCallbacks: public BLEServerCallbacks {
     }
     void onDisconnect(BLEServer* pServer) {
         deviceConnected = false;
+        resumeAdvertising = true;
         Serial.println(">>> App Disconnected.");
     }
 };
@@ -74,7 +76,7 @@ RgbColor adjustColor(uint8_t r, uint8_t g, uint8_t b) {
 
 void setup() {
     Serial.begin(115200);
-    colorQueue = xQueueCreate(5, sizeof(ColorPacket));
+    colorQueue = xQueueCreate(1, sizeof(ColorPacket));
 
     strip.Begin();
 
@@ -91,7 +93,7 @@ void setup() {
     BLEService *pService = pServer->createService(SERVICE_UUID);
     BLECharacteristic *pCharacteristic = pService->createCharacteristic(
         CHARACTERISTIC_UUID,
-        BLECharacteristic::PROPERTY_WRITE
+        BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_WRITE_NR
     );
     pCharacteristic->setCallbacks(new ColorPacketCallbacks());
     pService->start();
@@ -145,7 +147,11 @@ void loop() {
     float pulseDepth = (PULSE_DEPTH_MIN + (PULSE_DEPTH_MAX - PULSE_DEPTH_MIN) * res) * (1.0f - steadiness);
 
     // One global pulse for the whole globe (uniform -> maximally diffuser-proof).
-    float s = sinf(t * pulseSpeed) * 0.5f + 0.5f;    // 0..1 raw sine
+    static float phase = 0;
+    static uint32_t previous = t;
+    phase = fmodf(phase + (t - previous) * pulseSpeed, 2.0f * PI);
+    previous = t;
+    float s = sinf(phase) * 0.5f + 0.5f;    // 0..1 raw sine
     s = powf(s, PULSE_SHAPE);                         // 1 = smooth; >1 = blinkier
     float pulse = 1.0f - pulseDepth * (1.0f - s);     // dips from baseline toward dim
 
@@ -163,11 +169,9 @@ void loop() {
     }
     strip.Show();
 
-    if (!deviceConnected) {
-        delay(500);
-        pServer->getAdvertising()->start();
-        Serial.println("Re-advertising...");
-        deviceConnected = true;
+    if (resumeAdvertising) {
+        resumeAdvertising = false;
+        if (!deviceConnected) pServer->getAdvertising()->start();
     }
 
     delay(10);

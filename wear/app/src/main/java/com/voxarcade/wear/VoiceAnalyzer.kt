@@ -21,7 +21,7 @@ internal class VoiceAnalyzer {
         samples.fill(0f)
     }
 
-    fun accept(block: ShortArray, atMs: Long, floor: Float, method: BrightnessMethod): VoiceFrame {
+    fun accept(block: ShortArray, atMs: Long, floor: Float, method: BrightnessMethod, bandFloor: Float? = null): VoiceFrame {
         require(block.size == HOP)
         val previous = lastAt
         if (previous != null && atMs - previous !in 0L..100L) reset()
@@ -49,7 +49,10 @@ internal class VoiceAnalyzer {
 
         for (i in 0 until offset) sum += samples[i] * samples[i]
         val rms = sqrt(sum / samples.size).toFloat()
-        val snr = if (floor > 0f) (20.0 * log10(maxOf(rms, 1e-6f) / floor)).toFloat() else null
+        // A stored broadband noise floor cannot serve as a band-limited reference.
+        val snr = bandFloor?.takeIf { it > 0 }?.let {
+            (20.0 * log10(maxOf(voiceBandLevel(block), 1e-6f) / it)).toFloat()
+        }
         val gate = maxOf(0.012f, 1.5f * floor)
         val hz = if (rms >= gate) pitch.detect(samples, rms) else 0f
         val conf = if (hz > 0f) pitch.confidence else 0f
@@ -67,6 +70,7 @@ internal class VoiceAnalyzer {
 /** Use two seconds of quiet. Reject extended voicing and an excessively loud room. */
 internal class RoomSample {
     private val levels = FloatArray(2 * DspConstants.CAPTURE_SAMPLE_RATE_HZ / VoiceAnalyzer.HOP)
+    private val bandLevels = FloatArray(levels.size)
     private var count = 0
     private var voiced = 0
     val complete get() = count == levels.size
@@ -79,7 +83,14 @@ internal class RoomSample {
             val v = sample / 32768.0
             power += v * v
         }
+        bandLevels[count] = voiceBandLevel(block)
         levels[count++] = sqrt(power / block.size).toFloat()
+    }
+
+    fun bandResult(): Float? {
+        if (!complete) return null
+        bandLevels.sort()
+        return bandLevels[3 * levels.size / 4].takeIf { it > 1e-6f }
     }
 
     /** Keep brief transients out of the floor. Reject a muted microphone. */
@@ -89,4 +100,31 @@ internal class RoomSample {
         val floor = levels[3 * levels.size / 4]
         return if (floor > 0 && floor <= 0.08f) maxOf(floor, 0.0001f) else null
     }
+}
+
+// Two matched Butterworth sections for room and speech blocks. Initialize
+// the high-pass at the first sample so a DC offset cannot become a pulse.
+internal fun voiceBandLevel(block: ShortArray): Float {
+    val rate = DspConstants.CAPTURE_SAMPLE_RATE_HZ
+    val h = kotlin.math.tan(Math.PI * DspConstants.SNR_VOICE_BAND_LO_HZ / rate)
+    val l = kotlin.math.tan(Math.PI * DspConstants.SNR_VOICE_BAND_HI_HZ / rate)
+    val a = 1 / (1 + kotlin.math.sqrt(2.0)*h + h*h)
+    val b = 1 / (1 + kotlin.math.sqrt(2.0)*l + l*l)
+    var x1 = block.first() / 32768.0
+    var x2 = x1
+    var y1 = 0.0
+    var y2 = 0.0
+    var z1 = 0.0
+    var z2 = 0.0
+    var sum = 0.0
+    for ((i, sample) in block.withIndex()) {
+        val x = sample / 32768.0
+        val y = a*(x - 2*x1 + x2 - 2*(h*h-1)*y1) - (2*a*(1+h*h)-1)*y2
+        val z = b*(l*l*(y + 2*y1 + y2) - 2*(l*l-1)*z1) - (2*b*(1+l*l)-1)*z2
+        x2 = x1; x1 = x
+        y2 = y1; y1 = y
+        z2 = z1; z1 = z
+        if (i >= 64) sum += z*z
+    }
+    return sqrt(sum / (block.size-64)).toFloat()
 }

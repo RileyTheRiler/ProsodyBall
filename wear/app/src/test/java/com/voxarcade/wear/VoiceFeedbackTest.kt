@@ -134,6 +134,14 @@ class VoiceFeedbackTest {
         assertNull(sample(0, 8000))
     }
 
+    @Test fun roomAndSpeechUseTheSameBand() {
+        fun level(hz: Int) = voiceBandLevel(ShortArray(VoiceAnalyzer.HOP) {
+            (12000 * kotlin.math.sin(2*Math.PI*hz*it/DspConstants.CAPTURE_SAMPLE_RATE_HZ)).toInt().toShort()
+        })
+        assertTrue(level(900) > 10 * level(60))
+        assertTrue(level(900) > 4 * level(7000))
+    }
+
     @Test fun vibrationIsOptInPerMetric() {
         val off = VoiceAlerts(NecklaceSettings())
         val bright = VoiceAlerts(both.copy(pitchAlerts = false))

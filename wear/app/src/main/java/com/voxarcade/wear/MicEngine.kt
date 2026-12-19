@@ -73,6 +73,7 @@ internal class MicEngine {
             val analyzer = VoiceAnalyzer()
             val block = ShortArray(VoiceAnalyzer.HOP)
             var sample: RoomSample? = null
+            var bandFloor: Float? = null
             while (worker === owner) {
                 // Device buffer capacity and the analysis hop are independent.
                 // Keep short reads and never spin if Android invalidates the input.
@@ -89,7 +90,7 @@ internal class MicEngine {
                     analyzer.reset()
                     sample = RoomSample()
                 }
-                val reading = analyzer.accept(block, now, if (sampling) 0f else noiseFloor, method)
+                val reading = analyzer.accept(block, now, if (sampling) 0f else noiseFloor, method, if (sampling) null else bandFloor)
                 synchronized(this) {
                     if (worker !== owner) return
                     val roomSample = sample
@@ -98,6 +99,7 @@ internal class MicEngine {
                         if (roomSample.complete) {
                             val floor = roomSample.result()
                             if (floor != null) {
+                                bandFloor = roomSample.bandResult()
                                 noiseFloor = floor
                                 _calibratedFloor.value = floor
                             }

@@ -20,6 +20,7 @@
 // Build + run (from the sketch root, hardware/prosody_necklace):
 //   g++ -std=c++17 -O2 -Wall -I. dsp.cpp test/dsp_host_test.cpp -o dsp_host_test && ./dsp_host_test
 #include "dsp.h"
+#include "cue.h"
 
 #include <cmath>
 #include <cstdio>
@@ -44,6 +45,20 @@ void check(const char* name, bool ok, const std::string& detail = "") {
 }  // namespace
 
 int main() {
+  CueGate gate;
+  for (uint32_t i = 0; i < 4000; i += 64) check("off at boot", !gate.update(true, false, i));
+  gate.enabled = true;
+  int events = 0;
+  for (uint32_t i = 4000; i < 12000; i += 64) events += gate.update(true, false, i);
+  check("one cue on a sustained excursion", events == 1);
+  check("stale data", !cueFresh(420, UINT32_MAX - 80));
+  check("motor wraps", cueDue(11, UINT32_MAX - 1) && !cueDue(UINT32_MAX, 3));
+  check("no cue on invalid input", !gate.update(false, false, 12000));
+  gate.update(true, false, 12100);
+  gate.update(true, false, 12200);
+  check("rearms after pause", gate.update(true, false, 12300));
+  gate.update(true,true,12320);
+  for (uint32_t i = 12350; i < 16000; i += 64) check("backoff", !gate.update(true,false,i));
   std::printf("ProsodyBall necklace DSP host tests\n\n");
 
   auto nearHz = [](float actual, float expected) { return std::fabs(actual - expected) < 0.05f; };

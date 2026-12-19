@@ -13,7 +13,7 @@ import { writeCharacteristic } from './ble-write.js';
 export const NECKLACE_SERVICE_UUID = '5b1e0010-8a0e-4f1b-9c5a-2f3d4e5a6b7c';
 export const NECKLACE_CALIB_CHAR_UUID = '5b1e0011-8a0e-4f1b-9c5a-2f3d4e5a6b7c';
 export const NECKLACE_STATUS_CHAR_UUID = '5b1e0012-8a0e-4f1b-9c5a-2f3d4e5a6b7c';
-const NECKLACE_NAME_PREFIX = 'ProsodyBall-Necklace';
+const NECKLACE_NAME_PREFIX = 'Pendant';
 
 export const HapticSrc = { PITCH: 0, RESONANCE: 1, WEIGHT: 2 };
 
@@ -115,14 +115,16 @@ export class NecklaceController {
 
   // Builds and writes the firmware's 6-byte calibration packet:
   // [hapticSrc, hapticThrPct, targetLoHz LE u16, targetHiHz LE u16].
-  async sendCalibration({ hapticSrc, hapticThrPct, targetLoHz, targetHiHz }) {
+  async sendCalibration({ hapticSrc, hapticThrPct, targetLoHz, targetHiHz, lowerPct = 0 }) {
     if (!this.isReady()) throw new Error('Not connected — click Connect first.');
     const src = clamp(Math.round(hapticSrc), 0, 2);
     const thr = clamp(Math.round(hapticThrPct), 0, 100);
     const lo = clamp(Math.round(targetLoHz), 0, 65535);
     const hi = clamp(Math.round(targetHiHz), 0, 65535);
     const pkt = Uint8Array.of(src, thr, lo & 0xff, (lo >> 8) & 0xff, hi & 0xff, (hi >> 8) & 0xff);
-    await writeCharacteristic(this.calibCh, pkt, true);
+    if (!Number.isFinite(lowerPct) || lowerPct < 0 || lowerPct > thr) throw new Error('Check the resonance limits.');
+    const payload = src === 1 && lowerPct > 0 ? Uint8Array.of(...pkt, Math.round(lowerPct)) : pkt;
+    await writeCharacteristic(this.calibCh, payload, true);
   }
 
   // Manual connection test (mirrors Esp32BleTransport.test()) — connects if needed and

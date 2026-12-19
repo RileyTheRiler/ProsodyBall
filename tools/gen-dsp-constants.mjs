@@ -84,6 +84,9 @@ const targets = [
   { file: 'dsp-constants.generated.js', gen: genJS },
   { file: 'wear/app/src/main/java/com/voxarcade/wear/DspConstants.kt', gen: genKotlin },
   { file: 'hardware/dsp_constants_generated.h', gen: genCpp },
+  // The Arduino builder copies the sketch directory into a temporary build.
+  { file: 'hardware/prosody_necklace/dsp_constants_generated.h', gen: genCpp },
+  { file: 'hardware/twatch_voxball/dsp_constants_generated.h', gen: genCpp },
 ];
 
 const check = process.argv.includes('--check');

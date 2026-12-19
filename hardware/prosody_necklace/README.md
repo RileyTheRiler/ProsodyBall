@@ -1,17 +1,8 @@
-# ProsodyBall Necklace — Standalone Haptic Prosody Trainer
+# Vox Ball necklace
 
-A wearable pendant, built around a **Seeed Studio XIAO ESP32S3 Sense**, modeled loosely on the
-public "ESP32 AI Wearable Pendant" tutorial but repurposed for ProsodyBall: it listens with its
-**own** onboard PDM microphone, runs pitch/resonance/vocal-weight analysis **on-device**, and
-**buzzes a vibration motor whenever your voice drifts outside a trained target**. No phone is
-needed for the core loop — it's a corrective nudge you wear, not a recording/transcription
-device.
-
-> The watch-based wearable in [`../twatch_voxball`](../twatch_voxball) is the closest relative —
-> same DSP (`dsp.cpp`/`dsp.h`, reused verbatim here), but that one rewards *entering* a target
-> band with a single ping. **This device is the opposite**: it buzzes repeatedly (throttled by a
-> cooldown) for as long as you stay *outside* your target, and goes silent the moment you're back
-> in range or not speaking. Keep that distinction in mind if you're cross-referencing the two.
+The pendant measures sound on its own microphone. Cues start **off** after every boot.
+Send limits from Settings to enable them for this power cycle. Power off to stop.
+The pendant can run without a phone after setup. Measurements are device-specific.
 
 ## Hardware
 
@@ -38,8 +29,7 @@ the chest, a sound port for the PDM mic, an LED light-pipe window, and a switch 
    *Boards Manager → install "esp32"*.
 3. *Boards Manager* (same `esp32` package) → select **"XIAO_ESP32S3"** as the board.
 4. *Library Manager* → install **"Adafruit NeoPixel"**.
-5. Open `prosody_necklace.ino`. Keep all four files in the folder: `prosody_necklace.ino`,
-   `config.h`, `dsp.h`, `dsp.cpp`.
+5. Open `prosody_necklace.ino`. Keep all the sketch headers, including `cue.h` and `dsp_constants_generated.h`, with the source.
 6. Select your board/port and click **Upload**.
 
 ## Using it
@@ -48,43 +38,39 @@ the chest, a sound port for the PDM mic, an LED light-pipe window, and a switch 
    mic + audio task + BLE are all up.
 2. The firmware spends ~1 second measuring the room's noise floor on every boot (and again on
    every BLE calibration write) — no button needed.
-3. Speak normally. While your selected metric is **inside** its target/threshold, the LED stays
-   dim white (or blue if a phone is connected) and the motor stays silent.
-4. The moment you drift **outside** the target while speaking, the LED flashes **amber** and the
-   motor buzzes — repeating at a throttled rate (`cooldownMs10`, default 250ms) for as long as
-   you remain outside. It goes silent again as soon as you're back in range or stop talking.
+3. Pair with **Pendant** and send limits. The legacy six-byte command also enables cues.
+   The service currently allows writes from a nearby BLE client. Use in a trusted setting.
+4. Three consecutive reliable measurements outside your range produce one brief cue.
+   Repeated excursions have a two-second minimum interval, doubling to thirty seconds.
+   A gap of 500 ms without new audio clears the reading.
 
-### Haptic modes (`hapticSrc`)
+### Haptic modes
 
-| Mode | "In range" while... |
-|------|----------------------|
-| **Pitch** (default) | `pitchHz` sits inside `[targetLoHz, targetHiHz]` (default 145–175 Hz, the same androgynous band the T-Watch defaults to). |
-| **Resonance** | `res.resonance` (the formant/vocal-tract-length field — see `docs/ANALYZER_API.md`; deliberately *not* `res.brightness`, the spectral-centroid proxy the T-Watch's `HAP_BRIGHT` trigger uses) stays **at or below** `hapticThr`. |
-| **Weight** | `res.weight` (H1–H2 breathiness-based vocal weight) stays **at or below** `hapticThr`. |
+Pitch accepts a low and high limit from 80 to 300 Hz, at least 10 Hz apart.
+Resonance accepts a low and high position from 0 to 100 percent. It requires
+a measured third formant. The device has its own scale. Tone cues are disabled.
+Limits persist across restarts. Permission to buzz resets on boot.
 
-All settings persist across power cycles via NVS (`Preferences` namespace `"necklace"`) and are
-sanitized on load/write so a stale or corrupt value can't brick a session.
+### BLE configuration
 
-### BLE calibration (optional)
-
-The necklace advertises as **`ProsodyBall-Necklace`** and exposes one GATT service for the phone
+The necklace advertises as **`Pendant`** and exposes one GATT service for the phone
 app (`necklace-controller.js`) to push calibration — it never streams live audio or per-frame
 control data, since the necklace makes its own buzz decisions locally:
 
 ```
 Service:        5b1e0010-8a0e-4f1b-9c5a-2f3d4e5a6b7c
-Calib char (W):  5b1e0011-8a0e-4f1b-9c5a-2f3d4e5a6b7c   phone -> necklace, 6 bytes
+Calib char (W):  5b1e0011-8a0e-4f1b-9c5a-2f3d4e5a6b7c   phone -> necklace, 6 or 7 bytes
 Status char (N): 5b1e0012-8a0e-4f1b-9c5a-2f3d4e5a6b7c   necklace -> phone, notify, ~1 Hz, 8 bytes
 ```
 
 Calibration packet (6 bytes, fixed-length — new protocol, no legacy clients):
-`[hapticSrc(u8), hapticThrPct(u8), targetLoHz(u16 LE), targetHiHz(u16 LE)]`. Writing it
+`[hapticSrc(u8), hapticThrPct(u8), targetLoHz(u16 LE), targetHiHz(u16 LE)]`. The optional seventh byte sets the lower resonance limit (otherwise zero). Writing it
 sanitizes + saves to NVS and immediately re-runs noise-floor calibration.
 
 Status notify packet (8 bytes): `[flags(u8: micOk|calibrating|sessionActive),
 onTargetPct(u8), voicedSeconds(u16 LE), currentMetricVal(u8, 0-100), batteryPct(u8, 0xFF=n/a),
 reserved x2]`. `currentMetricVal` is whichever metric `hapticSrc` selects (pitch position,
-resonance, or weight), scaled 0–100.
+or resonance), scaled 0–100.
 
 ## How it works
 
@@ -110,9 +96,8 @@ shape used by `twatch_voxball`.
   compare against the web app's reading for the same voice.
 - **Motor bench test** — before final assembly, pulse `MOTOR_GATE_PIN` directly (independent of
   DSP) to confirm the MOSFET + motor + flyback diode wiring in isolation.
-- **Threshold-crossing test** — log `evalHaptic()`'s return value while manually crossing each
-  target/threshold; you should get a buzz roughly every `cooldownMs10 * 10` ms while outside, and
-  none while inside.
+- **Threshold-crossing test** — check that the motor stays off at boot, that a sustained
+  excursion after setup triggers once and that a stale frame cannot trigger a cue.
 - **BLE round-trip** — connect via the web app (or nRF Connect), write a calibration packet,
   confirm via Serial log it parsed correctly, and power-cycle to confirm it persisted (NVS).
 

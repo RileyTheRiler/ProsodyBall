@@ -105,8 +105,13 @@ class SpectralBrightnessEstimator(private val sampleRate: Int = 16_000) {
             re[i] = frame[i] * window[i]
             im[i] = 0f
         }
-        // LPC needs the windowed time signal (re) before the FFT overwrites it.
-        val haveLpc = if (m == BrightnessMethod.LPC) computeLpc(re, n) else false
+        // Pre-emphasize the LPC input only, leaving the measured spectrum intact.
+        val haveLpc = if (m == BrightnessMethod.LPC) {
+            for (i in 0 until n) im[i] = (frame[i] - if (i > 0) 0.97f * frame[i-1] else 0f) * window[i]
+            val fit = computeLpc(im, n)
+            im.fill(0f)
+            fit
+        } else false
 
         fft(re, im, inverse = false)
 
@@ -124,11 +129,16 @@ class SpectralBrightnessEstimator(private val sampleRate: Int = 16_000) {
         }
 
         // Spectral tilt (high vs low band) and centroid — cheap, method-independent.
-        val low = bandEnergy(80f, 1200f, binHz, half)
-        val high = bandEnergy(1200f, 5000f, binHz, half)
+        val low = bandEnergy(DspConstants.TILT_LOW_LO_HZ.toFloat(), DspConstants.TILT_LOW_HI_HZ.toFloat(), binHz, half)
+        val high = bandEnergy(DspConstants.TILT_HIGH_LO_HZ.toFloat(), DspConstants.TILT_HIGH_HI_HZ.toFloat(), binHz, half)
         val tilt = if (low + high > 1e-9) (high / (low + high)).toFloat() else 0f
         var cNum = 0.0; var cDen = 0.0
-        for (k in 1 until half) { cNum += k * binHz * mag[k]; cDen += mag[k] }
+        for (k in 1 until half) {
+            val hz = k * binHz
+            if (hz < DspConstants.CENTROID_LO_HZ || hz > DspConstants.CENTROID_HI_HZ) continue
+            cNum += hz * mag[k]
+            cDen += mag[k]
+        }
         val centroid = if (cDen > 0) (cNum / cDen).toFloat() else 0f
         val centroidScore = norm(centroid, 700f, 2200f)
         val brightness = (0.55f * tilt + 0.45f * centroidScore).coerceIn(0f, 1f)
@@ -261,7 +271,7 @@ class SpectralBrightnessEstimator(private val sampleRate: Int = 16_000) {
     }
 
     private fun bandEnergy(loHz: Float, hiHz: Float, binHz: Float, half: Int): Double {
-        val lo = (loHz / binHz).toInt().coerceIn(0, half - 1)
+        val lo = kotlin.math.ceil(loHz / binHz).toInt().coerceIn(0, half - 1)
         val hi = (hiHz / binHz).toInt().coerceIn(lo, half - 1)
         var sum = 0.0
         for (k in lo..hi) sum += mag[k].toDouble()

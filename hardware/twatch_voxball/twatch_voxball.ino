@@ -885,7 +885,7 @@ static void updateOrbPacket(const VoxResult &res) {
         ? uiBlendPal(gCfg.loColor, gCfg.hiColor, uiMetricValue(res, gCfg.colorSrc), 1.0f)
         : uiHsv(smoothHue, 0.9f, 1.0f);
   gOrbR = c.r; gOrbG = c.g; gOrbB = c.b;
-  gOrbRes = (uint8_t)(uiClamp(res.brightness, 0, 1) * 255);  // -> orb pulse rate/depth
+  gOrbRes = (uint8_t)(uiClamp(res.voiced && res.f3 > 0 && res.formantConf > 0 ? res.resonance : 0, 0, 1) * 255);  // -> orb pulse rate/depth
   gOrbWgt = (uint8_t)(uiClamp(res.weight, 0, 1) * 255);      // -> orb body/baseline
 }
 

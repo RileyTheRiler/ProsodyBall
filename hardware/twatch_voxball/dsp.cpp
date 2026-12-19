@@ -241,8 +241,7 @@ void VoxDsp::computeFormants(float f0, float* f1, float* f2, float* f3, float* c
       if (freq >= f3Floor && freq <= maxF3 && refinedAmp > a3) { a3 = refinedAmp; F3 = freq; }
     }
   }
-  if (F1 <= 0) F1 = 500;   // neutral fallbacks
-  if (F2 <= 0) F2 = 1500;
+  if (!(F1 > 0 && F2 > 0)) return; // Missing evidence is not a neutral vowel.
 
   float envRange = envMax - envMin;
   float prom = 0;
