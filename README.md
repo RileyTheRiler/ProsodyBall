@@ -40,10 +40,23 @@ downloaded files or the regular profile on the device.
 Settings and calibrations can persist on this device. Check them before
 using a shared device with another client.
 
-The main app includes its fonts locally. The optional phone microphone sends
-audio between devices and uses PeerJS signaling. The
-[pitch and voicing benchmark](docs/PITCH_ACCURACY_PHASE_2.md) describes the
-live pitch detector.
+The main app includes its fonts locally. The
+[pitch and voicing benchmark](docs/PITCH_ACCURACY_PHASE_2.md) describes the live pitch detector.
+
+## Optional phone microphone
+
+Open the HTTPS app on a computer, select **Settings → Microphone → Phone
+microphone**, then start live practice. Scan the QR code or use the displayed
+address and code within two minutes. Confirm the code on the phone before
+turning on the mic. Keep the phone page open. **Stop microphone** ends the
+connection. Start again on the computer for a new code and room check.
+
+The QR code is generated locally. This feature needs internet access and
+loads the pinned PeerJS client from unpkg. [PeerJS](https://peerjs.com/client/getting-started)
+sets up the one-way WebRTC call. Audio travels between devices and may pass
+through a relay. Keep pairing codes private. Network encoding and microphone
+processing can affect acoustic readings. For close comparisons, use one
+device with the same mic, room and settings across takes.
 
 ## Improvement backlog
 
@@ -128,7 +141,7 @@ table and the cross-port golden-vector status.
 - CI workflow in `.github/workflows/ci.yml` runs quality + fixture + browser smoke jobs on push/PR.
 
 
-## Reliability accessibility follow-ups
-
-- Added a dedicated **Recover Mic** HUD control (keyboard-accessible) for stream-end and permission-change recovery.
-- Added an `aria-live` status region so dynamic calibration/error updates are announced to assistive technologies.
+If a live input gets suspended, use **Resume** in the status strip. If a
+microphone disconnects, check the selected device and start a new session.
+The phone browser test simulates the transport and uses a real Web Audio
+stream. A two-device call still needs a check on the intended network.

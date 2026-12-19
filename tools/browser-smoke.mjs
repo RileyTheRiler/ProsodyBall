@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer';
 import { checkRecordingReview } from './review-browser-check.mjs';
 import { checkSettings } from './settings-browser-check.mjs';
+import { checkPhone } from './phone-browser-check.mjs';
 
 const browserName = process.env.BROWSER || 'chrome'; // chrome | firefox
 const port = Number(process.env.PORT || 4173);
@@ -683,8 +684,7 @@ async function checkSessionTransitions(browser) {
   }
 }
 
-// An input that reports no device ID (the phone mic over WebRTC) cannot show that the
-// microphone changed, so it gets one room check per page, and later sessions reuse it.
+// A local input without an ID reuses its room check for the page. New phone pairings always recheck.
 async function checkUnidentifiedInput(browser) {
   const p = await browser.newPage();
   try {
@@ -930,6 +930,7 @@ try {
 
   browser = await puppeteer.launch(launchArgs);
   await checkInputCancellation(browser);
+  await checkPhone(browser, baseUrl);
   await checkSessionTransitions(browser);
   await checkUnidentifiedInput(browser);
   const page = await browser.newPage();

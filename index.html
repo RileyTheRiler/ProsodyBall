@@ -1340,10 +1340,7 @@
               <option value="phone-mic">Phone microphone</option>
             </select>
             <div id="phoneMicPanel" style="display:none" aria-live="polite">
-              <p>Start live practice to pair your phone. The phone sends its microphone audio to this browser over a network connection. Keep the link and code private.</p>
-              <a id="phoneMicUrl" style="display:none" target="_blank" rel="noopener noreferrer"></a>
-              <p id="phoneMicCode" style="display:none">Room <strong></strong></p>
-              <p id="phoneMicStatus" style="display:none"></p>
+              <p>Start live practice to get a pairing code. Your phone sends mic audio to this browser over a network connection. Pairing uses PeerJS. Keep the code private and check the room each time.</p>
             </div>
             <div class="settings-block">
               <h4>Microphone processing</h4>
@@ -1922,6 +1919,14 @@
   <dialog id="inputDialog" aria-labelledby="inputTitle" aria-describedby="inputStatus">
     <h2 id="inputTitle">Opening audio</h2>
     <p id="inputStatus" role="status"></p>
+    <section id="phonePairing" hidden aria-label="Pair with your phone">
+      <canvas id="pairingQr" width="1" height="1" hidden aria-hidden="true"></canvas>
+      <div>
+        <span id="pairingAddress"></span>
+        <strong id="pairingCode"></strong>
+        <p>Keep this code private. Your phone sends its mic audio to this browser over a network connection.</p>
+      </div>
+    </section>
     <div class="guest-actions">
       <button type="button" id="cancelInput" autofocus>Cancel</button>
     </div>

@@ -51,6 +51,8 @@ import {
   retainedMetricSamples,
 } from './recording-lifecycle.js';
 import { DafEngine } from './daf-engine.js';
+import { receivePhone } from './phone-link.js';
+import { PhonePairing } from './phone-pairing.js';
 import { Teleprompter } from './teleprompter.js';
 import { DelayPanel } from './delay-panel.js';
 
@@ -606,6 +608,7 @@ export class VoiceAnalyzer {
     // A browser permission prompt can outlive a cancelled start or a whole
     // session. A late stream must never replace the new session's input.
     if (this.audioCtx) this.stop();
+    this.isPhoneMic = !!inputOptions.phoneMic;
     const request = this._activeInputRequest = {};
     const cancelled = () => this._activeInputRequest !== request;
     const abort = { ok: false, error: 'AbortError', message: 'Input cancelled' };
@@ -737,6 +740,8 @@ export class VoiceAnalyzer {
     this.isActive = false;
     this.capture?.close();
     this.capture = null;
+    this.feedbackPaused = false;
+    this.isPhoneMic = false;
     this.roomCheckStart = 0;
     this.waitingForRoomCheck = false;
     this.smoothEnergy = 0;
@@ -4653,12 +4658,11 @@ export class VoxBallGame {
     }
   }
 
-  // Which input a room measurement belongs to. A live input that reports no device ID (the
-  // phone mic over WebRTC) cannot show that the microphone changed, so it shares one key for
-  // the page: one room check per page, reused by later sessions, and a skip that sticks.
+  // A new pairing can be a different device, room or processing path.
+  // Anonymous local microphones share one calibration within the page.
   _roomCalibrationKey() {
     const a = this.analyzer;
-    if (a.audioElement || !a.audioCtx) return null;
+    if (a.audioElement || a.isPhoneMic || !a.audioCtx) return null;
     return a.roomCalibrationInputKey() ?? `unidentified-input|${a.audioCtx.sampleRate}`;
   }
 
@@ -5324,70 +5328,13 @@ export class VoxBallGame {
       });
     };
 
-    const startPhoneMicSession = (onStatus, signal) => new Promise((resolve, reject) => {
-      const abort = () => reject(signal.reason);
-      signal.addEventListener('abort', abort, { once: true });
-      function initPeer() {
-        if (signal.aborted) return;
-        signal.removeEventListener('abort', abort);
-        const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
-        const bytes = new Uint8Array(6);
-        crypto.getRandomValues(bytes);
-        const code = Array.from(bytes, (byte) => alphabet[byte % alphabet.length]).join('');
-        const peerId = 'vox-' + code.toLowerCase();
-        let settled = false;
-        let timeoutId;
-        let peer;
-        const fail = (err) => {
-          if (settled) return;
-          settled = true;
-          clearTimeout(timeoutId);
-          try { peer?.destroy(); } catch (_) {}
-          reject(err);
-        };
-        signal.addEventListener('abort', () => fail(signal.reason), { once: true });
-        try { peer = new window.Peer(peerId); } catch (err) { fail(err); return; }
-        timeoutId = setTimeout(() => fail(new Error('Phone mic pairing timed out. Try pressing Start again.')), 120_000);
-        peer.on('open', () => { if (!settled) onStatus('waiting', code); });
-        peer.on('call', (call) => {
-          if (settled) { call.close?.(); return; }
-          call.answer();
-          call.on('stream', (stream) => {
-            if (!settled) {
-              settled = true;
-              clearTimeout(timeoutId);
-              onStatus('connected', code);
-              resolve({ stream, cleanup: () => peer.destroy() });
-            } else stream.getTracks().forEach(track => track.stop());
-          });
-          call.on('error', fail);
-        });
-        peer.on('error', fail);
-      }
-      if (window.Peer) {
-        initPeer();
-      } else {
-        const s = document.createElement('script');
-        s.src = 'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';
-        s.integrity = 'sha384-nlUQ8ZqCbvStErob+biJNzSgltf6urV3VGqhfIfzhmg9RXmpeRm76ELw0pYnKlTR';
-        s.crossOrigin = 'anonymous';
-        s.onload = initPeer;
-        s.onerror = () => reject(new Error('Could not load PeerJS. Check your internet connection.'));
-        document.head.appendChild(s);
-      }
-    });
-
+    const pairing = new PhonePairing();
     const cleanupPhoneMic = () => {
       if (this._phoneMicCleanup) {
         try { this._phoneMicCleanup(); } catch (err) { console.warn('Phone mic cleanup failed:', err); }
         this._phoneMicCleanup = null;
       }
-      const phoneMicUrlEl = document.getElementById('phoneMicUrl');
-      const phoneMicCodeEl = document.getElementById('phoneMicCode');
-      const phoneMicStatusEl = document.getElementById('phoneMicStatus');
-      if (phoneMicUrlEl) phoneMicUrlEl.style.display = 'none';
-      if (phoneMicCodeEl) phoneMicCodeEl.style.display = 'none';
-      if (phoneMicStatusEl) phoneMicStatusEl.style.display = 'none';
+      pairing.clear();
     };
 
     // During setup the analyzer keeps running. The user's practice timer,
@@ -5493,40 +5440,33 @@ export class VoxBallGame {
 
       let result;
       if (phone) {
-        const phoneMicUrlEl = document.getElementById('phoneMicUrl');
-        const phoneMicCodeEl = document.getElementById('phoneMicCode');
-        const phoneMicStatusEl = document.getElementById('phoneMicStatus');
         try {
-          const { stream, cleanup } = await startPhoneMicSession((status, code) => {
-            if (status === 'waiting') {
-              const url = new URL('phone.html', window.location.href);
-              url.searchParams.set('room', code);
-              url.searchParams.set('ec', this.micInputPreferences.echoCancellation ? '1' : '0');
-              url.searchParams.set('ns', this.micInputPreferences.noiseSuppression ? '1' : '0');
-              url.searchParams.set('ag', this.micInputPreferences.autoGainControl ? '1' : '0');
-              if (phoneMicUrlEl) { phoneMicUrlEl.href = url.href; phoneMicUrlEl.textContent = url.href; phoneMicUrlEl.style.display = ''; }
-              if (phoneMicCodeEl) { phoneMicCodeEl.style.display = ''; phoneMicCodeEl.querySelector('strong').textContent = code; }
-              if (phoneMicStatusEl) { phoneMicStatusEl.style.display = ''; phoneMicStatusEl.textContent = 'Waiting for phone to connect...'; }
-              inputStatus.textContent = 'Open this address on your phone to pair it within two minutes.';
-              inputStatus.append(document.createElement('br'), document.createTextNode(url.href));
-            } else if (status === 'connected') {
-              if (phoneMicStatusEl) phoneMicStatusEl.textContent = '✅ Phone connected!';
-              clearError();
-            }
-          }, signal);
+          const { stream, cleanup } = await receivePhone({
+            signal,
+            ready: code => pairing.show(code, this.micInputPreferences),
+            lost: () => {
+              if (signal.aborted || this._stopping || away) return;
+              if (opening === request) abortOpening();
+              else if (this.isRunning && this.analyzer.isPhoneMic) void stopGame();
+              else return;
+              showError('Phone mic disconnected. Start again to get a new code.');
+            },
+          });
           if (signal.aborted) {
             stream.getTracks().forEach(track => track.stop());
             cleanup();
             return;
           }
+          pairing.clear();
+          inputStatus.textContent = 'Phone connected. Opening audio…';
           this._phoneMicCleanup = cleanup;
-          result = await this.analyzer.start(null, { stream, waitForRoomCheck: true });
+          result = await this.analyzer.start(null, { stream, phoneMic: true, waitForRoomCheck: true });
           if (signal.aborted) return;
           if (!result.ok) cleanupPhoneMic();
         } catch (err) {
           if (signal.aborted) return;
           cleanupPhoneMic();
-          showError('📱 Phone mic failed: ' + (err.message || 'Connection error'));
+          showError(err.message || 'Phone mic connection failed. Try again.');
           return;
         }
       } else {
@@ -5600,6 +5540,7 @@ export class VoxBallGame {
       }
       const audioTracks = this.analyzer.stream?.getAudioTracks?.() || [];
       audioTracks.forEach((track) => {
+        if (phone) return; // receivePhone owns disconnection during setup and practice
         track.onended = () => {
           if (this.analyzer.source !== activeSource) return;
           finishInput();
@@ -5607,7 +5548,7 @@ export class VoxBallGame {
         };
       });
 
-      const activeDiag = result.audioElement ? null : await getMicDiagnostics(this.analyzer.audioCtx);
+      const activeDiag = result.audioElement || phone ? null : await getMicDiagnostics(this.analyzer.audioCtx);
       if (signal.aborted) return;
       clearTimeout(pending);
       inputDialog.close();
@@ -5622,6 +5563,7 @@ export class VoxBallGame {
       const stats = this.analyzer.captureStats;
       if (diagPanel && stats) {
         if (result.audioElement) diagPanel.textContent = 'Audio file';
+        if (phone) diagPanel.textContent = 'Phone mic · Network audio';
         diagPanel.append(' · ' + (stats.mode === 'sample-clock' ? 'Audio timing' : 'Display timing') + ' · ' + stats.sampleRate + ' Hz');
         if (stats.inputRate && stats.inputRate !== stats.sampleRate) diagPanel.append(' (input ' + stats.inputRate + ' Hz)');
         if (stats.channels) diagPanel.append(' · ' + stats.channels + ' input channel(s)');
@@ -6483,7 +6425,7 @@ export class VoxBallGame {
         }
       } catch (_) { /* non-blocking */ }
       try {
-        if (navigator.permissions?.query) {
+        if (!this.analyzer.isPhoneMic && !this.analyzer.audioElement && navigator.permissions?.query) {
           const mic = await navigator.permissions.query({ name: 'microphone' });
           if (mic.state === 'denied') {
             showError('🎙 Microphone permission changed to denied. Re-enable browser mic permission, then press Start.');

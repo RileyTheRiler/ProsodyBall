@@ -1,8 +1,14 @@
 const CACHE_PREFIX = 'prosodyball-shell-';
-const CACHE_NAME = `${CACHE_PREFIX}v33`;
+const CACHE_NAME = `${CACHE_PREFIX}v34`;
 const APP_SHELL = [
   './',
   './index.html',
+  './phone.html',
+  './phone-mic.js',
+  './phone.css',
+  './phone-link.js',
+  './phone-pairing.js',
+  './vendor/qrcode-generator.js',
   './practice.css',
   './meters.css',
   './utilities.css',
@@ -90,7 +96,9 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(fetch(event.request).catch(async () => {
       // Hosts commonly redirect index.html to the directory URL. A navigation in
       // manual redirect mode rejects a cached response that followed a redirect.
-      const page = await caches.match('./index.html') || await caches.match('./');
+      const phone = new URL(event.request.url).pathname.endsWith('/phone.html');
+      const page = phone ? await caches.match('./phone.html')
+        : await caches.match('./index.html') || await caches.match('./');
       if (!page?.redirected) return page;
       return new Response(page.body, { status: page.status, statusText: page.statusText, headers: page.headers });
     }));

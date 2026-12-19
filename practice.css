@@ -665,3 +665,30 @@ body.low-motion #app *, body.low-motion #app *::before, body.low-motion #app *::
 @media (min-width: 500px) and (max-height: 510px) {
   .welcome-choice { justify-content: flex-start; }
 }
+
+#phonePairing { text-align: center; }
+#phonePairing [hidden], #phonePairing[hidden] { display: none; }
+#pairingQr {
+  display: block;
+  width: min(220px, 100%);
+  aspect-ratio: 1;
+  margin: 0 auto 14px;
+  border-radius: 12px;
+  image-rendering: pixelated;
+}
+#pairingAddress, #pairingCode { display: block; overflow-wrap: anywhere; user-select: text; }
+#pairingCode { color: var(--mint); font: 700 1.42em 'Space Mono', monospace; margin: 6px 0 12px; letter-spacing: .08em; }
+#phonePairing p { font-size: 16px; color: var(--soft); }
+#inputDialog .guest-actions { position: sticky; bottom: 0; background: var(--bg-surface); padding-block: 5px; }
+@media (max-height: 560px) and (min-width: 540px) {
+  #inputDialog:has(#phonePairing:not([hidden])) { width: min(700px, 94vw); padding: 14px 18px; }
+  #inputDialog #inputStatus { margin-block: 7px; }
+  #inputDialog .guest-actions { margin-top: 6px; }
+  #phonePairing:has(#pairingQr:not([hidden])) {
+    display: grid;
+    grid-template-columns: min(40vh, 200px) 1fr;
+    align-items: center;
+    gap: 18px;
+  }
+  #pairingQr { margin-block: 0; }
+}

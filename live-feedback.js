@@ -67,7 +67,7 @@ export class LiveGuidance {
 
   read(a, { now = performance.now(), lowTrust = false, delay = false } = {}) {
     const file = !!a.audioElement;
-    const source = file ? 'File' : 'Mic';
+    const source = file ? 'File' : a.isPhoneMic ? 'Phone' : 'Mic';
     if (a.feedbackPaused) {
       this.lastVoice = this.lastResonance = this.lastClip = -Infinity;
       this.pitchOnlySince = null;

@@ -2,174 +2,41 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
-  <title>ProsodyBall — Phone Mic</title>
-  <style>
-    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
-      font-family: system-ui, -apple-system, sans-serif;
-      background: #0a0a12;
-      color: #e0e0f0;
-      min-height: 100dvh;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      padding: 24px;
-      text-align: center;
-    }
-    h1 { font-size: 1.4rem; font-weight: 700; margin-bottom: 8px; color: #7af; }
-    .subtitle { font-size: 0.9rem; opacity: 0.6; margin-bottom: 32px; }
-    #statusIcon { font-size: 3rem; margin-bottom: 16px; }
-    #msg { font-size: 1rem; line-height: 1.5; max-width: 320px; }
-    #connectBtn {
-      margin-top: 32px;
-      padding: 16px 40px;
-      font-size: 1.1rem;
-      font-weight: 700;
-      background: #7af;
-      color: #0a0a12;
-      border: none;
-      border-radius: 12px;
-      cursor: pointer;
-      -webkit-tap-highlight-color: transparent;
-      touch-action: manipulation;
-    }
-    #connectBtn:active { opacity: 0.8; }
-    #connectBtn[hidden] { display: none; }
-    .room-code {
-      margin-top: 16px;
-      font-family: monospace;
-      font-size: 0.85rem;
-      opacity: 0.4;
-      letter-spacing: 2px;
-    }
-    .pulse {
-      animation: pulse 1.8s ease-in-out infinite;
-    }
-    @keyframes pulse {
-      0%, 100% { opacity: 1; }
-      50% { opacity: 0.4; }
-    }
-  </style>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0c0e1b">
+  <meta name="referrer" content="no-referrer">
+  <title>Phone microphone · Vox Ball</title>
+  <link rel="icon" href="icons/app-icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="phone.css">
 </head>
 <body>
-  <h1>ProsodyBall</h1>
-  <p class="subtitle">Phone Microphone</p>
-  <div id="statusIcon">🎙</div>
-  <p id="msg">Checking connection code...</p>
-  <button id="connectBtn" hidden>Allow Mic &amp; Connect</button>
-  <p class="room-code" id="roomDisplay"></p>
-
-  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"
-    integrity="sha384-nlUQ8ZqCbvStErob+biJNzSgltf6urV3VGqhfIfzhmg9RXmpeRm76ELw0pYnKlTR"
-    crossorigin="anonymous"></script>
-  <script>
-    const params = new URLSearchParams(location.search);
-    const room = (params.get('room') || '').trim();
-    const ROOM_CODE_RE = /^[a-z0-9]{6}$/i;
-    const wantEcho = params.get('ec') === '1';
-    const wantNoise = params.get('ns') === '1';
-    const wantGain = params.get('ag') === '1';
-    const statusIcon = document.getElementById('statusIcon');
-    const msg = document.getElementById('msg');
-    const connectBtn = document.getElementById('connectBtn');
-    const roomDisplay = document.getElementById('roomDisplay');
-
-    if (!ROOM_CODE_RE.test(room)) {
-      statusIcon.textContent = '❌';
-      msg.textContent = 'Invalid room code. Open this page from the desktop app — go to Settings → Input Source → Phone Microphone, then press Start.';
-    } else {
-      roomDisplay.textContent = `Room: ${room.toUpperCase()}`;
-      msg.textContent = 'Tap the button below to allow your microphone and connect to the desktop.';
-      connectBtn.hidden = false;
-      connectBtn.addEventListener('click', connect);
-    }
-
-    async function connect() {
-      connectBtn.hidden = true;
-      statusIcon.textContent = '⏳';
-      msg.textContent = 'Requesting microphone permission...';
-
-      let stream;
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            channelCount: { ideal: 1 },
-            echoCancellation: wantEcho,
-            noiseSuppression: wantNoise,
-            autoGainControl: wantGain,
-          },
-          video: false,
-        });
-      } catch (err) {
-        statusIcon.textContent = '❌';
-        msg.textContent = 'Microphone access denied. Please allow microphone permission in your browser settings and try again.';
-        connectBtn.hidden = false;
-        return;
-      }
-
-      msg.textContent = 'Connecting to desktop...';
-      statusIcon.classList.add('pulse');
-
-      let peer;
-      let call;
-      const teardown = ({ icon, text, showReconnect = false } = {}) => {
-        statusIcon.classList.remove('pulse');
-        if (icon) statusIcon.textContent = icon;
-        if (text) msg.textContent = text;
-        if (stream) stream.getTracks().forEach(t => t.stop());
-        if (call && call.open) call.close();
-        if (peer && !peer.destroyed) peer.destroy();
-        connectBtn.hidden = !showReconnect;
-      };
-
-      peer = new Peer();
-
-      peer.on('open', () => {
-        call = peer.call('vox-' + room.toLowerCase(), stream);
-
-        call.on('stream', () => {
-          statusIcon.classList.remove('pulse');
-          statusIcon.textContent = '✅';
-
-          const track = stream.getAudioTracks()[0];
-          const settings = track && track.getSettings ? track.getSettings() : {};
-          const mismatches = [];
-          if (settings.echoCancellation !== undefined && settings.echoCancellation !== wantEcho) mismatches.push('echo cancellation');
-          if (settings.noiseSuppression !== undefined && settings.noiseSuppression !== wantNoise) mismatches.push('noise suppression');
-          if (settings.autoGainControl !== undefined && settings.autoGainControl !== wantGain) mismatches.push('auto gain');
-
-          const baseMsg = 'Connected! Keep this page open while you use the app on your desktop. You can lock your screen.';
-          msg.textContent = mismatches.length
-            ? `${baseMsg} Note: your phone forced on ${mismatches.join(', ')} — capture may not be fully raw.`
-            : `${baseMsg} Raw mic capture (no processing applied).`;
-        });
-
-        call.on('close', () => {
-          teardown({
-            icon: '🔌',
-            text: 'Disconnected from desktop. Press Start again on the desktop to reconnect.',
-            showReconnect: true,
-          });
-        });
-
-        call.on('error', (err) => {
-          teardown({
-            icon: '❌',
-            text: 'Connection error: ' + (err.message || String(err)),
-            showReconnect: true,
-          });
-        });
-      });
-
-      peer.on('error', (err) => {
-        const text = err.type === 'peer-unavailable'
-          ? 'Desktop not found. Make sure the desktop app is running and you pressed Start. Then try again.'
-          : 'Error: ' + (err.message || err.type || String(err));
-        teardown({ icon: err.type === 'peer-unavailable' ? '⏰' : '❌', text, showReconnect: true });
-      });
-    }
-  </script>
+  <main>
+    <header>
+      <span class="wordmark"><img src="icons/app-icon.svg" width="30" height="30" alt="">Vox Ball</span>
+      <div class="mic-orbit" aria-hidden="true">
+        <svg width="38" height="38" viewBox="0 0 24 24">
+          <rect x="9" y="2" width="6" height="13" rx="3"/>
+          <path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M9 22h6"/>
+        </svg>
+      </div>
+      <h1>Phone microphone</h1>
+    </header>
+    <section aria-label="Connection">
+      <div role="status" aria-atomic="true">
+        <h2 id="status" tabindex="-1">Mic off</h2>
+        <p id="msg">In Vox Ball, choose Phone microphone in Settings, then start live practice to get a code.</p>
+      </div>
+      <form id="pairForm" autocomplete="off">
+        <label for="code">Pairing code</label>
+        <input type="text" id="code" dir="ltr" maxlength="10" spellcheck="false" autocapitalize="characters" autocorrect="off" aria-describedby="notice" autocomplete="off" required>
+        <p id="notice">Connect only to a code you recognize. This sends your mic audio to the other device over the network. Pairing uses PeerJS.</p>
+        <button id="connectBtn" type="submit">Turn on mic &amp; connect</button>
+      </form>
+      <button id="stopBtn" type="button" hidden>Cancel</button>
+      <p id="processing"></p>
+    </section>
+    <noscript>Enable JavaScript to pair your microphone.</noscript>
+  </main>
+  <script type="module" src="./phone-mic.js"></script>
 </body>
 </html>
