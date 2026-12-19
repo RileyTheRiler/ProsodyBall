@@ -295,7 +295,7 @@ export class VoiceAnalyzer {
     this.formantScaleFitQuality = 0;
     this.formantScaleFormantsUsed = 0;
     this._scalePool = [];        // rolling window of per-frame weighted ΔF + confidence
-    this._unvoicedSec = 0;
+    this._sinceScaleSec = 0;
     this.resonanceHeld = false;  // a visual bridge must never count as another observation
     this.resonanceEpoch = 0;
 
@@ -811,7 +811,7 @@ export class VoiceAnalyzer {
     this.formantScaleFitQuality = 0;
     this.formantScaleFormantsUsed = 0;
     this._scalePool = [];
-    this._unvoicedSec = 0;
+    this._sinceScaleSec = 0;
     this.resonanceHeld = false;
     this.formantPatternNormalized = [];
     this.formantPatternScaleFactor = 0;
@@ -2105,7 +2105,6 @@ export class VoiceAnalyzer {
         // which estimator the room's noise selected — see _updateResonanceV2.
       }
       if (this.resonanceVoiced) {
-        this._unvoicedSec = 0;
         this._updateResonanceV2(canonical, resPitch, pitchDevSt, dt);
       }
       // ============================ end v2 ========================================
@@ -2180,10 +2179,10 @@ export class VoiceAnalyzer {
       // when they have all gone stale, which is ~0.2 s of continuous non-phonation.
       this._canF1Age++; this._canF2Age++; this._canF3Age++; this._canF4Age++;
       this.resonanceHeld = this.resonancePresent;
-      const previousQuiet = this._unvoicedSec;
-      this._unvoicedSec += dt;
+      const previousQuiet = this._sinceScaleSec;
+      this._sinceScaleSec += dt;
       this.canonicalConfidence *= 0.95;
-      if (previousQuiet < RESONANCE_PAUSE_SEC && this._unvoicedSec >= RESONANCE_PAUSE_SEC) {
+      if (previousQuiet < RESONANCE_PAUSE_SEC && this._sinceScaleSec >= RESONANCE_PAUSE_SEC) {
         this.resetResonanceEvidence();
       } else if (this._canF1Age > FORMANT_STALE_FRAMES && this._canF2Age > FORMANT_STALE_FRAMES
         && this._canF3Age > FORMANT_STALE_FRAMES && this._canF4Age > FORMANT_STALE_FRAMES) {
@@ -2747,7 +2746,7 @@ export class VoiceAnalyzer {
       const rr = canonical.measuredRhotic;
       measured = [rr[0], rr[1], 0, rr[3]];
     }
-    const bandwidths = (canonical && canonical.bandwidths) || [];
+    const bandwidths = (this.rhoticFrame ? canonical?.bandwidthsRhotic : canonical?.bandwidths) || [];
     // F3 and F4 whose band the calibrated room noise already fills (formantMaskedByNoise).
     // They are withheld here, as a per-formant gate, so the Kalman filters, the scale fit and
     // the vowel never see a noise pole as a formant. F1 and F2 are not tested: they are the
@@ -2880,20 +2879,22 @@ export class VoiceAnalyzer {
     this.formantScaleFitQuality = this.rhoticFrame ? this._lastFitQuality : scaleFit.fitQuality;
     this.formantScaleFormantsUsed = scaleFit.n;
 
-    // While the room noise is masking F3/F4, only a frame that MEASURED an upper formant itself
-    // adds evidence to the pool. The scale inputs above may carry an F3 the Kalman filter is
-    // coasting from up to 0.2 s ago; in clean audio that bridges a frame or two where the F3 pole
-    // came out too broad, but in noise it let one stray frame whose noise pole scraped past the
-    // mask feed the pool for the next twelve (measured: /u/ at 20 dB, 34 of 67 frames wrong). A
-    // held value is not fresh evidence there (PROGRAM_REVIEW §8). Clean audio never masks, so
-    // this changes nothing without a calibrated noise profile.
-    // A successful cycle average can also remove the noise poles. Do not
-    // treat a missing pole in that frame as a fresh measurement.
-    const noiseMaskingNow = canonical.periodicHz > 0 || this._noiseMaskedAge <= FORMANT_STALE_FRAMES;
+    // Only a fresh upper formant can support a new fit. A brief visual
+    // bridge is useful across consonants, but a sustained voiced sound
+    // without measurable F3/F4 must also let the previous vowel expire.
     const freshUpperFormant = accepted[2] > 0 || accepted[3] > 0;
-    this.resonanceHeld = !this.frameValid || !freshUpperFormant || this.rhoticFrame;
-    if (scaleFit.deltaF > 0 && this.frameValid && !this.rhoticFrame
-        && (freshUpperFormant || !noiseMaskingNow)) {
+    this.resonanceHeld = !this.frameValid || !freshUpperFormant || this.rhoticFrame || !scaleFit.deltaF;
+    if (this.resonanceHeld) {
+      this._sinceScaleSec += frameSec;
+      if (this._sinceScaleSec >= RESONANCE_PAUSE_SEC && this._scalePool.length) {
+        const rhotic = this.rhoticFrame;
+        this.resetResonanceEvidence();
+        this.rhoticFrame = rhotic;
+        this.resonanceSuppressReason = rhotic ? 'rhotic' : 'no-pooled-scale';
+        return;
+      }
+    } else {
+      this._sinceScaleSec = 0;
       this._scalePool.push({
         deltaF: scaleFit.deltaF,
         weight: Math.max(1e-3, this.canonicalConfidence * this.canonicalSteadiness * scaleFit.fitQuality),
@@ -3019,7 +3020,8 @@ export class VoiceAnalyzer {
 
     const pooled = poolFormantScale(this._scalePool);
     const belowFloor = this.resonanceSuppressionConfidence < RESONANCE_CONFIDENCE_FLOOR;
-    if (belowFloor || !(pooled.deltaF > 0)) {
+    const expired = this._sinceScaleSec > FORMANT_STALE_FRAMES / 60;
+    if (belowFloor || !(pooled.deltaF > 0) || expired) {
       // §5: "below the SNR floor the app shows NO resonance rather than a substitute." Every
       // v2 output is cleared, not frozen and not defaulted — a stale reading presented as a
       // live one is the same lie as a fabricated one, and D1 is explicit that the low-SNR case
@@ -3031,7 +3033,8 @@ export class VoiceAnalyzer {
       const maskedUpperBand = this._noiseMaskedAge <= FORMANT_STALE_FRAMES
         && (!(pooled.deltaF > 0) || !hasUpperFormant);
       this.resonanceSuppressReason = maskedUpperBand ? 'formants-masked-by-noise'
-        : !(pooled.deltaF > 0) ? 'no-pooled-scale' : this._weakestConfidenceTerm(pitchHz);
+        : this.rhoticFrame ? 'rhotic'
+        : expired || !(pooled.deltaF > 0) ? 'no-pooled-scale' : this._weakestConfidenceTerm(pitchHz);
       this.resonanceAbsolute = null;
       this.resonanceControl = null;
       this.resonancePresent = false;
@@ -3044,10 +3047,19 @@ export class VoiceAnalyzer {
       this.formantPattern = [];
       this.formantPatternNormalized = [];
       this.formantPatternScaleFactor = 0;
-      this.vowelId = null;
-      this.vowelPosterior = 0;
-      this.vowelDistance = 0;
-      this.vowelAbstainReason = this.resonanceSuppressReason;
+      // A vowel's relative pattern is independent of the reporting scale.
+      // During pool warm-up the classifier normalizes the *current* F1–F3
+      // internally, so it needs no historical vowel or borrowed scale.
+      // This never supplies a numeric resonance reading or aggregate.
+      const rhotic = this.rhoticFrame && this.frameValid && !maskedUpperBand;
+      const warming = !pooled.deltaF && !belowFloor && !this.resonanceHeld
+        && accepted[0] && accepted[1] && accepted[2];
+      const vc = warming ? classifyVowel(formantPatternResiduals(scaleInputs, scaleFit.deltaF),
+        { templates: this.vowelTemplates }) : null;
+      this.vowelId = rhotic ? 'ɝ' : vc?.vowel ?? null;
+      this.vowelPosterior = rhotic ? 1 : vc?.posterior ?? 0;
+      this.vowelDistance = Number.isFinite(vc?.distance) ? vc.distance : 0;
+      this.vowelAbstainReason = this.vowelId ? 'ok' : vc?.reason ?? this.resonanceSuppressReason;
       this.f2PositionRatio = 0;
       this.rhoticDetected = false;
       this.rhoRelative = 0;
@@ -3180,7 +3192,7 @@ export class VoiceAnalyzer {
         : 0;
     }
 
-    const aggWeight = Math.max(0, this.canonicalConfidence * this.canonicalSteadiness);
+    const aggWeight = this.resonanceHeld ? 0 : Math.max(0, this.canonicalConfidence * this.canonicalSteadiness);
     const aggSample = { weight: aggWeight, vowel: this.vowelId, index: this._v2FrameIndex };
     // The aggregator carries ABSOLUTE, always. Session statistics that survive a recalibration
     // have to be on the axis that does not move when the span does (§4).

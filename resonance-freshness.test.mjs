@@ -72,3 +72,22 @@ test('interruptions expire measurement history immediately and retain the profil
   assert.equal(a._validityHistory.length, 0);
   assert.equal(a.resonanceSuppressReason, 'interrupted');
 });
+
+for (const formants of [[480, 1500], [490, 1350, 1690, 3347]]) {
+  test(`a pitched sound without a fresh scale expires the prior vowel (${formants.length} poles)`, async () => {
+    const a = await makeAnalyzer();
+    speak(a, 1.08, 2);
+    const signal = synthVowel({ f0: 150, formants, seconds: 1.3, sampleRate });
+    for (let i = 0; i + frame <= signal.length; i += hop) {
+      a.audioCtx._currentChunk = signal.subarray(i, i + frame);
+      a.update(1 / 60);
+    }
+    assert.ok(a.resonanceVoiced);
+    assert.equal(a.resonanceControl, null);
+    assert.equal(a._scalePool.length, 0);
+    const second = speak(a, 0.94, 0.55);
+    const fresh = speak(await makeAnalyzer(), 0.94, 0.55);
+    assert.ok(second.length > 8);
+    assert.ok(second.every(x => Math.abs(x - fresh.at(-1)) < 0.04));
+  });
+}
