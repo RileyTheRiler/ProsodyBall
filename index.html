@@ -817,134 +817,6 @@
       }
     }
 
-    /* Session summary overlay */
-    .summary-overlay {
-      position: absolute;
-      inset: 0;
-      z-index: var(--z-summary);
-      display: none;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      background: rgba(10, 10, 18, 0.92);
-      backdrop-filter: blur(16px);
-      padding: 24px;
-      overflow-y: auto;
-    }
-
-    .summary-overlay.show {
-      display: flex;
-    }
-
-    .summary-note {
-      max-width: 400px;
-      width: 100%;
-      margin: 0 0 14px;
-      padding: 10px 14px;
-      border-radius: 10px;
-      background: rgba(255, 200, 87, 0.08);
-      border: 1px solid rgba(255, 200, 87, 0.25);
-      color: var(--text-primary, #eceaf4);
-      font-size: 0.88rem;
-      line-height: 1.45;
-      text-align: center;
-    }
-
-    .summary-note[hidden] {
-      display: none;
-    }
-
-    .summary-title {
-      font-size: 1.5rem;
-      font-weight: 800;
-      letter-spacing: 0.02em;
-      margin-bottom: 4px;
-      background: linear-gradient(135deg, #ff6b6b, #c084fc, #4d96ff);
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-      background-clip: text;
-    }
-
-    :root.colorblind .summary-title {
-      background: linear-gradient(135deg, #D55E00, #CC79A7, #56B4E9);
-      -webkit-background-clip: text;
-      background-clip: text;
-    }
-
-    .summary-duration {
-      font-family: 'Space Mono', monospace;
-      font-size: 0.95rem;
-      color: rgba(255, 255, 255, 0.4);
-      margin-bottom: 20px;
-    }
-
-    .summary-grid {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 10px;
-      max-width: 400px;
-      width: 100%;
-      margin-bottom: 20px;
-    }
-
-    .summary-stat {
-      background: rgba(255, 255, 255, 0.04);
-      border: 1px solid rgba(255, 255, 255, 0.06);
-      border-radius: 10px;
-      padding: 12px 14px;
-      text-align: center;
-    }
-
-    .summary-stat-value {
-      font-family: 'Space Mono', monospace;
-      font-size: 1.5rem;
-      font-weight: 700;
-      color: var(--text-primary);
-      line-height: 1.2;
-    }
-
-    .summary-stat-label {
-      font-size: 0.82rem;
-      color: var(--text-muted);
-      margin-top: 4px;
-      text-transform: uppercase;
-      letter-spacing: 0.06em;
-    }
-
-    .summary-stat.wide {
-      grid-column: 1 / -1;
-    }
-
-    .summary-prosody-bar {
-      width: 100%;
-      height: 32px;
-      border-radius: 6px;
-      overflow: hidden;
-      display: flex;
-      align-items: flex-end;
-      gap: 1px;
-      background: rgba(255, 255, 255, 0.03);
-      margin-top: 6px;
-    }
-
-    .summary-prosody-bar .bar-seg {
-      flex: 1;
-      border-radius: 2px 2px 0 0;
-      min-height: 2px;
-      transition: height 0.3s ease-out;
-    }
-
-    .summary-actions {
-      display: flex;
-      gap: 12px;
-      margin-top: 6px;
-    }
-
-    .summary-actions .btn {
-      min-width: 140px;
-      text-align: center;
-    }
-
     .game-area {
       flex: 1;
       position: relative;
@@ -1549,61 +1421,6 @@
 
 
 
-      /* --- SUMMARY OVERLAY: polished mobile results screen --- */
-      .summary-overlay {
-        padding: 24px 16px;
-        padding-bottom: max(24px, env(safe-area-inset-bottom, 0px));
-      }
-
-      .summary-title {
-        font-size: 1.4rem;
-        margin-bottom: 2px;
-      }
-
-      .summary-duration {
-        font-size: 0.88rem;
-        margin-bottom: 16px;
-      }
-
-      .summary-grid {
-        grid-template-columns: 1fr 1fr;
-        gap: 8px;
-        max-width: 100%;
-      }
-
-      .summary-stat {
-        padding: 12px 10px;
-        border-radius: 12px;
-      }
-
-      .summary-stat-value {
-        font-size: 1.25rem;
-      }
-
-      .summary-stat-label {
-        font-size: 0.78rem;
-        margin-top: 4px;
-      }
-
-      .summary-prosody-bar {
-        height: 28px;
-      }
-
-      .summary-actions {
-        width: 100%;
-        flex-direction: column;
-        gap: 10px;
-        margin-top: 8px;
-      }
-
-      .summary-actions .btn {
-        width: 100%;
-        min-width: 0;
-        min-height: 52px;
-        font-size: 1.05rem;
-        border-radius: 12px;
-      }
-
       /* --- CALIBRATION: mobile-friendly --- */
       .calibration-overlay {
         position: fixed;
@@ -1722,34 +1539,11 @@
     /* ====== SMALL PHONE STYLES (≤420px) ====== */
     @media (max-width: 420px) {
 
-      .summary-stat-value {
-        font-size: 1.05rem;
-      }
-
-      .summary-stat-label {
-        font-size: 0.72rem;
-      }
-
       /* Vib panel controls: slightly more compact */
       .vib-rule select,
       .vib-rule input[type="number"] {
         min-height: 40px;
       }
-
-      /* Style pills: wrap into 2 rows on tiny screens */
-
-      /* Range buttons: full width */
-
-      /* Summary: tighter */
-      .summary-title {
-        font-size: 1.2rem;
-      }
-
-      .summary-actions .btn {
-        min-height: 48px;
-        font-size: 1rem;
-      }
-
 
     }
 
@@ -1762,50 +1556,6 @@
         height: 100svh;
         min-height: -webkit-fill-available;
       }
-
-      /* Summary: landscape-optimized with horizontal layout */
-      .summary-overlay {
-        padding: 10px 16px;
-        padding-left: max(16px, env(safe-area-inset-left, 0px));
-        padding-right: max(16px, env(safe-area-inset-right, 0px));
-        flex-direction: column;
-      }
-
-      .summary-title {
-        font-size: 1.15rem;
-        margin-bottom: 2px;
-      }
-
-      .summary-duration {
-        margin-bottom: 8px;
-      }
-
-      .summary-grid {
-        grid-template-columns: repeat(4, 1fr);
-        gap: 6px;
-        max-width: 600px;
-      }
-
-      .summary-stat {
-        padding: 8px 6px;
-      }
-
-      .summary-stat-value {
-        font-size: 1rem;
-      }
-
-      .summary-actions {
-        flex-direction: row;
-        gap: 8px;
-        max-width: 400px;
-      }
-
-      .summary-actions .btn {
-        min-height: 40px;
-        font-size: 0.9rem;
-      }
-
-
 
       .vib-panel {
         position: fixed;
@@ -2978,6 +2728,7 @@
   </style>
   <link rel="stylesheet" href="practice.css">
   <link rel="stylesheet" href="meters.css">
+  <link rel="stylesheet" href="session-summary.css">
   <link rel="stylesheet" href="guided-practice.css">
   <link rel="stylesheet" href="recording-review.css">
 </head>
@@ -3016,7 +2767,7 @@
         <button class="btn btn-rec" id="recBtn" hidden tabindex="-1" aria-hidden="true"><span class="rec-dot"></span><span class="rec-label">Rec</span></button>
         <button class="btn btn-recordings" id="recordingsBtn" aria-label="Clips" aria-expanded="false" aria-controls="recordingsDrawer"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
             <path d="M4 6v12m5-15v18m5-15v12m5-8v4"/>
-          </svg><span class="clips-label">Clips</span><span class="badge" id="recBadge">0</span></button>
+          </svg><span class="clips-label">Clips </span><span aria-hidden="true" class="badge" id="recBadge">0</span></button>
       </div>
       <div class="hud-controls hud-secondary" role="group" aria-label="Practice and settings">
         <button class="btn" id="practiceBtn" aria-label="Guided phrase practice" title="Guided phrase practice" aria-expanded="false" aria-controls="practicePanel">
@@ -3430,23 +3181,25 @@
                so anything nested inside it is invisible and unclickable. -->
           <div class="perf-panel" id="perfPanel"></div>
 
-          <!-- Session summary overlay (shown on stop) -->
-          <div class="summary-overlay" id="summaryOverlay">
-            <div class="summary-title">Session Complete</div>
-            <div class="summary-duration" id="summaryDuration">0:00</div>
-            <div class="summary-grid" id="summaryGrid"></div>
-            <div class="summary-note" id="summaryNote" role="status" hidden></div>
-            <div class="summary-stat wide" id="summaryProsodyWrap"
-              style="max-width:400px;width:100%;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.06);border-radius:10px;padding:12px 14px">
-              <div class="summary-stat-label" style="margin-top:0;margin-bottom:6px">Prosody Score Over Time</div>
-              <div class="summary-prosody-bar" id="summaryProsodyBar"></div>
-            </div>
-            <div class="summary-actions">
-              <button class="btn" type="button" id="summaryReviewBtn" hidden>Review last take</button>
-              <button class="btn btn-start" id="summaryBackBtn">↩ Menu</button>
-              <button class="btn btn-start" id="summaryAgainBtn">🎙 Again</button>
-            </div>
+      <section class="summary-overlay" id="summaryOverlay" aria-labelledby="summaryTitle">
+        <div class="summary-card">
+          <h2 id="summaryTitle" tabindex="-1" aria-describedby="summaryDuration">Practice summary</h2>
+          <p id="summaryDuration"></p>
+          <dl id="summaryGrid"></dl>
+          <figure id="summaryDistribution" hidden>
+            <figcaption>Pitch distribution</figcaption>
+            <div id="summaryBars" aria-hidden="true"></div>
+            <div class="summary-axis"><span id="summaryLow"></span><span id="summaryHigh"></span></div>
+            <p id="summaryPeak"></p>
+          </figure>
+          <p id="summaryNote" role="status"></p>
+          <div class="summary-actions">
+            <button type="button" id="summaryReviewBtn" hidden>Review last take</button>
+            <button type="button" id="summaryBackBtn">Menu</button>
+            <button type="button" id="summaryAgainBtn">Practice again</button>
           </div>
+        </div>
+      </section>
 
       <div class="error-banner" id="errorBanner" role="alert"></div>
       <div id="statusLiveRegion" class="sr-only" aria-live="polite" aria-atomic="true"></div>

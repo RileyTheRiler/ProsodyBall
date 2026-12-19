@@ -84,7 +84,7 @@ test('summary and window weight identical frames equally and reset control on sp
   game._showSessionSummary();
   const mean = game._avgSummary('resonance').meanRes;
   assert.ok(Math.abs(mean - 0.82 / 1.1) < 1e-9);
-  assert.equal(grid.children[0].children[2].children[0].textContent, Math.round(mean * 100) + '%');
+  assert.equal(grid.children[0].children[2].children[1].textContent, Math.round(mean * 100) + '%');
   a.pitchConfidence = 0.2;
   game._accumulateMeasurement(1 / 60);
   a.pitchConfidence = 1;

@@ -1,3 +1,4 @@
+import { PitchDistribution, renderSummary } from './session-summary.js';
 import { sampleHistory, drawHistory, pitchAxis, sizeChart } from './meter-charts.js';
 import { approach, baseRadius, canvasScale, drawGround, drawOrb, drawSky, frameBall, groundHeight, makeSky } from './voice-scene.js';
 import { alertValue, measuredPitch, measuredResonance, LiveGuidance, roomCheckMessage } from './live-feedback.js';
@@ -3948,6 +3949,9 @@ export class VoxBallGame {
       duration: 0,
       pitchSum: 0,
       pitchCount: 0,
+      pitches: new PitchDistribution(),
+      spacingSum: 0,
+      spacingWeight: 0,
       pitchMin: Infinity,
       pitchMax: 0,
       // `resonanceSum` is CONTROL — the scale the ring showed, and the one the summary card
@@ -4762,7 +4766,7 @@ export class VoxBallGame {
     a.feedbackPaused = pause;
     document.getElementById('app')?.classList.toggle('listening-back', pause);
     if (pause) {
-      this._feedbackPausedAt = Date.now();
+      this._feedbackPausedAt = performance.now();
       this._resumeDAF = this.dafActive;
       if (this._resumeDAF) this.stopDAF();
       this._pausedSource = a.audioElement && !a.audioElement.paused ? a.audioElement : null;
@@ -4779,7 +4783,7 @@ export class VoxBallGame {
       this.checkVibrationAlerts(0);
       this._updateVibLiveUI?.();
     } else {
-      this.session.startTime += Math.max(0, Date.now() - this._feedbackPausedAt);
+      this.session.startTime += Math.max(0, performance.now() - this._feedbackPausedAt);
       if (this._resumeDAF && this.dafEnabled) this.startDAF();
       if (this._pausedSource && this._pausedSource === a.audioElement) {
         this._pausedSource.play().catch(() => this._notifyRecording('Couldn’t resume the audio file.'));
@@ -6140,11 +6144,15 @@ export class VoxBallGame {
       this._avgLastFrameId = -1;
 
       // Initialize session stats
-      this.session.startTime = Date.now();
-      this.session.startTimeId = this.session.startTime;
+      this.session.startTime = performance.now();
+      this.session.startTimeId = (this.session.startTimeId || 0) + 1;
       this.session.duration = 0;
       this.session.pitchSum = 0;
       this.session.pitchCount = 0;
+      this.session.pitches = new PitchDistribution();
+      this.session.spacingSum = this.session.spacingWeight = 0;
+      this.session.fromFile = !!result.audioElement;
+      this.session.spanChanged = false;
       this.session.pitchMin = Infinity;
       this.session.pitchMax = 0;
       this.session.resonanceSum = 0;
@@ -6160,8 +6168,8 @@ export class VoxBallGame {
       this.session.scrollAtStart = this.scrollX;
       // Phase 2 (§5): "Session statistics use speech mode; the ball keeps exercise mode."
       // The v2 aggregators are session-scoped, so a new session starts them over. They carry
-      // ABSOLUTE (§4) and are still not rendered; the summary card shows the plain mean of
-      // CONTROL above, which is the scale the ring showed.
+      // ABSOLUTE (§4). The card uses the confidence-weighted mean of CONTROL and
+      // physical spacing on the current range, matching the live resonance readout.
       this.analyzer.v2Aggregator.reset();
       this.analyzer.f2PositionAggregator.reset();
 
@@ -6264,13 +6272,15 @@ export class VoxBallGame {
       document.getElementById('recordingsDrawer')?.classList.remove('show');
       document.getElementById('recordingsBtn')?.setAttribute('aria-expanded', 'false');
 
-      // Show session summary if session was meaningful (> 3 seconds)
-      if (showSummary && this.session.duration > 3) {
+      document.getElementById('app').classList.remove('playing', 'listening-back');
+      setHudSettingsVisible(false);
+      // Even a short recording should have a direct path to review.
+      const savedTake = this.recordings.some(clip => clip.sessionId === this.session.startTimeId);
+      if (showSummary && (this.session.duration > 3 || savedTake)) {
         this._showSessionSummary();
       } else {
         welcomeOverlay.classList.remove('hidden');
-        document.getElementById('app').classList.remove('playing');
-        setHudSettingsVisible(false);
+        playBtn.focus({ preventScroll: true });
       }
     };
 
@@ -6346,9 +6356,11 @@ export class VoxBallGame {
       document.getElementById('recordingsBtn')?.setAttribute('aria-expanded', 'false');
       document.getElementById('dafPanel')?.classList.remove('show');
       document.getElementById('dafBtn')?.setAttribute('aria-expanded', 'false');
+      playBtn.focus({ preventScroll: true });
     });
     document.getElementById('summaryAgainBtn')?.addEventListener('click', () => {
-      document.getElementById('summaryOverlay').classList.remove('show');
+      // A cancelled or denied request should return to a usable menu.
+      document.getElementById('summaryBackBtn').click();
       startGame();
     });
 
@@ -6386,9 +6398,7 @@ export class VoxBallGame {
           return;
         }
         if (document.getElementById('summaryOverlay').classList.contains('show')) {
-          // From summary → start again
-          document.getElementById('summaryOverlay').classList.remove('show');
-          startGame();
+          document.getElementById('summaryAgainBtn').click();
         } else {
           startBtn.click();
         }
@@ -6412,10 +6422,7 @@ export class VoxBallGame {
         if (settingsPanel?.classList.contains('show')) toggleSettings(false);
         // If summary is showing, go to menu
         if (document.getElementById('summaryOverlay').classList.contains('show')) {
-          document.getElementById('summaryOverlay').classList.remove('show');
-          welcomeOverlay.classList.remove('hidden');
-      document.getElementById('app').classList.remove('playing');
-      setHudSettingsVisible(false);
+          document.getElementById('summaryBackBtn').click();
         }
       }
     });
@@ -7499,6 +7506,8 @@ export class VoxBallGame {
     if (sess.resonanceSpanId !== a.resonanceSpanId) {
       // Control values on either side of recalibration use different scales.
       sess.resonanceSum = sess.resonanceWeight = sess.resonanceCount = 0;
+      sess.spanChanged = true;
+      sess.spacingSum = sess.spacingWeight = sess.resonanceSuppressedCount = 0;
       sess.resonanceSpanId = a.resonanceSpanId;
       this._avgBuffers.resonance.length = 0;
       this._voiceMapPoints.length = 0;
@@ -7518,6 +7527,7 @@ export class VoxBallGame {
       sess.prosodySeconds += dt;
       sess.pitchSum += sessHz;
       sess.pitchCount++;
+      (sess.pitches ??= new PitchDistribution()).add(sessHz);
       if (sessHz < sess.pitchMin) sess.pitchMin = sessHz;
       if (sessHz > sess.pitchMax) sess.pitchMax = sessHz;
       // TWO ACCUMULATORS, AND THE SPLIT BETWEEN THEM IS §4 AND §6 PULLING IN DIFFERENT
@@ -7545,6 +7555,10 @@ export class VoxBallGame {
         sess.resonanceSum += sessControl.value * resonanceWeight;
         sess.resonanceWeight += resonanceWeight;
         sess.resonanceCount++;
+        if (Number.isFinite(a.formantScaleHz) && a.formantScaleHz > 0) {
+          sess.spacingSum = (sess.spacingSum ?? 0) + a.formantScaleHz * resonanceWeight;
+          sess.spacingWeight = (sess.spacingWeight ?? 0) + resonanceWeight;
+        }
         sess.resonanceScale = sessControl.scale;
         sess.resonanceSpanId = sessControl.spanId;
         sess.absoluteSum += sessAbsolute.value;
@@ -7630,7 +7644,7 @@ export class VoxBallGame {
 
     // ---- Session stats accumulation ----
     const sess = this.session;
-    sess.duration = (Date.now() - sess.startTime) / 1000;
+    sess.duration = Math.max(0, (now - sess.startTime) / 1000);
 
     // Update HUD timer
     const mins = Math.floor(sess.duration / 60);
@@ -8258,114 +8272,9 @@ export class VoxBallGame {
   // SESSION SUMMARY
   // ============================================================
   _showSessionSummary() {
-    const sess = this.session;
-    const overlay = document.getElementById('summaryOverlay');
-    const grid = document.getElementById('summaryGrid');
-    const bar = document.getElementById('summaryProsodyBar');
-    document.getElementById('summaryReviewBtn').hidden =
-      !this.recordings?.some(clip => clip.sessionId === sess.startTimeId);
-
-    // Format duration
-    const mins = Math.floor(sess.duration / 60);
-    const secs = Math.floor(sess.duration % 60);
-    document.getElementById('summaryDuration').textContent =
-      mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
-
-    // Build stats grid based on mode
-    const stats = [];
-
-    // Pitch stats (all modes)
-    if (sess.pitchCount > 0) {
-      const avgPitch = Math.round(sess.pitchSum / sess.pitchCount);
-      const minP = sess.pitchMin === Infinity ? 0 : Math.round(sess.pitchMin);
-      const maxP = Math.round(sess.pitchMax);
-      stats.push({ value: `${avgPitch} Hz`, label: 'Avg Pitch' });
-      stats.push({ value: `${minP}–${maxP}`, label: 'Pitch Range (Hz)' });
-    } else {
-      stats.push({ value: '—', label: 'Avg Pitch' });
-      stats.push({ value: '—', label: 'Pitch Range' });
-    }
-
-    // Resonance (all modes)
-    if (sess.resonanceWeight > 0) {
-      const avgRes = Math.round((sess.resonanceSum / sess.resonanceWeight) * 100);
-      stats.push({ value: `${avgRes}%`, label: 'Avg Resonance' });
-    } else {
-      stats.push({ value: '—', label: 'Avg Resonance' });
-    }
-
-    // Keep the full voiced duration independent of the bounded sparkline.
-    if (sess.prosodySeconds > 0) {
-      const avgProsody = Math.round((sess.prosodyIntegral / sess.prosodySeconds) * 100);
-      stats.push({ value: `${avgProsody}%`, label: 'Avg Prosody' });
-    } else {
-      stats.push({ value: '—', label: 'Avg Prosody' });
-    }
-
-    // Render stats grid (Security enhancement: safe DOM construction)
-    grid.textContent = '';
-    const gridFrag = document.createDocumentFragment();
-    for (const s of stats) {
-      const statDiv = document.createElement('div');
-      statDiv.className = 'summary-stat' + (s.wide ? ' wide' : '');
-      const valDiv = document.createElement('div');
-      valDiv.className = 'summary-stat-value';
-      valDiv.textContent = s.value;
-      const labelDiv = document.createElement('div');
-      labelDiv.className = 'summary-stat-label';
-      labelDiv.textContent = s.label;
-      statDiv.append(valDiv, labelDiv);
-      gridFrag.append(statDiv);
-    }
-    grid.append(gridFrag);
-
-    // A session in which no voice was heard gets a reason and a next step, not a card of dashes.
-    const note = document.getElementById('summaryNote');
-    if (note) {
-      const heardVoice = sess.pitchCount > 0;
-      note.hidden = heardVoice;
-      note.textContent = heardVoice ? '' : (sess.roomSpeechSuspected
-        ? 'No voice was picked up this session. The room check heard talking, so the noise floor may be set above your voice — run Settings ⚙ → Recalibrate in a quiet moment.'
-        : 'No voice was picked up this session. Check that the right microphone is selected in Settings ⚙, then try Settings ⚙ → Recalibrate in a quiet moment.');
-    }
-
-    // Render prosody sparkline
-    const history = sess.prosodyHistory;
-    if (history.length > 2) {
-      document.getElementById('summaryProsodyWrap').style.display = '';
-      const barFrag = document.createDocumentFragment();
-      const bar = document.getElementById('summaryProsodyBar');
-      bar.textContent = '';
-
-      // Downsample to ~60 bars max
-      const maxBars = 60;
-      const step = Math.max(1, Math.floor(history.length / maxBars));
-      const bars = [];
-      for (let i = 0; i < history.length; i += step) {
-        const slice = history.slice(i, i + step);
-        let sliceSum = 0;
-        for (let j = 0; j < slice.length; j++) {
-          sliceSum += slice[j];
-        }
-        const v = sliceSum / slice.length;
-        bars.push(v);
-      }
-      // ...
-      for (const v of bars) {
-        const h = Math.max(2, v * 30);
-        const hue = 220 + v * 80; // blue → purple as prosody increases
-        const seg = document.createElement('div');
-        seg.className = 'bar-seg';
-        seg.style.height = `${h}px`;
-        seg.style.backgroundColor = `hsl(${Math.round(hue)}, 60%, ${Math.round(45 + v * 20)}%)`;
-        barFrag.append(seg);
-      }
-      bar.append(barFrag);
-    } else {
-      document.getElementById('summaryProsodyWrap').style.display = 'none';
-    }
-
-    overlay.classList.add('show');
+    const hasClip = this.recordings?.some(clip => clip.sessionId === this.session.startTimeId);
+    document.getElementById('summaryAgainBtn').textContent = this.session.fromFile ? 'Start live practice' : 'Practice again';
+    renderSummary(this.session, hasClip);
   }
 
   // Split a passage into sentences, keeping terminal punctuation with each

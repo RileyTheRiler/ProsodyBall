@@ -538,6 +538,19 @@ async function checkSessionTransitions(browser) {
         && clip.goalMode === 'masculinization' && !game.practice.active && !game.isRecording;
     });
     if (!saved) throw new Error('Stop Ball failed to save a labeled Practice recording with measured pitch');
+    await p.waitForSelector('#summaryOverlay.show', { timeout: 3000 });
+    if (!await p.evaluate(() => !document.querySelector('#app.playing') &&
+      !document.getElementById('metersPanel').getClientRects().length && document.activeElement.id === 'summaryTitle' &&
+      !document.getElementById('summaryReviewBtn').hidden && document.getElementById('summaryGrid').textContent.includes('180 Hz')))
+      throw new Error('Summary lost its recording, focus or pitch, or retained live controls');
+    await p.evaluate(() => {
+      navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('Denied', 'NotAllowedError'); };
+    });
+    await p.click('#summaryAgainBtn');
+    await p.waitForFunction(() => !window.voxGame._isStarting && !window.voxGame.isRunning &&
+      document.querySelector('#errorBanner.show')?.textContent.includes('permission denied') &&
+      document.querySelector('#welcomeOverlay:not(.hidden)') && !document.querySelector('#summaryOverlay.show') &&
+      document.getElementById('reviewFileBtn').getClientRects().length > 0, { timeout: 5000 });
     await p.reload({ waitUntil: 'domcontentloaded' });
     const restored = await p.evaluate(() => window.voxGame.goalMode === 'masculinization' &&
       document.getElementById('goalModeSelect').value === 'masculinization' && !window.voxGame.recordings.length);

@@ -40,6 +40,22 @@ levels](https://pubmed.ncbi.nlm.nih.gov/17471742/) and [nasalization affects
 cepstral prominence](https://pmc.ncbi.nlm.nih.gov/articles/PMC6767134/).
 Neither establishes vocal effort or strain.
 
+## End a session
+
+Choose **End** to release the microphone. The summary shows median pitch
+and the middle 80% of readings from that session. A distribution of rounded
+pitch measurements includes the full session, so a brief high or low reading
+can appear at the edge of the chart without defining the typical range.
+The session clock skips review and playback. The pitched time counts only
+accepted measurements.
+
+The resonance percentage and spacing in Hz use the same confidence weights
+as the live meter. A change of range restarts these two averages and their
+coverage count. The app withholds the averages when fewer than eight fresh
+readings contributed or they cover less than 12% of pitched frames. Use
+**Review last take** to look at an individual clip with the separate
+recording analyzer.
+
 ## Explore the live charts
 
 Select a meter to enlarge it. **Charts** opens the other views and the
