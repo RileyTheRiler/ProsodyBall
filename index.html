@@ -4383,6 +4383,12 @@
       <button class="btn btn-close-settings" id="closeSettingsBtn">Close</button>
     </div>
 
+    <div id="liveStatus" tabindex="-1" role="group" aria-label="Live feedback">
+      <span id="liveSource">Mic</span>
+      <span id="liveMessage">Listening</span>
+      <button type="button" hidden id="resumeInput">Resume</button>
+      <span id="liveAlert" class="sr-only" role="status" aria-atomic="true"></span>
+    </div>
     <div class="teleprompter-stack" id="teleprompterStack" role="region" aria-label="Teleprompter">
       <div class="teleprompter-overlay" id="teleprompterOverlay"></div>
       <div class="teleprompter-hint" id="teleprompterHint"><span class="kbd-hint">Space</span> / <span class="kbd-hint">Tap</span> advance sentence</div>

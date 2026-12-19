@@ -1,3 +1,4 @@
+import { alertValue, measuredPitch, measuredResonance, LiveGuidance, roomCheckMessage } from './live-feedback.js';
 import { F3_FLOOR_HZ, hasRhoticBand, LpcEstimator, periodicEvidence, supportedFormantBand } from './formant-estimator.js';
 import { attachCapture, clippedWindow, captureSuffix } from './audio-capture.js';
 import { RecordingReview } from './recording-review.js';
@@ -481,6 +482,8 @@ export class VoiceAnalyzer {
     this.spectralWeight = 0.5; // 0=heavy, 1=light
     this.spectralTiltConfidence = 0;
     this.inputClipped = false;
+    this.lastAnalysisAt = null;
+    this.lastVoicedAt = -Infinity;
     this.roomContaminated = false;
 
     // Vocal weight (heaviness, 0=light .. 1=heavy) and vocal attack (onset hardness)
@@ -895,6 +898,8 @@ export class VoiceAnalyzer {
     this.spectralWeight = 0.5;
     this.spectralTiltConfidence = 0;
     this.inputClipped = false;
+    this.lastAnalysisAt = null;
+    this.lastVoicedAt = -Infinity;
     this.roomContaminated = false;
     this.weightSmoothed = 0.5;
     this.prevGatedRms = 0;
@@ -1447,6 +1452,7 @@ export class VoiceAnalyzer {
   _invalidateInput(reason) {
     this.pitchBeforeSpeechGate = this.confidenceBeforeSpeechGate = 0;
     this.lastPitch = this.pitchConfidence = this.frameConfidence = 0;
+    this.lastVoicedAt = -Infinity;
     this.isSpeechFrame = false;
     this.resonanceVoiced = false;
     this.metrics.energy = 0;
@@ -1458,6 +1464,7 @@ export class VoiceAnalyzer {
 
   _analyzeFrame(dt, now) {
     if (this.feedbackPaused) return;
+    this.lastAnalysisAt = performance.now();
     this.inputClipped = clippedWindow(this.timeDomainData);
     if (this.inputClipped) {
       if (this.captureStats) this.captureStats.clipped++;
@@ -1661,6 +1668,7 @@ export class VoiceAnalyzer {
     }
     this.lastPitch = pitch;
     if (pitch > 0) {
+      if (this.pitchConfidence > 0.35) this.lastVoicedAt = this.lastAnalysisAt;
       this.lastVoicedHz = pitch;
       this.pitchHistory.push(pitch);
       if (this.pitchHistory.length > this.pitchHistoryMax) this.pitchHistory.shift();
@@ -3970,16 +3978,7 @@ export class VoxBallGame {
     this.necklaceController = new NecklaceController({ onStatus: (s) => this._onNecklaceStatus(s) });
     this._skippedRoomKey = null;
     this._roomCalibration = null; // { key, snap }: the last measured room, per input
-    this.guidedStartTs = 0;
-    this.guidedDurationSec = 5;
-    this.guidedDismissed = false;
-    this.guidedCloseHitbox = null;
-    this.guidedPitchStable = 0;
-    this.guidedChecklist = {
-      roomReady: false,
-      voiceDetected: false,
-      pitchLocked: false,
-    };
+    this.liveGuidance = new LiveGuidance();
     // Reliability presentation (Layer B; see docs/DSP_CONTRACT.md): a render-side EMA of
     // the analyzer's snrConfidence drives ball vividness so the user can tell whether
     // they're changing their voice or just their room. Starts trusted so nothing flashes.
@@ -4139,6 +4138,7 @@ export class VoxBallGame {
 
   _applyMotionPreferences() {
     const lowMotion = this.userMotionPreference === 'low' || (this.userMotionPreference === 'auto' && this.reducedMotion);
+    this.lowMotion = lowMotion;
     this.baseParticleScale = lowMotion ? 0.15 : 1;
     this.particleScale = this.baseParticleScale * this.dynamicQualityScale;
     document.body.classList.toggle('low-motion', lowMotion);
@@ -4829,7 +4829,11 @@ export class VoxBallGame {
       this._avgCache = {};
       this._avgLastRefresh = -Infinity;
       this._resDisplayValue = null;
+      this._resPresence = 0;
       this.updateMeters();
+      this._updateLiveGuidance(performance.now(), true);
+      this.checkVibrationAlerts(0);
+      this._updateVibLiveUI?.();
     } else {
       this.session.startTime += Math.max(0, Date.now() - this._feedbackPausedAt);
       if (this._resumeDAF && this.dafEnabled) this.startDAF();
@@ -5931,27 +5935,16 @@ export class VoxBallGame {
       }
     };
 
-    // None of these block the session, so they read as status notes and time
-    // out on their own. The ones carrying a "next action" hang around longer.
-    const showCalibrationOutcome = (calResult) => {
-      if (!calResult) return;
-      // Recalibrate lives in the Settings panel (the gear), not the top bar: say where it is.
-      const RECAL = 'Settings ⚙ → Recalibrate';
-      if (calResult.outcome === 'completed' && this.analyzer?.noiseCalibrationSpeechSuspected) {
-        showError(`⚠ Calibration done, but the room check heard talking. If the ball barely reacts to your voice, run ${RECAL} in a quiet moment.`, { autoHideMs: 10000 });
-      } else if (calResult.outcome === 'completed') {
-        showError(`✅ Calibration complete. You can run it again anytime from ${RECAL}.`, { autoHideMs: 5000, tone: 'info' });
-      } else if (calResult.outcome === 'incomplete') {
-        showError(`⚠ Calibration didn't finish. You can continue, but tracking may be less accurate — run ${RECAL} when your room is quieter.`, { autoHideMs: 9000 });
-      } else if (calResult.outcome === 'cancelled') {
-        showError(`ℹ Calibration cancelled. Run ${RECAL} when you are ready.`, { autoHideMs: 8000, tone: 'info' });
-      } else if (calResult.outcome === 'partial') {
-        showError('ℹ Room calibrated; the voice check didn\'t hear a steady vowel. If the ball doesn\'t react to your voice, check the microphone in Settings ⚙.', { autoHideMs: 9000, tone: 'info' });
-      } else if (calResult.outcome === 'skipped') {
-        showError(`ℹ Calibration skipped. For steadier tracking, run ${RECAL}.`, { autoHideMs: 8000, tone: 'info' });
-      }
+    const showCalibrationOutcome = result => {
+      this.liveGuidance.note(roomCheckMessage(result, this.analyzer));
     };
-
+    document.getElementById('resumeInput').addEventListener('click', async () => {
+      const ctx = this.analyzer.audioCtx;
+      const resumed = await ensureAudioContextRunning(ctx);
+      if (ctx !== this.analyzer.audioCtx || !this.isRunning) return;
+      if (!resumed.ok) showError('Could not resume the input. End this session and restart when ready.');
+      else document.getElementById('liveStatus').focus({ preventScroll: true });
+    });
 
     // A permission prompt can outlive the session that requested the camera.
     let cameraStream = null;
@@ -6200,6 +6193,10 @@ export class VoxBallGame {
       clearError();
       if (diagPanel) diagPanel.textContent = 'Opening audio input…';
       this._lastCaptureSecond = -1;
+      this._lastGuidancePaint = -Infinity;
+      this.liveGuidance = new LiveGuidance();
+      this._lowTrustSecs = 0;
+      this.trustVividness = 1;
       // Check if we have an audio file OR microphone
       if (!selectedAudioFile && (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia)) {
         const errNode = document.createElement('div');
@@ -6363,10 +6360,10 @@ export class VoxBallGame {
       const roomKey = this._roomCalibrationKey();
       const restored = roomKey && this._roomCalibration?.key === roomKey &&
         this.analyzer.restoreRoomCalibration(this._roomCalibration.snap);
+      let calResult;
       if (!result.audioElement && !restored && !(roomKey && roomKey === this._skippedRoomKey)) {
-        const calResult = await runRoomCheck();
+        calResult = await runRoomCheck();
         this._skippedRoomKey = calResult.reason === 'user-skip' ? roomKey : null;
-        showCalibrationOutcome(calResult);
       }
 
       // If the wizard was skipped/timed out, don't leave the analyzer in the
@@ -6378,9 +6375,7 @@ export class VoxBallGame {
         this.analyzer.finalizeNoiseCalibration();
       }
 
-      if (this.analyzer.roomContaminated) {
-        showError('Noise interrupted the room check. Using a basic noise floor. Recalibrate in a quiet room.');
-      }
+      showCalibrationOutcome(calResult);
       this._voiceMapPoints.length = 0;
       this._voiceMapStats = null;
       this._voiceMapStatsAt = this._voiceMapLastPush = 0;
@@ -6397,15 +6392,6 @@ export class VoxBallGame {
       this.cameraZoom = 1.4;
       this.targetZoom = 1.4;
       this.prosodyScore = 0;
-      this.guidedStartTs = performance.now();
-      this.guidedDismissed = false;
-      this.guidedCloseHitbox = null;
-      this.guidedPitchStable = 0;
-      this.guidedChecklist = {
-        roomReady: !!this.analyzer.noiseSpectralProfile,
-        voiceDetected: false,
-        pitchLocked: false,
-      };
       this.particles = [];
       this.trailPoints = [];
       this.sparkles = [];
@@ -6469,7 +6455,7 @@ export class VoxBallGame {
       helpTooltip.classList.remove('show');
       vibPanel.classList.remove('show');
       recordingsDrawer.classList.remove('show');
-      startBtn.focus({ preventScroll: true });
+      document.getElementById('liveStatus').focus({ preventScroll: true });
       recBtn.classList.add('visible');
       this.isRunning = true;
       if (result.audioElement?.ended || audioTracks.some(track => track.readyState === 'ended')) {
@@ -7220,7 +7206,13 @@ export class VoxBallGame {
         for (const m of vibMetrics) {
           const opt = document.createElement('option');
           opt.value = m.value;
-          opt.textContent = m.label;
+          // Old tempo rules are retained for editing. No tempo estimator
+          // supplies evidence for an alert on the current analysis path.
+          if (m.value === 'tempo') {
+            if (rule.metric !== m.value) continue;
+            opt.disabled = true;
+            opt.textContent = 'Tempo (unavailable)';
+          } else opt.textContent = m.label;
           if (m.value === rule.metric) opt.selected = true;
           metricSelect.append(opt);
         }
@@ -7375,29 +7367,13 @@ export class VoxBallGame {
 
     // Lightweight live-value updater (called from game loop, no DOM rebuild)
     this._updateVibLiveUI = () => {
-      const m = this.analyzer.metrics;
-      const hz = this.analyzer.smoothPitchHz;
       for (const rule of this.vibration.rules) {
         // Update live value readout
         const valEl = vibRulesList.querySelector(`.vib-live-val[data-rule-id="${rule.id}"]`);
         if (valEl) {
-          let val;
-          switch (rule.metric) {
-            case 'pitch': val = Math.round(hz); break;
-            case 'resonance': val = this.analyzer.resonanceControl != null
-              ? Math.round(this.analyzer.resonanceControl * 100) : null; break;
-            case 'energy': val = Math.round(m.energy * 100); break;
-            case 'bounce': val = Math.round(m.bounce * 100); break;
-            case 'tempo': val = 0; break;
-            case 'vowel': val = Math.round(m.vowel * 100); break;
-            case 'articulation': val = Math.round(m.articulation * 100); break;
-            default: val = 0;
-          }
-          const isActive = m.energy > 0.05 && val != null;
-          valEl.textContent = isActive ? `${val}` : '—';
-          valEl.style.color = rule.tripped
-            ? 'rgba(255,160,60,0.8)'
-            : 'rgba(255,255,255,0.35)';
+          const val = this.calibrationWizard?.isWizardLoopActive ? null : alertValue(this.analyzer, rule.metric);
+          valEl.textContent = val == null ? '—' : String(Math.round(val));
+          valEl.style.color = rule.tripped ? '#ffc28a' : 'var(--soft)';
         }
         // Update tripped highlight on row (lightweight class toggle)
         const rowEl = vibRulesList.querySelector(`[data-rule-id="${rule.id}"]`);
@@ -7549,17 +7525,7 @@ export class VoxBallGame {
       }
       if (!this.analyzer.isCalibrated) this.analyzer.finalizeNoiseCalibration();
       if (this.analyzer.noiseSpectralProfile) this._skippedRoomKey = null;
-      this.guidedStartTs = performance.now();
-      this.guidedDismissed = false;
-      this.guidedCloseHitbox = null;
-      this.guidedPitchStable = 0;
-      this.guidedChecklist.roomReady = !!this.analyzer.noiseSpectralProfile;
-      this.guidedChecklist.voiceDetected = false;
-      this.guidedChecklist.pitchLocked = false;
       showCalibrationOutcome(calResult);
-      if (this.analyzer.roomContaminated) {
-        showError('Noise interrupted the room check. Using a basic noise floor. Recalibrate in a quiet room.');
-      }
       updateCalibrationReadiness();
     });
 
@@ -7597,18 +7563,6 @@ export class VoxBallGame {
         // at a different vocal target. §3.5's rule applies to a span change exactly as it does
         // to a version change: re-prompt, never silently reinterpret.
         this._suspendResonanceRulesForNewSpan(result.profile);
-      }
-    });
-
-    this.canvas.addEventListener('click', (e) => {
-      if (!this.isRunning || this.guidedDismissed || !this.guidedCloseHitbox) return;
-      const rect = this.canvas.getBoundingClientRect();
-      const x = e.clientX - rect.left;
-      const y = e.clientY - rect.top;
-      const hit = this.guidedCloseHitbox;
-      if (x >= hit.x && x <= hit.x + hit.w && y >= hit.y && y <= hit.y + hit.h) {
-        this.guidedDismissed = true;
-        this.guidedCloseHitbox = null;
       }
     });
 
@@ -7718,7 +7672,7 @@ export class VoxBallGame {
   // a resonance value, it only decides how much of the ring is a reading.
   _updateResonanceDisplay(dt) {
     const a = this.analyzer;
-    const present = !!(a && a.resonancePresent && a.resonanceControl != null);
+    const present = measuredResonance(a) != null && !this.calibrationWizard?.isWizardLoopActive;
     const step = Math.max(0, Math.min(0.25, dt));   // a long stall must not jump the ramp
     if (present) {
       this._resDisplayValue = a.resonanceControl;
@@ -7867,9 +7821,10 @@ export class VoxBallGame {
     const currentWeight = this.analyzer ? this.analyzer.weightSmoothed : 0.5;
     this.bulbController?.update(this.ballHue, this.ballSat, this.ballLit, currentResonance, dt, currentWeight);
     this.updateMeters();
+    this._updateLiveGuidance(now);
     this._updateExpandedMetrics();
     this.renderTeleprompter(dt);
-    if (!this.calibrationWizard?.isWizardLoopActive && !this.analyzer.inputClipped) this.checkVibrationAlerts(dt);
+    this.checkVibrationAlerts(dt);
     this.perfMonitor.render(`Particles: ${this.particles.length} · Trail: ${this.trailPoints.length}`);
 
     // ---- Session stats accumulation ----
@@ -7887,123 +7842,6 @@ export class VoxBallGame {
       const stats = this.analyzer.captureStats;
       if (health && stats) health.textContent =
         `Windows measured ${stats.frames} · Dropped ${stats.dropped} · Clipped ${stats.clipped} · Interruptions ${stats.interruptions}`;
-    }
-
-    // Show calibration notice during noise floor measurement
-    if (!this.analyzer.isCalibrated && this.analyzer.isActive) {
-      const ctx = this.ctx;
-      const progress = Math.min(1, this.analyzer.noiseCalibrationTimer / this.analyzer.noiseCalibrationDuration);
-      ctx.save();
-      ctx.fillStyle = 'rgba(10,10,18,0.6)';
-      ctx.fillRect(0, 0, this.width, this.height);
-      ctx.fillStyle = '#e8e6f0';
-      ctx.font = '600 16px "Outfit", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('🎙 Calibrating to room noise...', this.width / 2, this.height / 2 - 12);
-      ctx.font = '400 13px "Outfit", sans-serif';
-      ctx.fillStyle = 'rgba(255,255,255,0.5)';
-      ctx.fillText('Stay quiet for a moment', this.width / 2, this.height / 2 + 14);
-      // Progress bar
-      const barW = 160, barH = 4;
-      const barX = (this.width - barW) / 2;
-      const barY = this.height / 2 + 34;
-      ctx.fillStyle = 'rgba(255,255,255,0.1)';
-      ctx.fillRect(barX, barY, barW, barH);
-      ctx.fillStyle = this.colorblindMode ? '#56B4E9' : '#4d96ff';
-      ctx.fillRect(barX, barY, barW * progress, barH);
-      ctx.restore();
-    }
-
-    // Guided onboarding overlay for first 30 seconds
-    const guidedElapsed = (performance.now() - this.guidedStartTs) / 1000;
-    if (this.isRunning && this.guidedStartTs > 0 && !this.guidedDismissed && guidedElapsed < this.guidedDurationSec) {
-      const hasVoice = this.analyzer.metrics.energy > 0.05 || this.analyzer.currentPitch > 0;
-      this.guidedChecklist.voiceDetected = this.guidedChecklist.voiceDetected || hasVoice;
-      if (this.analyzer.pitchConfidence > 0.65 && this.analyzer.currentPitch > 0) {
-        this.guidedPitchStable += dt;
-      } else {
-        this.guidedPitchStable = Math.max(0, this.guidedPitchStable - dt * 0.5);
-      }
-      if (this.guidedPitchStable > 0.8) this.guidedChecklist.pitchLocked = true;
-      this.guidedChecklist.roomReady = this.analyzer.isCalibrated && !!this.analyzer.noiseSpectralProfile;
-
-      const ctx = this.ctx;
-      const secsLeft = Math.max(0, Math.ceil(this.guidedDurationSec - guidedElapsed));
-      const rows = [
-        ['Room calibrated', 'Room', this.guidedChecklist.roomReady],
-        ['Voice detected', 'Voice', this.guidedChecklist.voiceDetected],
-        ['Pitch lock stable', 'Pitch lock', this.guidedChecklist.pitchLocked],
-      ];
-      const allDone = rows.every((row) => row[2]);
-      // A short canvas (a phone held sideways: ~240 px of game area) gets a one-line strip
-      // at the top instead of the 120 px card, which covered half the view and the ball.
-      const compact = this.height < 320;
-      const x = 16;
-      const y = compact ? 8 : 68;
-      const w = Math.min(compact ? 420 : 360, this.width - 32);
-      const h = compact ? 32 : 120;
-      const left = Math.max(8, Math.min(x, this.width - w - 8));
-      ctx.save();
-      ctx.fillStyle = 'rgba(9, 12, 22, 0.72)';
-      ctx.strokeStyle = 'rgba(255,255,255,0.14)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.roundRect(left, y, w, h, 10);
-      ctx.fill();
-      ctx.stroke();
-
-      const closeSize = 18;
-      const closeX = left + w - closeSize - 8;
-      const closeY = y + (compact ? (h - closeSize) / 2 : 8);
-      // The drawn box stays 18 px; the tap target around it is 34 px (WCAG 2.5.8 asks 24).
-      const pad = 8;
-      this.guidedCloseHitbox = { x: closeX - pad, y: closeY - pad, w: closeSize + pad * 2, h: closeSize + pad * 2 };
-
-      ctx.fillStyle = 'rgba(255,255,255,0.14)';
-      ctx.beginPath();
-      ctx.roundRect(closeX, closeY, closeSize, closeSize, 6);
-      ctx.fill();
-      ctx.fillStyle = 'rgba(255,255,255,0.9)';
-      ctx.font = '600 12px "Outfit", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('✕', closeX + closeSize * 0.5, closeY + 13);
-
-      ctx.textAlign = 'left';
-      if (compact) {
-        ctx.font = '600 12px "Outfit", sans-serif';
-        ctx.fillStyle = '#e8e6f0';
-        const head = `Setup · ${secsLeft}s`;
-        ctx.fillText(head, left + 12, y + 20);
-        let cx = left + 12 + ctx.measureText(head).width + 12;
-        ctx.font = '500 12px "Outfit", sans-serif';
-        if (allDone) {
-          ctx.fillStyle = this.colorblindMode ? '#56B4E9' : '#4d96ff';
-          ctx.fillText('Great! You are fully tracked.', cx, y + 20);
-        } else {
-          for (const [, short, done] of rows) {
-            const label = `${done ? '✅' : '⬜'} ${short}`;
-            ctx.fillStyle = done ? '#6bcb77' : 'rgba(255,255,255,0.55)';
-            ctx.fillText(label, cx, y + 20);
-            cx += ctx.measureText(label).width + 10;
-          }
-        }
-      } else {
-        ctx.fillStyle = '#e8e6f0';
-        ctx.font = '600 14px "Outfit", sans-serif';
-        ctx.fillText(`Quick setup guide · ${secsLeft}s`, left + 12, y + 22);
-        ctx.font = '500 12px "Outfit", sans-serif';
-        rows.forEach(([label, , done], i) => {
-          ctx.fillStyle = done ? '#6bcb77' : 'rgba(255,255,255,0.55)';
-          ctx.fillText(`${done ? '✅' : '⬜'} ${label}`, left + 14, y + 48 + i * 22);
-        });
-        if (allDone) {
-          ctx.fillStyle = this.colorblindMode ? '#56B4E9' : '#4d96ff';
-          ctx.fillText('Great! You are fully tracked.', left + 14, y + 112);
-        }
-      }
-      ctx.restore();
-    } else {
-      this.guidedCloseHitbox = null;
     }
 
     // Vibration alert flash overlay
@@ -8672,29 +8510,6 @@ export class VoxBallGame {
     ctx.restore();
     ctx.restore();
 
-    // --- Calm reliability nudge (the non-color channel) ---
-    // After SNR has sat in the red tier for a moment, say it plainly so a noisy room isn't
-    // mistaken for a voice change. Calm amber (never alarm red), fades in, auto-hides as
-    // trust recovers. Pairs with the ball's desaturation so the cue isn't colour-only.
-    if (this._lowTrustSecs > 1.5) {
-      ctx.save();
-      ctx.globalAlpha = Math.min(1, (this._lowTrustSecs - 1.5) / 0.8) * 0.92;
-      ctx.font = '600 13px "Outfit", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.shadowColor = 'rgba(0,0,0,0.85)';
-      ctx.shadowBlur = 6;
-      ctx.fillStyle = this.colorblindMode ? '#ffd166' : '#ffb86b';
-      // With DAF on, the most likely "noise" is the app's own playback leaking
-      // out of the speakers and back into the mic — that loop also drags the
-      // adaptive noise floor up. Name that cause first; it's the fixable one.
-      ctx.fillText(
-        this.dafActive
-          ? 'Room’s a bit noisy — if DAF is on speakers, headphones will fix this'
-          : 'Room’s a bit noisy — readings may drift (try a closer mic)',
-        w / 2, 34);
-      ctx.restore();
-    }
-
     // Sparkles
     for (const s of this.sparkles) {
       const alpha = s.life / s.maxLife;
@@ -8770,7 +8585,7 @@ export class VoxBallGame {
     // Decay flash alpha always (even when disabled, to fade out)
     vib.flashAlpha = Math.max(0, vib.flashAlpha - dt * 3);
 
-    if (!vib.enabled || vib.rules.length === 0) return;
+    if (vib.rules.length === 0) return;
 
     vib.globalCooldown = Math.max(0, vib.globalCooldown - dt);
 
@@ -8781,12 +8596,8 @@ export class VoxBallGame {
       }
     }
 
-    const m = this.analyzer.metrics;
-    const hz = this.analyzer.smoothPitchHz;
-    const isSpeaking = m.energy > 0.05;
-    let anyTrippedNow = false;
     let needsRender = false;
-    let trippedLabel = '';
+    const now = performance.now();
 
     for (const rule of vib.rules) {
       // §3.5: "no hardware threshold fires against a value from a different version." One
@@ -8794,32 +8605,17 @@ export class VoxBallGame {
       // resonance rule stored before the split carries no metric version, is read as v1, and
       // CANNOT FIRE until the user has looked at the number on the new scale and confirmed it.
       // Its threshold is preserved exactly as they typed it; nothing is rescaled or guessed.
-      if (!ruleMayFire(rule)) {
+      if (!vib.enabled || !ruleMayFire(rule)) {
         if (rule.tripped) { rule.tripped = false; needsRender = true; }
         continue;
       }
 
       rule.cooldownTimer = Math.max(0, rule.cooldownTimer - dt);
 
-      let currentVal;
-      switch (rule.metric) {
-        case 'pitch': currentVal = hz; break;
-        // §7 question 3, answered: THE HAPTIC THRESHOLD IS ON CONTROL. See the note above
-        // checkVibrationAlerts. A suppressed frame has no value, so no rule can trip on it —
-        // `currentVal` stays null and the comparison below is skipped rather than being fed a 0
-        // that would fire every "below" rule the moment the room got noisy.
-        case 'resonance': currentVal = !this.analyzer.resonanceHeld && this.analyzer.resonanceControl != null
-          ? this.analyzer.resonanceControl * 100 : null; break;
-        case 'energy': currentVal = m.energy * 100; break;
-        case 'bounce': currentVal = m.bounce * 100; break;
-        case 'tempo': currentVal = 0; break;
-        case 'vowel': currentVal = m.vowel * 100; break;
-        case 'articulation': currentVal = m.articulation * 100; break;
-        default: currentVal = 0;
-      }
-
+      const currentVal = this.calibrationWizard?.isWizardLoopActive
+        ? null : alertValue(this.analyzer, rule.metric, now);
       let conditionMet = false;
-      if (isSpeaking && currentVal != null) {
+      if (currentVal != null) {
         conditionMet = rule.direction === 'below'
           ? currentVal < rule.threshold
           : currentVal > rule.threshold;
@@ -8830,12 +8626,11 @@ export class VoxBallGame {
       if (wasTripped !== conditionMet) needsRender = true;
 
       if (conditionMet) {
-        anyTrippedNow = true;
         const metricLabels = {
           pitch: 'Pitch', resonance: 'Resonance', energy: 'Energy',
           bounce: 'Pitch Var.', tempo: 'Tempo', vowel: 'Vowels', articulation: 'Articulation'
         };
-        trippedLabel = metricLabels[rule.metric] || rule.metric;
+        const trippedLabel = metricLabels[rule.metric] || rule.metric;
 
         if (rule.cooldownTimer <= 0 && vib.globalCooldown <= 0) {
           this._triggerVibration(trippedLabel);
@@ -8869,7 +8664,7 @@ export class VoxBallGame {
     }
 
     // Screen shake (skip if reduced motion)
-    if (this._gameArea && !this.reducedMotion) {
+    if (this._gameArea && !this.lowMotion) {
       this._gameArea.classList.remove('vib-shake');
       void this._gameArea.offsetWidth;
       this._gameArea.classList.add('vib-shake');
@@ -9056,6 +8851,29 @@ export class VoxBallGame {
     overlay.append(frag);
   }
 
+  _updateLiveGuidance(now, force = false) {
+    if (!force && now - this._lastGuidancePaint < 90) return;
+    this._lastGuidancePaint = now;
+    const status = this._statusEls ??= {
+      strip: document.getElementById('liveStatus'),
+      source: document.getElementById('liveSource'),
+      message: document.getElementById('liveMessage'),
+      resume: document.getElementById('resumeInput'),
+      alert: document.getElementById('liveAlert'),
+    };
+    const { source, state, text, resume } = this.liveGuidance.read(this.analyzer, {
+      now, lowTrust: this._lowTrustSecs > 1.5, delay: this.dafActive,
+    });
+    if (status.strip.dataset.state !== state) status.strip.dataset.state = state;
+    if (status.source.textContent !== source) status.source.textContent = source;
+    if (status.resume.hidden === !!resume) status.resume.hidden = !resume;
+    if (status.message.textContent !== text) {
+      status.message.textContent = text;
+      // Keep the ordinary voice/silence cycle out of screen reader speech.
+      status.alert.textContent = ['warning', 'paused', 'note'].includes(state) ? text : '';
+    }
+  }
+
   updateMeters() {
     this._triggerMetricHighlight('articulation', 0.72);
 
@@ -9085,9 +8903,9 @@ export class VoxBallGame {
     // Pitch meter — position-based indicator (not fill width). The bar tracks the live pitch;
     // the numeric readout shows a windowed average (formatted per the Pitch display mode).
     // Map 80-300 Hz to 0-100% position on the gradient bar
-    const hz = this.analyzer.smoothPitchHz;
-    const pitchPos = pitchHzToPosition(hz, 80, 300);
-    els.pitch.style.left = (pitchPos * 100) + '%';
+    const hz = this.calibrationWizard?.isWizardLoopActive ? null : measuredPitch(this.analyzer);
+    els.pitch.style.opacity = hz == null ? '0' : '1';
+    if (hz != null) els.pitch.style.left = (pitchHzToPosition(hz, 80, 300) * 100) + '%';
     els.valPitch.textContent = this._pitchReadout();
 
     // Resonance meter — position-based indicator like pitch; numeric readout = windowed average.
@@ -9096,7 +8914,7 @@ export class VoxBallGame {
     // still sitting at 62% is a position claim, and there is no position to claim.
     const resPos = this._resDisplayValue != null ? this._resDisplayValue : 0.5;
     els.resonance.style.left = (resPos * 100) + '%';
-    els.resonance.style.opacity = String(this._resPresence);
+    els.resonance.style.opacity = hz != null && measuredResonance(this.analyzer) != null ? '1' : '0';
     els.valResonance.textContent = this._resonanceReadout();
 
     for (const [k, el] of Object.entries(els.highlight)) {
@@ -9299,9 +9117,10 @@ export class VoxBallGame {
   // numbers read calmly even though samples arrive at 60fps.
   _avgSummary(metric) {
     const t = performance.now() / 1000;
+    if (this.analyzer.feedbackPaused || this.analyzer.inputClipped || this.calibrationWizard?.isWizardLoopActive) return null;
     if (this._avgWindowSecs <= 0) {
       // Gaps and clipping invalidate the analyzer without emitting another measurement.
-      if (!this.isRunning || !this.analyzer.isSpeechFrame || this.calibrationWizard?.isWizardLoopActive) return null;
+      if (!this.isRunning || !this.analyzer.isSpeechFrame) return null;
       const last = this._avgBuffers[metric].at(-1);
       if (!last || last.frame !== this._avgFrame || t - last.t > 0.1) return null;
       if (this._avgLastFrameId !== this._avgFrame) {

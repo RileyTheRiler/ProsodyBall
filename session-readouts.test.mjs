@@ -97,3 +97,44 @@ test('summary and window weight identical frames equally and reset control on sp
   assert.equal(game._avgSummary('resonance'), null);
   assert.equal(game.session.absoluteCount, 10);
 });
+
+test('alerts use measured pitch even at adapted zero energy, then clear immediately on gaps', () => {
+  const game = session();
+  const buzzes = [];
+  game._triggerVibration = metric => buzzes.push(metric);
+  const rule = { metric: 'pitch', direction: 'above', threshold: 170, enabled: true, cooldownTimer: 0 };
+  game.vibration = { enabled: true, flashAlpha: 0, globalCooldown: 0, rules: [rule] };
+  game.analyzer.metrics.energy = 0;
+  game.analyzer.smoothPitchHz = 120;
+  game.checkVibrationAlerts(1);
+  assert.equal(rule.tripped, true);
+  game.analyzer.metrics.energy = 0.8;
+  game.analyzer.inputClipped = true;
+  game.checkVibrationAlerts(1);
+  assert.equal(rule.tripped, false);
+  game.analyzer.inputClipped = false;
+  game.analyzer.smoothPitchHz = 200;
+  game.analyzer.lastPitch = 0;
+  game.checkVibrationAlerts(1);
+  game.analyzer.lastPitch = 190;
+  game.analyzer.feedbackPaused = true;
+  game.checkVibrationAlerts(1);
+  game.analyzer.feedbackPaused = false;
+  game.calibrationWizard = { isWizardLoopActive: true };
+  game.checkVibrationAlerts(1);
+  assert.deepEqual(buzzes, ['Pitch']);
+  assert.equal(rule.tripped, false);
+});
+
+test('the resonance ring fades during gaps rather than renewing a held reading', () => {
+  const game = session();
+  game._resPresence = 0;
+  game._updateResonanceDisplay(0.1);
+  assert.equal(game._resDisplayValue, 0.8);
+  const present = game._resPresence;
+  game.analyzer.resonanceHeld = true;
+  game._updateResonanceDisplay(0.05);
+  assert.ok(game._resPresence < present);
+  for (let i = 0; i < 12; i++) game._updateResonanceDisplay(0.1);
+  assert.equal(game._resDisplayValue, null);
+});

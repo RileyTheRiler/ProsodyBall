@@ -553,3 +553,36 @@ button, a, summary, input, select, textarea { -webkit-tap-highlight-color: trans
 @media (min-width: 540px) and (max-width: 619px) and (max-height: 490px) {
   #app.playing .hud .stop-mark, #app.playing .hud #toolsBtn svg { display: none; }
 }
+
+/* Keep guidance outside the pitch field, including on short screens. */
+#app:not(.playing) :is(#liveStatus, #teleprompterStack, #zoomControls),
+#app:has(#summaryOverlay.show) :is(#liveStatus, #teleprompterStack, #zoomControls) { display: none; }
+#app #liveStatus {
+  display: flex;
+  flex: none;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+  padding: 5px max(10px, var(--safe-r)) 5px max(10px, var(--safe-l));
+  min-height: 36px;
+  font-size: 15px;
+  line-height: 1.3;
+  background: #111529;
+  color: var(--soft);
+}
+#app #liveStatus:focus-visible { outline: none; }
+#liveSource { display: flex; align-items: center; gap: 7px; font-weight: 600; color: var(--lilac); }
+#liveSource::before { content: ""; width: 8px; height: 8px; background: currentColor; border-radius: 50%; }
+#liveStatus[data-state="voice"] #liveSource, #liveStatus[data-state="pitch"] #liveSource { color: var(--mint); }
+#liveStatus[data-state="warning"] :is(#liveSource, #liveMessage) { color: #ffca9f; }
+#liveStatus[data-state="paused"] #liveSource { color: var(--subtle); }
+#liveStatus[data-state="paused"] #liveSource::before { border-radius: 1px; }
+#liveMessage { border-left: 1px solid #454a64; padding-left: 10px; }
+#resumeInput { color: var(--bg-deep); background: var(--mint); border: 0; border-radius: 10px; font: inherit; min-height: 44px; padding: 8px 16px; }
+@media (max-height: 460px), (max-width: 420px) {
+  #app #liveStatus { min-height: 30px; font-size: 14px; }
+}
+@media (max-width: 359px) {
+  #app #liveStatus { font-size: 13px; gap: 7px; }
+  #liveMessage { padding-left: 7px; }
+}

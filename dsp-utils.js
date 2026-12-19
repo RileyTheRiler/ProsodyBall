@@ -52,7 +52,7 @@ export function correctOctaveError(cmnd, bestTau, { maxPeriod, relaxedThreshold 
 
 export async function ensureAudioContextRunning(ctx) {
   if (!ctx) return { ok: false };
-  if (ctx.state === 'suspended') {
+  if (ctx.state === 'suspended' || ctx.state === 'interrupted') {
     try {
       await ctx.resume();
     } catch (e) {
