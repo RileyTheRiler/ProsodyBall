@@ -14,11 +14,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      # Lint, generated constants, unit tests and the two fixture pipelines. `npm run test:all`
-      # is still the single command that runs everything (this plus resonance-corpus below); it
-      # is split here because the corpus jobs drive the real analyzer over synthesized corpora
-      # and take minutes rather than seconds, and a unit job that grows every phase stops being
-      # the fast signal it exists to be.
+      # Keep the fast checks independent of the two slower audio jobs.
+      # npm run test:all runs these three jobs in order locally.
       - run: npm run test:core
 
   resonance-corpus:
@@ -31,6 +28,19 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run test:resonance-corpus
+
+  practice-audio:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # Generated audio only. Check gaps, accuracy and false readings
+      # during pauses. Timings are informational on shared runners.
+      - run: npm run test:practice
 
   browser-smoke-matrix:
     runs-on: ubuntu-latest
