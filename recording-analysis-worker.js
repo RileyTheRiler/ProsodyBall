@@ -7,7 +7,8 @@ self.onmessage = async ({ data: { samples, settings } }) => {
       const next = Math.floor(ratio * 100);
       if (next > percent) self.postMessage({ percent: (percent = next) });
     });
-    self.postMessage({ review }, [review.pitchTrack.buffer, review.spacingTrack.buffer]);
+    const tracks = [review.pitchTrack, review.spacingTrack, ...Object.values(review.evidence)];
+    self.postMessage({ review }, tracks.map(track => track.buffer));
   } catch {
     self.postMessage({ error: 'analysis' });
   }

@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'prosodyball-shell-';
-const CACHE_NAME = `${CACHE_PREFIX}v28`;
+const CACHE_NAME = `${CACHE_PREFIX}v29`;
 const APP_SHELL = [
   './',
   './index.html',

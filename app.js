@@ -43,6 +43,7 @@ import {
   RECORDING_LIMITS,
   RecordingAttempt,
   RecordingObjectUrlPool,
+  monoWav,
   recordingCapacity,
   retainedAudioBytes,
   retainedMetricSamples,
@@ -4602,39 +4603,14 @@ export class VoxBallGame {
   }
 
   _encodeWAV(chunks, sampleRate) {
-    // PCM 16-bit mono WAV
-    const numChannels = 1;
-    const bitsPerSample = 16;
-    const byteRate = sampleRate * numChannels * bitsPerSample / 8;
-    const blockAlign = numChannels * bitsPerSample / 8;
     let sampleCount = 0;
     for (const chunk of chunks) sampleCount += chunk.length;
-    const dataLength = sampleCount * blockAlign;
-    const buffer = new ArrayBuffer(44 + dataLength);
+    const buffer = new ArrayBuffer(sampleCount * 2);
     const view = new DataView(buffer);
-
-    // RIFF header
-    this._writeString(view, 0, 'RIFF');
-    view.setUint32(4, 36 + dataLength, true);
-    this._writeString(view, 8, 'WAVE');
-
-    // fmt chunk
-    this._writeString(view, 12, 'fmt ');
-    view.setUint32(16, 16, true);           // chunk size
-    view.setUint16(20, 1, true);            // PCM format
-    view.setUint16(22, numChannels, true);
-    view.setUint32(24, sampleRate, true);
-    view.setUint32(28, byteRate, true);
-    view.setUint16(32, blockAlign, true);
-    view.setUint16(34, bitsPerSample, true);
-
-    // data chunk
-    this._writeString(view, 36, 'data');
-    view.setUint32(40, dataLength, true);
 
     // Copy the already-quantized frames directly. Keeping Int16 during capture halves
     // fallback retention and avoids a full merged Float32 allocation at stop.
-    let p = 44;
+    let p = 0;
     for (const chunk of chunks) {
       for (let i = 0; i < chunk.length; i++) {
         view.setInt16(p, chunk[i], true);
@@ -4642,13 +4618,7 @@ export class VoxBallGame {
       }
     }
 
-    return new Blob([buffer], { type: 'audio/wav' });
-  }
-
-  _writeString(view, offset, str) {
-    for (let i = 0; i < str.length; i++) {
-      view.setUint8(offset + i, str.charCodeAt(i));
-    }
+    return monoWav(buffer, sampleRate);
   }
 
   // Playback through speakers can generate a very convincing second

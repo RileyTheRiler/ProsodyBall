@@ -38,6 +38,9 @@ function quietSpectrum(samples, frames, spectrum) {
   const powers = [];
   for (let i = 0; i < frames; i += 3) {
     const start = i * HOP;
+    // An overloaded passage must not raise the reference level and
+    // reclassify the rest of the recording as room sound.
+    if (clippedWindow(samples.subarray(start, start + FRAME))) continue;
     let power = 0;
     for (let j = start; j < start + FRAME; j++) power += samples[j] ** 2;
     if (Number.isFinite(power) && power > 1e-10) powers.push({ power, start });
@@ -45,8 +48,13 @@ function quietSpectrum(samples, frames, spectrum) {
   if (powers.length < 15) return null;
   powers.sort((a, b) => a.power - b.power);
   const floor = powers[Math.floor(0.85 * powers.length)].power * 0.04; // ~14 dB separation
+  // A softer vowel or a distant second speaker may fill the quietest
+  // part of a recording. Reject a pitched candidate before averaging,
+  // using the same time alignment and voice floor as the track below.
+  const yin = {};
   const quiet = powers.slice(0, Math.min(40, Math.ceil(0.15 * powers.length)))
-    .filter(frame => frame.power < floor);
+    .filter(({ power, start }) => power < floor &&
+      !framePitch(samples.subarray(start, start + FRAME), yin).hz);
   if (quiet.length < 3) return null;
   const noise = new Float64Array(FRAME / 2);
   for (const { start } of quiet) {
@@ -55,6 +63,13 @@ function quietSpectrum(samples, frames, spectrum) {
   }
   for (let i = 0; i < noise.length; i++) noise[i] = Math.sqrt(noise[i] / quiet.length);
   return noise;
+}
+
+function framePitch(frame, workspace) {
+  // YIN uses the newest part of its input. Center it on the vowel LPC sees.
+  return estimatePitchYin(frame.subarray(0, FRAME / 2 + Math.round(0.016 * REVIEW_SAMPLE_RATE)), {
+    sampleRate: REVIEW_SAMPLE_RATE, workspace, minRms: 0.0003,
+  });
 }
 
 // A moving F0 spreads energy between bins. A band clearly above the
@@ -165,12 +180,13 @@ function supportedNeighbor(series, i, tolerance) {
   return close(series[i], series[i - 1], tolerance) || close(series[i], series[i + 1], tolerance);
 }
 
-function summarize(pitches, scales, hasF4, clipped, duration, ceilingHz, span) {
-  let withF4 = 0;
+function summarize({ pitches, scales, hasF4, overloaded }, duration, ceilingHz, span) {
+  let withF4 = 0, clipped = 0;
   const hz = [], delta = [], pairedPitch = [];
   const pitchTrack = new Float32Array(pitches.length);
   const spacingTrack = new Float32Array(pitches.length);
   for (let i = 0; i < pitches.length; i++) {
+    clipped += overloaded[i];
     // Suppress isolated octave slips and single-frame peaks without drawing
     // across missing audio. Zero only denotes a gap in a positive-Hz track.
     if (!supportedNeighbor(pitches, i, 0.14)) continue;
@@ -210,6 +226,29 @@ function summarize(pitches, scales, hasF4, clipped, duration, ceilingHz, span) {
   };
 }
 
+// Keep the original frame grid. A section gets only full analysis windows
+// contained inside its bounds. Recheck local neighbors and coverage, even
+// if the full recording had too little evidence to show a spacing track.
+// Room noise is still estimated from quiet portions of the original clip.
+export function analyzeSection(whole, from, to) {
+  const start = Math.round(from * REVIEW_SAMPLE_RATE);
+  const end = Math.round(to * REVIEW_SAMPLE_RATE);
+  if (!whole?.evidence || !Number.isFinite(from) || !Number.isFinite(to) ||
+      start < 0 || end > Math.round(whole.duration * REVIEW_SAMPLE_RATE) || start >= end) {
+    throw new RangeError('Choose a start and end within the recording.');
+  }
+  const first = Math.ceil(start / HOP);
+  const last = Math.max(first, Math.floor((end - FRAME) / HOP) + 1);
+  const evidence = {};
+  for (const [key, series] of Object.entries(whole.evidence)) evidence[key] = series.subarray(first, last);
+  const result = summarize(evidence, (end - start) / REVIEW_SAMPLE_RATE, whole.ceilingHz, whole.span);
+  return {
+    ...result, channel: whole.channel, channels: whole.channels,
+    fromSec: start / REVIEW_SAMPLE_RATE, toSec: end / REVIEW_SAMPLE_RATE,
+    startSec: (first * HOP + FRAME / 2 - start) / REVIEW_SAMPLE_RATE,
+  };
+}
+
 // The caller supplies an optional checkpoint for cooperative main-thread
 // fallback on browsers without module workers. All results use sample time.
 export async function analyzeRecording(samples, {
@@ -231,16 +270,13 @@ export async function analyzeRecording(samples, {
   const ceilings = [...LPC_CEILING_CANDIDATES_HZ]
     .sort((a, b) => Math.abs(a - ceilingHz) - Math.abs(b - ceilingHz)).slice(0, 3);
   const noise = quietSpectrum(samples, frames, spectrum);
-  let clipped = 0;
+  const overloaded = new Uint8Array(frames);
   for (let i = 0; i < frames; i++) {
     if (checkpoint && i % 32 === 0) await checkpoint(i / frames);
     const pos = i * HOP;
     const frame = samples.subarray(pos, pos + FRAME);
-    if (clippedWindow(frame)) { clipped++; continue; }
-    // YIN uses the newest part of its input. Center it on the vowel LPC sees.
-    const { hz, confidence } = estimatePitchYin(frame.subarray(0, FRAME / 2 + Math.round(0.016 * REVIEW_SAMPLE_RATE)), {
-      sampleRate: REVIEW_SAMPLE_RATE, workspace: yin, minRms: 0.0003,
-    });
+    if (clippedWindow(frame)) { overloaded[i] = 1; continue; }
+    const { hz, confidence } = framePitch(frame, yin);
     if (!hz) continue;
     pitches[i] = hz;
     if (confidence < 0.5) continue;
@@ -251,5 +287,6 @@ export async function analyzeRecording(samples, {
       hasF4[i] = Number(estimate.hasF4);
     }
   }
-  return summarize(pitches, scales, hasF4, clipped, duration, ceilingHz, span);
+  const evidence = { pitches, scales, hasF4, overloaded };
+  return { ...summarize(evidence, duration, ceilingHz, span), evidence };
 }

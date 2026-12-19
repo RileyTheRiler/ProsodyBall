@@ -8,6 +8,30 @@ Listen back first. Move through the graph with a pointer or the arrow keys. A ga
 means there was too little evidence for a reading at that moment. The app leaves
 gaps in place when you play or scrub through the audio.
 
+## Listen to one section
+
+Choose **Focus on a section**, move the playhead, and press **Start here**.
+Move it again and press **End here**. You can also enter both times in
+seconds. Choose **Review section** to zoom in and recalculate the numbers.
+**Loop section** repeats just that part when you press play. Choose **Whole
+recording** to return. Your original clip, its download and its entry in
+**Clips** stay intact.
+
+For a comparison, try recording the same vowel twice with a pause between
+attempts. Select the first hold and choose **Use as reference**. Return to
+**Whole recording** and select the second hold. Two selections from one
+recording must be separate, with no overlap. The same comparison checks
+apply as for two files.
+
+The shortest selection is 0.25 seconds. Longer holds make it easier to
+collect enough evidence. The analyzer uses only complete windows inside
+the selection, then checks neighboring frames, coverage and overload again.
+It estimates background sound from the whole file, excluding clipped windows
+and detected pitch. A short passage can yield an estimate even when the full
+recording contains too little vowel sound overall. Playback for a selection
+uses the analyzed channel at 22.05 kHz. Its temporary audio is released
+when you close review or switch files.
+
 ## Guided practice
 
 Open **Practice** during a live session. Start with **Explore freely** or

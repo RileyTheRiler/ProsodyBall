@@ -55,11 +55,68 @@ export async function checkRecordingReview(page, { offline = false } = {}) {
   const difference = await page.$eval('#reviewDifference', el => el.textContent);
   if (!difference.includes('spacing 0 Hz')) throw new Error('Comparison failed: ' + difference);
   await page.click('#reviewForget');
+  // Select and loop a portion, then compare two non-overlapping portions
+  // of this same file. The player must physically end at the cut even if
+  // background-tab timers and animation frames are suspended.
+  await page.click('#reviewFocus');
+  const seek = async position => page.$eval('#reviewSeek', (input, pos) => {
+    input.value = pos;
+    input.dispatchEvent(new Event('input'));
+  }, position);
+  await seek(0.8);
+  await page.click('#reviewStartHere');
+  await seek(0.1);
+  await page.click('#reviewEndHere');
+  await page.click('#reviewApply');
+  if (await page.$eval('#reviewSectionMessage', el => el.hidden || !el.textContent.includes('start before'))) {
+    throw new Error('Invalid review bounds were accepted');
+  }
+  await seek(0.1);
+  await page.click('#reviewStartHere');
+  await seek(0.9);
+  await page.click('#reviewEndHere');
+  await page.click('#reviewApply');
+  await page.waitForFunction(() => {
+    const r = window.voxGame.review;
+    return r.audio.readyState >= 1 && Math.abs(r.audio.duration - .8) < .001;
+  }, { timeout: 6000 });
+  await page.click('#reviewLoop');
+  await page.click('#reviewPlay');
+  await page.waitForFunction(() => {
+    const r = window.voxGame.review;
+    return r.audio.loop && !r.audio.paused && r.audio.currentTime > .06;
+  }, { timeout: 5000 });
+  await page.click('#reviewPlay');
+  await page.click('#reviewPin');
+  await page.click('#reviewWhole');
+  const whole = await page.evaluate(() => {
+    const r = window.voxGame.review;
+    return r.result === r.whole && !r.audio.loop && r.audio.paused &&
+      r.reference.fromSec === .1 && r.reference.toSec === .9 &&
+      document.getElementById('reviewReferenceNote').textContent.includes('overlap') &&
+      document.getElementById('reviewMatchLabel').hidden &&
+      window.voxGame.getRecordingResourceSnapshot().activeObjectUrls === 1;
+  });
+  if (!whole) throw new Error('Whole take restoration or comparison safeguard failed');
+  await page.click('#reviewFocus');
+  await page.evaluate(() => {
+    document.getElementById('reviewStart').value = '1.1';
+    document.getElementById('reviewEnd').value = '1.9';
+  });
+  await page.click('#reviewApply');
+  await page.waitForFunction(() => !document.getElementById('reviewMatchLabel').hidden);
+  if (await page.$eval('#reviewMatch', el => el.checked)) throw new Error('Reused an earlier comparison confirmation');
+  await page.click('#reviewMatch');
+  if (!await page.$eval('#reviewDifference', el => !el.hidden && el.textContent.includes('Formant spacing'))) {
+    throw new Error('Could not compare separate sections of a take');
+  }
+  await page.click('#reviewForget');
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => !window.voxGame.review.active);
   const clean = await page.evaluate(() => {
     const g = window.voxGame;
     return !g.review.result && !g.review.reference && !g.review.audio.hasAttribute('src') &&
+      !g.review.pcm && !g.review.sourceBlob && !g.review.whole &&
       g.getRecordingResourceSnapshot().activeObjectUrls === 0 && !g.isRunning;
   });
   if (!clean) throw new Error('Review retained source audio after closing');

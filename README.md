@@ -13,7 +13,8 @@ that fit your own goals. Start with [Voice acoustics for practice and review](do
 - **Practice** opens guided exercises. Pick **Explore freely** or a resonance
   prompt. **Exercises** lets you jump to a steady vowel or enter your own
   words. **Done** analyzes your recording and **Repeat** keeps the prompt.
-- **Review a recording** opens a file directly, without a mic. The
+- **Review a recording** opens a file directly, without a mic. Use
+  **Focus on a section** to loop a vowel or compare two parts of a take. The
   [recording guide](docs/RECORDING_REVIEW.md) covers comparisons, gaps,
   measurement limitations and the reproducible speech benchmark.
 - **Play a file with the ball** gives feedback as an audio file plays.

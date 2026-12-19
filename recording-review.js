@@ -1,14 +1,18 @@
-import { checkRecordingSize, reviewAudio } from './recording-review-client.js';
+import { checkRecordingSize, reviewAudio, sectionAudio, playbackWav } from './recording-review-client.js';
+import { analyzeSection } from './recording-analysis.js';
 
 export const AXIS = 33; // keep the cursor and time series clear of the Hz labels
 
-const formatTime = seconds => {
-  const total = Math.max(0, Math.floor(seconds));
-  return Math.floor(total / 60) + ':' + String(total % 60).padStart(2, '0');
+const formatTime = (seconds, digits = 1) => {
+  const units = 10 ** digits;
+  const total = Math.max(0, Math.round(seconds * units));
+  return Math.floor(total / (60 * units)) + ':' +
+    ((total % (60 * units)) / units).toFixed(digits).padStart(3 + digits, '0');
 };
+const interval = r => formatTime(r.fromSec, 2) + '–' + formatTime(r.toSec, 2);
 const Hz = x => Math.round(x).toLocaleString() + ' Hz';
 const range = x => Math.round(x.lowHz).toLocaleString() + '–' + Hz(x.highHz);
-const seconds = x => x.toFixed(1) + ' s';
+const seconds = x => x.toFixed(x < 1 && x > 0 ? 2 : 1) + ' s';
 const signed = delta => (delta > 0 ? '+' : '') + delta;
 const fullFit = result => result.resonance?.fourFormantSec >= 0.5 * result.supportedSec;
 const positive = x => Number.isFinite(x) && x > 0;
@@ -23,7 +27,17 @@ export function referenceFor(result, id, phrase) {
     pairedPitch: result.resonance?.pairedPitchHz, fullFit: fullFit(result),
     comparable: comparableCoverage(result),
     ceilingHz: result.ceilingHz, version: result.metricVersion,
+    fromSec: result.fromSec, toSec: result.toSec,
   };
+}
+
+// Boundaries are rounded to decoded sample positions by analyzeSection.
+// Two excerpts of one recording may touch, but cannot share samples.
+export function comparisonScope(ref, result, id) {
+  if (!ref || ref.id !== id) return 'separate';
+  if (ref.fromSec === result.fromSec && ref.toSec === result.toSec) return 'same';
+  if (ref.toSec <= result.fromSec || result.toSec <= ref.fromSec) return 'separate';
+  return 'overlap';
 }
 
 export function compareTakes(reference, result, phrase) {
@@ -156,6 +170,21 @@ export class RecordingReview {
     this.el('SpacingTab').addEventListener('click', () => this.select(false));
     this.el('Play').addEventListener('click', () => this.play());
     this.el('Seek').addEventListener('input', e => this.seek(Number(e.target.value)));
+    this.el('Focus').addEventListener('click', () => this.toggleEditor(this.el('SectionForm').hidden));
+    this.el('Whole').addEventListener('click', () => this.displaySection(this.whole));
+    this.el('Loop').addEventListener('change', e => { this.audio.loop = e.target.checked && !!this.result?.toSec; });
+    this.el('SectionForm').addEventListener('submit', e => {
+      e.preventDefault();
+      this.applySection();
+    });
+    for (const side of ['Start', 'End']) {
+      this.el(side).addEventListener('input', () => this.markSection());
+      this.el(side + 'Here').addEventListener('click', () => {
+        this.audio.pause();
+        this.el(side).value = this.audio.currentTime.toFixed(2);
+        this.markSection();
+      });
+    }
     const graph = this.el('Graph');
     const point = e => {
       if (!this.result) return;
@@ -175,6 +204,7 @@ export class RecordingReview {
     this.audio.addEventListener('timeupdate', () => this.cursor(this.audio.currentTime));
     this.el('Pin').addEventListener('click', () => {
       if (!this.result?.pitch) return;
+      this.el('Match').checked = false;
       this.reference = referenceFor(this.result, this.current.id, this.current.phrase);
       this.renderComparison();
       this.el('Forget').focus({ preventScroll: true });
@@ -208,7 +238,7 @@ export class RecordingReview {
     this.el('Status').classList.remove('is-error');
     this.el('Progress').hidden = false;
     this.el('Progress').removeAttribute('value');
-    for (const id of ['Results', 'Notes', 'Player', 'PlayerMessage', 'Compare']) this.el(id).hidden = true;
+    for (const id of ['Results', 'Notes', 'Player', 'PlayerMessage', 'Sections', 'Compare']) this.el(id).hidden = true;
     this.el('Match').checked = false;
     this.el('Details').open = false;
     if (!wasActive) {
@@ -233,7 +263,12 @@ export class RecordingReview {
         },
       });
       if (signal.aborted) return;
-      this.result = result;
+      this.sourceBlob = source.blob;
+      this.whole = this.result = result;
+      this.el('Start').value = '0.00';
+      this.el('End').value = this.el('Start').max = this.el('End').max = (Math.ceil(result.duration * 100) / 100).toFixed(2);
+      this.toggleEditor(false);
+      this.isPitch = true;
       this.render();
       this.onResult?.(this.current.id, result);
     } catch (error) {
@@ -263,9 +298,89 @@ export class RecordingReview {
     });
   }
 
+  toggleEditor(show) {
+    this.editorRevision = (this.editorRevision ?? 0) + 1;
+    this.el('SectionForm').hidden = !show;
+    this.el('Focus').setAttribute('aria-expanded', String(show));
+    this.el('Apply').disabled = false;
+    this.markSection();
+  }
+
+  markSection() {
+    this.el('SectionMessage').hidden = true;
+    const mark = this.el('Mark');
+    mark.hidden = true;
+    if (!this.whole || this.el('SectionForm').hidden) return;
+    const { duration } = this.whole;
+    const a = this.el('Start').valueAsNumber / duration;
+    const b = Math.min(1, this.el('End').valueAsNumber / duration);
+    if (!(a >= 0 && b > a)) return;
+    mark.hidden = false;
+    mark.style.left = 'calc(' + 100 * a + '% + ' + AXIS * (1 - a) + 'px)';
+    mark.style.right = 'calc(' + 100 * (1 - b) + '% - ' + AXIS * (1 - b) + 'px)';
+  }
+
+  async applySection() {
+    if (!this.whole || this.el('Apply').disabled || this.el('SectionForm').hidden) return;
+    const { signal } = this.controller;
+    const revision = this.editorRevision;
+    const message = this.el('SectionMessage');
+    const a = this.el('Start').valueAsNumber, b = this.el('End').valueAsNumber;
+    const { duration } = this.whole;
+    const end = Math.min(duration, b);
+    message.hidden = false;
+    if (!(a >= 0 && b <= Number(this.el('End').max) && end > a)) {
+      message.textContent = 'Choose a start before the end, between 0 and ' + this.el('End').max + ' seconds.';
+      return;
+    }
+    if (end - a < 0.25 - 1e-9 || (a === 0 && end === duration)) {
+      message.textContent = 'Select at least 0.25 seconds and less than the whole recording.';
+      return;
+    }
+    this.audio.pause();
+    this.el('Apply').disabled = true;
+    message.textContent = 'Preparing section…';
+    try {
+      const section = analyzeSection(this.whole, a, end);
+      const pcm = this.pcm || await sectionAudio(this.sourceBlob, this.whole, signal);
+      if (signal.aborted || this.editorRevision !== revision) return;
+      this.pcm = pcm;
+      // A closed or edited selection cannot take over the player on a
+      // delayed decode. Keep the preview available for a new submission.
+      if (this.el('SectionForm').hidden || a !== this.el('Start').valueAsNumber || b !== this.el('End').valueAsNumber) return;
+      this.displaySection(section);
+    } catch {
+      if (!signal.aborted && this.editorRevision === revision) {
+        message.textContent = 'Couldn’t prepare this section. Try a shorter recording or a WAV file.';
+      }
+    } finally {
+      if (!signal.aborted && this.editorRevision === revision) this.el('Apply').disabled = false;
+    }
+  }
+
+  displaySection(result) {
+    const selected = result !== this.whole;
+    const clip = selected ? playbackWav(this.pcm, result.fromSec, result.toSec) : this.sourceBlob;
+    this.releaseAudio();
+    this.result = result;
+    this.url = this.urls.create(clip, 'review');
+    this.audio.src = this.url;
+    this.el('Match').checked = this.el('Loop').checked = this.audio.loop = false;
+    this.el('PlayerMessage').hidden = true;
+    this.toggleEditor(false);
+    this.render();
+    this.el('Play').focus({ preventScroll: true });
+    this.el('Content').scrollTop = 0;
+  }
+
   render() {
     const r = this.result;
-    this.el('Status').textContent = formatTime(r.duration) + ' total · ' + seconds(r.voicedSec) + ' pitched'
+    const selected = r !== this.whole;
+    this.el('Sections').hidden = this.whole.duration <= 0.25 || !this.whole.evidence;
+    this.el('Focus').hidden = selected;
+    this.el('Whole').hidden = this.el('LoopLabel').hidden = !selected;
+    const extent = selected ? 'Section ' + interval(r) : formatTime(r.duration) + ' total';
+    this.el('Status').textContent = extent + ' · ' + seconds(r.voicedSec) + ' pitched'
       + (r.channels > 1 ? ' · Channel ' + r.channel + ' of ' + r.channels : '');
     this.el('Results').hidden = false;
     this.el('Pitch').textContent = r.pitch ? Hz(r.pitch.medianHz) : '—';
@@ -287,22 +402,26 @@ export class RecordingReview {
         + ' meter, the spacing estimate falls at ' + Math.round(100 * r.resonance.control)
         + '%. This is a position within a range. The live meter smooths recent sounds, so it can differ from this recording median.';
     }
-    this.select(true);
+    this.select(this.isPitch || !r.resonance);
     this.renderComparison();
     this.playState();
   }
 
   renderComparison() {
     const ref = this.reference, current = this.current;
-    const same = ref && ref.id === current.id;
-    const compare = ref && !same;
+    const scope = comparisonScope(ref, this.result, current.id);
+    const compare = ref && scope === 'separate';
     this.el('Compare').hidden = !this.result?.pitch && !ref;
-    this.el('Pin').hidden = !!same || !this.result?.pitch;
+    this.el('Pin').hidden = scope === 'same' || !this.result?.pitch;
     this.el('Pin').textContent = ref ? 'Replace reference' : 'Use as reference';
     this.el('Forget').hidden = !ref;
-    this.el('ReferenceNote').textContent = !ref ? 'Keep this take’s measurements in this tab to compare with your next take.'
-      : same ? 'Reference set. Review another recording to compare with this one.'
-        : 'Reference · ' + Hz(ref.pitch) + ' pitch' + (ref.spacing ? ' · ' + Hz(ref.spacing) + ' spacing' : '');
+    const label = ref?.toSec ? 'Reference ' + interval(ref) : 'Reference';
+    this.el('ReferenceNote').textContent = !ref ? 'Keep these measurements in this tab to compare with another take or section.'
+      : scope === 'same' ? label + ' set. ' + (ref.toSec
+        ? 'Return to the whole recording and pick a separate section, or try another take.'
+        : 'Review another recording to compare with this one.')
+        : scope === 'overlap' ? label + ' overlaps this selection. Choose two separate sections or another recording.'
+          : label + ' · ' + Hz(ref.pitch) + ' pitch' + (ref.spacing ? ' · ' + Hz(ref.spacing) + ' spacing' : '');
     const mismatch = ref?.phrase && current.phrase && ref.phrase !== current.phrase;
     this.el('MatchLabel').hidden = !compare || !!mismatch;
     const show = compare && (mismatch || this.el('Match').checked);
@@ -342,7 +461,7 @@ export class RecordingReview {
     cancelAnimationFrame(this.raf);
     if (!this.result) return;
     const playing = !this.audio.paused && !this.audio.ended;
-    this.el('Play').setAttribute('aria-label', playing ? 'Pause recording' : 'Play recording');
+    this.el('Play').setAttribute('aria-label', (playing ? 'Pause ' : 'Play ') + (this.result.toSec ? 'section' : 'recording'));
     this.el('PlayIcon').toggleAttribute('hidden', playing);
     this.el('PauseIcon').toggleAttribute('hidden', !playing);
     const tick = () => {
@@ -370,7 +489,7 @@ export class RecordingReview {
     this.el('Time').textContent = formatTime(t) + ' / ' + formatTime(this.result.duration);
     const slider = this.el('Seek');
     slider.value = t;
-    slider.setAttribute('aria-valuetext', seconds(t) + ', ' + (value ? this.el('TrackName').textContent + ' ' + reading : 'no reading'));
+    slider.setAttribute('aria-valuetext', t.toFixed(2) + ' seconds, ' + (value ? this.el('TrackName').textContent + ' ' + reading : 'no reading'));
   }
 
   remove(id) {
@@ -389,9 +508,16 @@ export class RecordingReview {
 
   release() {
     this.controller?.abort();
-    this.controller = this.result = this.current = null;
+    this.controller = this.result = this.current = this.whole = this.pcm = this.sourceBlob = null;
     cancelAnimationFrame(this.raf);
     this.releaseAudio();
+    this.el('Loop').checked = this.audio.loop = false;
+    this.el('Start').value = this.el('End').value = '';
+    this.el('Start').removeAttribute('max');
+    this.el('End').removeAttribute('max');
+    this.el('Seek').max = 1;
+    this.el('Seek').value = 0;
+    this.el('SectionMessage').textContent = '';
     this.el('Canvas').width = 0;
     for (const id of ['Name', 'Pitch', 'PitchRange', 'Spacing', 'SpacingRange', 'Status',
       'Support', 'Scale', 'ReferenceNote', 'Difference', 'Time', 'Value', 'Guidance']) {

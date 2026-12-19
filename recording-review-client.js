@@ -1,7 +1,7 @@
 // Keep the recording in this tab. Only mono samples cross the worker boundary.
 // No URL, filename, device ID or microphone permission is needed for analysis.
 import { analyzeRecording, REVIEW_SAMPLE_RATE } from './recording-analysis.js';
-import { RECORDING_LIMITS } from './recording-lifecycle.js';
+import { RECORDING_LIMITS, monoWav } from './recording-lifecycle.js';
 
 const MAX_SECONDS = RECORDING_LIMITS.maxDurationMs / 1000;
 const MAX_BYTES = RECORDING_LIMITS.maxActiveAudioBytes;
@@ -31,15 +31,15 @@ export function readMono(buffer) {
   if (buffer.numberOfChannels > 1) {
     for (let channel = 0; channel < buffer.numberOfChannels; channel++) {
       const input = buffer.getChannelData(channel);
-      let sum = 0, squares = 0, count = 0;
-      const stride = Math.max(1, Math.floor(input.length / 50000));
-      for (let i = 0; i < input.length; i += stride) {
+      let sum = 0, squares = 0;
+      // A regular stride can land on the same point each period of a
+      // sustained vowel or miss a short sound in a long recording.
+      for (let i = 0; i < input.length; i++) {
         const x = input[i];
         sum += x;
         squares += x * x;
-        count++;
       }
-      const variance = squares / count - (sum / count) ** 2;
+      const variance = squares / input.length - (sum / input.length) ** 2;
       if (variance > max) {
         max = variance;
         best = channel;
@@ -70,6 +70,32 @@ async function decode(blob, signal) {
   }
   ensureActive(signal);
   return readMono(audio);
+}
+
+// Some MediaRecorder files cannot seek accurately and a timer that pauses
+// a player can overshoot a vowel. Decode once on first section playback.
+// Keep at most one mono PCM16 preview (~25 MiB at 10 minutes) in the dialog,
+// never in the recording list, analysis result or reference.
+export async function sectionAudio(blob, whole, signal) {
+  ensureActive(signal);
+  checkRecordingSize(blob, whole.duration);
+  const { samples, channel } = await decode(blob, signal);
+  ensureActive(signal);
+  if (channel !== whole.channel || samples.length !== Math.round(whole.duration * REVIEW_SAMPLE_RATE)) {
+    throw new Error(decodeMessage);
+  }
+  // Compact in place. Each write ends before the next input sample.
+  const pcm = new DataView(samples.buffer, samples.byteOffset, samples.length * 2);
+  for (let i = 0; i < samples.length; i++) {
+    const value = Math.max(-1, Math.min(1, samples[i]));
+    pcm.setInt16(i * 2, Math.round(value * (value < 0 ? 32768 : 32767)), true);
+  }
+  return new Blob([pcm]);
+}
+
+export function playbackWav(pcm, from, to) {
+  const byte = seconds => Math.round(seconds * REVIEW_SAMPLE_RATE) * 2;
+  return monoWav(pcm.slice(byte(from), byte(to)), REVIEW_SAMPLE_RATE);
 }
 
 async function analyzeLocally(samples, settings, signal, progress) {

@@ -2598,6 +2598,7 @@
           <div class="review-plot-title"><span id="reviewTrackName">Pitch</span><span id="reviewValue"></span></div>
           <div class="review-graph" id="reviewGraph">
             <canvas id="reviewCanvas" aria-hidden="true"></canvas>
+            <div id="reviewMark" aria-hidden="true" hidden></div>
             <div id="reviewCursor" aria-hidden="true"></div>
           </div>
           <p class="review-caption">Drag to explore. Gaps mark uncertain or missing readings.</p>
@@ -2613,6 +2614,33 @@
         <span id="reviewTime"></span>
       </div>
       <p class="review-caption" id="reviewPlayerMessage" role="status" hidden></p>
+      <div id="reviewSections" hidden>
+        <div class="review-section-row">
+          <button id="reviewFocus" type="button" aria-controls="reviewSectionForm" aria-expanded="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4H4v16h3m10-16h3v16h-3M8 10v4m4-7v10m4-8v6"/></svg>
+            Focus on a section
+          </button>
+          <button id="reviewWhole" type="button" hidden>Whole recording</button>
+          <label id="reviewLoopLabel" hidden><input id="reviewLoop" type="checkbox">Loop section</label>
+        </div>
+        <form id="reviewSectionForm" novalidate hidden>
+          <p class="review-caption" id="reviewSectionHint">Move the playhead and set each point, or enter times in seconds. Allow at least half a second for resonance.</p>
+          <div class="review-bounds">
+            <div>
+              <label for="reviewStart">Start (s)</label>
+              <input id="reviewStart" type="number" required min="0" step="0.01" inputmode="decimal" aria-describedby="reviewSectionHint">
+              <button type="button" id="reviewStartHere">Start here</button>
+            </div>
+            <div>
+              <label for="reviewEnd">End (s)</label>
+              <input id="reviewEnd" type="number" required min="0" step="0.01" inputmode="decimal" aria-describedby="reviewSectionHint">
+              <button type="button" id="reviewEndHere">End here</button>
+            </div>
+          </div>
+          <p id="reviewSectionMessage" role="status" hidden></p>
+          <button id="reviewApply" type="submit">Review section</button>
+        </form>
+      </div>
       <section class="review-notes" id="reviewNotes" aria-label="Interpretation" hidden>
         <p id="reviewGuidance"></p>
         <p id="reviewSupport"></p>

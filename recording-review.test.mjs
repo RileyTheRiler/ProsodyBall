@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { compareTakes, recordingGuidance, referenceFor, valueAt } from './recording-review.js';
+import { compareTakes, comparisonScope, recordingGuidance, referenceFor, valueAt } from './recording-review.js';
 
 const result = {
   pitch: { medianHz: 190 }, resonance: { spacingHz: 1120, fourFormantSec: 1.5, pairedPitchHz: 182 },
@@ -8,6 +8,20 @@ const result = {
   supportedSec: 2, coverage: 0.7, reason: 'ok', spacingTrack: Float32Array.of(1120, 0, 1040),
 };
 const ref = referenceFor(result, 'take', 'hello');
+
+test('references can compare distinct sections of one take and exclude overlaps in either direction', () => {
+  const section = { ...result, fromSec: 1, toSec: 2 };
+  const pinned = referenceFor(section, 'take', 'hello');
+  assert.equal(comparisonScope(ref, result, 'take'), 'same');
+  assert.equal(comparisonScope(pinned, section, 'take'), 'same');
+  assert.equal(comparisonScope(pinned, section, 'other'), 'separate');
+  assert.equal(comparisonScope(pinned, result, 'take'), 'overlap');
+  assert.equal(comparisonScope(ref, section, 'take'), 'overlap');
+  for (const [fromSec, toSec, expected] of [
+    [0, 1, 'separate'], [2, 3, 'separate'], [0, 1.001, 'overlap'], [1.99, 2.5, 'overlap'],
+    [1.25, 1.75, 'overlap'], [0, 4, 'overlap'],
+  ]) assert.equal(comparisonScope(pinned, { fromSec, toSec }, 'take'), expected);
+});
 
 test('reference contains only scalar measurements and prompt, with no retained audio or contours', () => {
   assert.ok(Object.values(ref).every(item => typeof item !== 'object'));

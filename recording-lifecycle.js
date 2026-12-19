@@ -1,5 +1,28 @@
 const MIB = 1024 * 1024;
 
+// WAV header over any little-endian mono PCM16 Blob or array of bytes.
+// Blob.slice can share the underlying audio between review sections.
+export function monoWav(pcm, sampleRate) {
+  const bytes = pcm.size ?? pcm.byteLength;
+  const header = new DataView(new ArrayBuffer(44));
+  const write = (offset, str) => {
+    for (let i = 0; i < str.length; i++) header.setUint8(offset + i, str.charCodeAt(i));
+  };
+  write(0, 'RIFF');
+  header.setUint32(4, 36 + bytes, true);
+  write(8, 'WAVEfmt ');
+  header.setUint32(16, 16, true);
+  header.setUint16(20, 1, true);
+  header.setUint16(22, 1, true);
+  header.setUint32(24, sampleRate, true);
+  header.setUint32(28, sampleRate * 2, true);
+  header.setUint16(32, 2, true);
+  header.setUint16(34, 16, true);
+  write(36, 'data');
+  header.setUint32(40, bytes, true);
+  return new Blob([header, pcm], { type: 'audio/wav' });
+}
+
 // Recordings are intentionally memory-only. These product limits bound a tab's retained
 // recording state without deleting an existing clip behind the user's back.
 export const RECORDING_LIMITS = Object.freeze({

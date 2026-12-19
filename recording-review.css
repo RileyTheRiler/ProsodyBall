@@ -102,6 +102,13 @@
 .review-plot-title { font-size: .9em; display: flex; justify-content: space-between; font-weight: 600; }
 .review-graph { width: 100%; position: relative; margin: 8px 0; cursor: crosshair; touch-action: pan-y; }
 #reviewCanvas { display: block; position: static; width: 100%; height: clamp(88px, 15vh, 148px); }
+#reviewMark {
+  position: absolute;
+  inset-block: 0;
+  border-inline: 2px solid var(--rv-spacing);
+  background: #b49bff24;
+  pointer-events: none;
+}
 #reviewCursor { position: absolute; top: 0; bottom: 0; width: 2px; border-radius: 2px; background: #fff; pointer-events: none; }
 .review-plot .review-caption { font-size: .82em; }
 .review-player { display: flex; align-items: center; gap: 12px; margin-block: 12px; }
@@ -110,6 +117,37 @@
 #reviewPauseIcon { stroke-width: 3.5; }
 #reviewSeek { flex: 1; min-width: 42px; min-height: 44px; margin: 0; accent-color: var(--rv-pitch); cursor: pointer; }
 #reviewTime { white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--rv-muted); font-size: .9em; }
+#reviewSections { margin: -4px 0 14px; }
+.review-section-row { display: flex; gap: 4px 16px; flex-wrap: wrap; align-items: center; }
+#reviewFocus, #reviewWhole {
+  padding: 8px 0;
+  border: 0;
+  color: var(--rv-pitch);
+  background: transparent;
+  font-size: .94em;
+}
+#reviewFocus[aria-expanded="true"] { color: var(--rv-spacing); }
+#reviewLoopLabel { display: flex; align-items: center; gap: 9px; }
+#reviewLoop { flex: none; accent-color: var(--rv-spacing); width: 20px; height: 20px; }
+#reviewSectionForm { background: #101223; padding: 14px; border-radius: 14px; }
+.review-bounds { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 10px; margin: 10px 0; }
+.review-bounds > div { display: flex; flex-direction: column; gap: 6px; }
+.review-bounds label { min-height: 0; font-size: .94em; color: var(--rv-muted); }
+.review-bounds input {
+  width: 100%;
+  min-height: 44px;
+  border: 1px solid #666d8b;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  color: var(--rv-text);
+  background: #191d32;
+  border-radius: 10px;
+  padding: 8px;
+}
+.review-bounds button { padding-inline: 4px; font-size: .94em; }
+#reviewSectionMessage { font-size: .94em; margin: 6px 0; color: #fbd5a6; }
+#reviewApply { width: 100%; color: #12182c; background: var(--rv-pitch); border-color: transparent; }
+#reviewApply:disabled { opacity: .75; }
 .recording-review .review-notes { margin-top: 8px; }
 #reviewGuidance, #reviewDifference { color: #e7eaff; }
 #reviewSupport, #reviewDifference { margin-top: 6px; }
@@ -143,6 +181,8 @@
   .review-scroll { padding-inline: 10px; }
   .recording-review .review-readings button { font-size: .85em; }
   .review-player { gap: 6px; }
+  #reviewSectionForm { padding: 10px; }
+  #reviewTime { font-size: .82em; }
 }
 @media (forced-colors: active) {
   .review-readings [aria-pressed="true"] { outline: 2px solid Highlight; }
