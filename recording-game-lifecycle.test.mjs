@@ -105,6 +105,41 @@ test('cancel invalidates queued recorder callbacks so no clip can reappear', asy
   assert.equal(game.getRecordingResourceSnapshot().recordingTimers, 0);
 });
 
+test('cancelling during the stop flush settles all waiters and cannot cancel the next take', async () => {
+  const game = makeGame();
+  assert.equal(game.startRecording(), true);
+  const first = game.stopRecording();
+  const second = game.stopRecording();
+  const staleStop = game._mediaRecorder.onstop;
+  game.cancelRecording('pagehide');
+  assert.equal(game.startRecording(), true);
+  staleStop();
+  assert.deepEqual(await Promise.all([first, second]), [null, null]);
+  assert.equal(game.isRecording, true);
+  const clip = await game.stopRecording();
+  assert.equal(clip.blob.size, 1024);
+  assert.equal(game.recordings.length, 1);
+  assert.equal(game._abortRecordingFinalize, null);
+  assert.equal(game.getRecordingResourceSnapshot().recordingTimers, 0);
+});
+
+test('a clip keeps its original resonance reference when settings change', async () => {
+  const game = makeGame();
+  Object.assign(game.analyzer, {
+    resonanceSpan: { min: 0.42, max: 0.55, source: 'calibrated' },
+    resonanceSpanId: 'personal-a', lpcCeilingHz: 5000,
+  });
+  game.startRecording();
+  game.analyzer.resonanceSpan.min = 0.46;
+  game.analyzer.resonanceSpanId = 'personal-b';
+  game.analyzer.lpcCeilingHz = 6000;
+  const clip = await game.stopRecording();
+  assert.deepEqual(clip.reviewSettings, {
+    ceilingHz: 5000,
+    span: { min: 0.42, max: 0.55, source: 'calibrated', spanId: 'personal-a' },
+  });
+});
+
 test('MediaRecorder start failure clears intervals, timeouts, callbacks and buffers', () => {
   class FailingMediaRecorder extends MockMediaRecorder {
     start() { throw new Error('start failed'); }

@@ -4370,6 +4370,14 @@ export class VoxBallGame {
     attempt.phraseDef = this.practice?.active && this.practice.stage === 'prompt'
       ? PRACTICE_PHRASES[this.practice.index] : null;
     attempt.goalMode = this.goalMode;
+    // A later calibration must not silently reinterpret a saved take.
+    attempt.reviewSettings = {
+      ceilingHz: a.lpcCeilingHz || LPC_DEFAULT_CEILING_HZ,
+      span: {
+        ...(a.resonanceSpan || RESONANCE_POPULATION_SPAN),
+        spanId: a.resonanceSpanId || RESONANCE_POPULATION_SPAN.spanId,
+      },
+    };
     this._recordingAttempt = attempt;
     this._recordingLimitStopRequested = false;
     try {
@@ -4526,6 +4534,7 @@ export class VoxBallGame {
     const attempt = this._recordingAttempt;
     if (!attempt) return Promise.resolve(null);
     const token = attempt.id;
+    const stoppedAtMs = performance.now();
     this.isRecording = false;
 
     this._detachCapture?.();
@@ -4550,6 +4559,7 @@ export class VoxBallGame {
           recorder.onerror = null;
         }
         this._mediaRecorder = null;
+        this._abortRecordingFinalize = null;
         if (this._recordingAttempt === attempt) this._recordingAttempt = null;
         this._recordingLimitStopRequested = false;
         this._updateVoiceRecBtn();
@@ -4560,6 +4570,9 @@ export class VoxBallGame {
         attempt.clear();
         settle();
       };
+      // pagehide or an interrupted session can cancel during the recorder
+      // flush. Removing event listeners alone would strand every awaiter.
+      this._abortRecordingFinalize = abort;
 
       const finalize = (audioBlob, mimeType, resources) => {
         try {
@@ -4589,9 +4602,9 @@ export class VoxBallGame {
             : null;
           resources.metricSamples = [];
 
-          const duration = mimeType === 'audio/wav'
+          const duration = !this._recUseMediaRecorder
             ? resources.pcmChunks.reduce((n, chunk) => n + chunk.length, 0) / this._recSampleRate
-            : (performance.now() - this.recordingStartTime) / 1000;
+            : (stoppedAtMs - attempt.startedAtMs) / 1000;
           const now = new Date();
           const ts = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
           const fileTs = now.toISOString().replace(/[:.]/g, '-').slice(0, 19);
@@ -4612,6 +4625,7 @@ export class VoxBallGame {
             phraseScore,
             contourSeries,
             goalMode,
+            reviewSettings: attempt.reviewSettings,
           };
           this.recordings.push(clip);
           this.updateRecordingsUI();
@@ -4641,7 +4655,7 @@ export class VoxBallGame {
             mr.stop();
             // Broken implementations have failed to deliver `stop`; never retain the
             // attempt arrays or leave session shutdown waiting forever.
-            this._recStopTimer = setTimeout(abort, RECORDING_LIMITS.recorderStopTimeoutMs);
+            if (!settled) this._recStopTimer = setTimeout(abort, RECORDING_LIMITS.recorderStopTimeoutMs);
           }
           else abort();
         } else {
@@ -4680,6 +4694,7 @@ export class VoxBallGame {
       try { if (recorder.state !== 'inactive') recorder.stop(); } catch (_) { /* already failed */ }
     }
     this._mediaRecorder = null;
+    this._abortRecordingFinalize?.();
     attempt?.clear();
     this._recordingAttempt = null;
     this._recordingFinalizePromise = null;
