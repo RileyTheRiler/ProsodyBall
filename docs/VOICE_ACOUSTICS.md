@@ -8,12 +8,22 @@ and [research on transmasculine voices](https://pubmed.ncbi.nlm.nih.gov/40673777
 show that listeners use several cues and can weigh them differently. No meter
 here determines gender, voice health or success.
 
+The [short guide](PRACTICE_GUIDE.md) and [one-page handout](../output/pdf/Vox-Ball-practice-guide.pdf)
+cover both ways to compare a vowel. Choose an easy starting sound and take
+breaks. Stop and rest for pain, strain, hoarseness or fatigue. If symptoms
+persist, talk to a doctor. See [NIDCD voice care](https://www.nidcd.nih.gov/health/taking-care-your-voice).
+The optional two-minute warm-up and the live session reminder at 15-minute
+intervals are prompts. Let comfort guide the length of practice.
+
 ## Set up the microphone and personal range
 
 Choose **Check room** in quiet. A steady “ah” checks that the microphone
 can hear a vowel. You can skip this and try again under **Settings →
 Calibration**. If a voice was present during the room measurement, choose
 **Listen again**. A high noise floor can cause quiet speech to disappear.
+If a steady low tone is flagged, listen for a fan or electrical hum and
+try another spot. A steady voice can trigger this check too. A room check
+in quiet helps distinguish a background hum from a low voice.
 
 For a personal meter, choose **Guided resonance setup** in the same section.
 Read each prompt before starting. Hold each vowel comfortably for about two
@@ -33,18 +43,29 @@ in how a voice sounds.
 ## Compare a vowel in your language
 
 Open **Charts → Compare a held vowel**. Choose any comfortable vowel and
-select **Set baseline**. Hold it steadily for two seconds, pause and repeat
-the same sound. Keep your microphone position and pitch similar. A positive
-change in F2 means that the second formant moved higher. The shift in cents
-combines the available formants. Neither direction is a goal.
+select **Set baseline**. Hold it comfortably for two seconds and rest.
+Choose **Compare a second hold** and repeat the same sound. Keep your
+microphone position and pitch similar. **Compare again** keeps the baseline.
+A missed repeat leaves the last good pair labeled **Previous comparison**.
+
+The two holds need steady sound and similar pitch. When the middle halves
+of the spacing estimates overlap, or the larger median is within 3% of the
+smaller, the app describes them as overlapping or close. A direction
+describes the measurements only. The 3% margin has no established
+perceptual meaning. Under **See measurements**, a positive change in F2
+means the second formant moved higher. The shift in cents combines matching
+formants. Either direction can fit your goals.
 
 The app cannot verify that you repeated the vowel. If the display stays
 blank, use **Record** and review the middle of a steady vowel. Compare
 repeated takes by ear when a spacing measurement is missing or unstable.
 Clear the reference before changing speakers. It clears on exit and setup.
+If live updates fell behind, **Review** can still analyze the recording.
+**Stopped early** means the recording itself ended unexpectedly. Listen to
+the saved part before comparing.
 
 Guided resonance setup can also remember vowel summaries with the calibration.
-**Extended setup** repeats five vowels three times. The label in Charts is an
+**Three rounds of vowels** repeats five vowels three times. The label in Charts is an
 estimate and may be wrong, especially across accents and languages. Use the
 manual comparison if the suggested vowel does not fit.
 
@@ -72,10 +93,16 @@ is missing, choose another one or check the device’s audio settings.
 2. Hold a comfortable vowel such as “eh” in “bed” for two or three seconds.
    Pause, then repeat it at a similar pitch and volume. Choose a familiar
    vowel in the client’s language. For speech practice, repeat the same phrase.
-3. Listen back. Compare the middle of each vowel, then the whole phrase.
+3. In **Review**, select a section and press **Use as reference**. Select
+   **Choose another section**, check the suggested times and review the second
+   sound. For two holds of one vowel, confirm the match and choose
+   **Compare two holds of one vowel**. For phrases leave that box unchecked.
+   [Recording review](RECORDING_REVIEW.md#compare-two-holds-of-one-vowel)
+   explains the extra evidence checks.
+4. Listen back. Compare the middle of each vowel, then the whole phrase.
    Look for a change that repeats across takes. A small difference can come
    from the microphone, the vowel or measurement variation.
-4. A blank means there was too little usable evidence. If only pitch appears,
+5. A blank means there was too little usable evidence. If only pitch appears,
    try recording a longer, steady vowel. Move back or reduce input gain if the
    sound clips. If the reading stays uncertain, use playback and the client’s
    impressions.
@@ -112,8 +139,9 @@ can appear at the edge of the chart without defining the typical range.
 The session clock skips setup, review and playback. The pitched time counts only
 accepted measurements.
 
-The resonance percentage and spacing in Hz use the same confidence weights
-as the live meter. A change of range restarts these two averages and their
+**See resonance measurements** shows the percentage along the selected
+range and spacing in Hz. Both use the same confidence weights as the live
+meter. A change of range restarts these two averages and their
 coverage count. The app withholds the averages when fewer than eight fresh
 readings contributed or they cover less than 12% of pitched frames. Use
 **Review last take** to look at an individual clip with the separate
@@ -144,9 +172,13 @@ needs a timed window. A single pitch has no range to report.
 
 - Pitch follows a logarithmic scale from 50 to 600 Hz. The pitch span uses
   the lowest and highest admitted frequencies in the window.
-- Resonance shows a percentage of the current range and an estimate of
+- Resonance shows **Lower**, **Middle** or **Upper**, the thirds of the
+  current meter. Its details include position as a percentage and estimated
   spacing in Hz. Both use the same confidence weights. Averages can
   remain briefly during a pause. The graph leaves gaps between readings.
+- Optional screen-reader announcements name the time window, pitch unit,
+  resonance position and missing readings. Live cues can pause while an
+  alert or another announcement has priority.
 - The voice map pairs simultaneous measurements. It displays up to 900
   recent pairs, their medians and a one-standard-deviation ellipse. The
   colors show resonance position. Any target box comes from your alerts.
@@ -156,7 +188,8 @@ needs a timed window. A single pitch has no range to report.
 - Inflection tracks recent pitch movement. Voice onset gives one estimate
   for each detected voiced start. Microphone distance and consonants can
   change both the level and timing of the rise.
-- Tone balance offers two comparisons in dB. High / low compares A-weighted
+- Experimental tone balance starts hidden and offers two comparisons in dB.
+  High / low compares A-weighted
   power in 2.5–5 kHz with power in the region of the first few harmonics.
   H1–H2 compares the first two harmonic levels without correcting for vocal
   tract filtering. Use both as listening prompts for matched sounds.
@@ -193,12 +226,16 @@ needs a timed window. A single pitch has no range to report.
   After averaging, the original spectrum must also support harmonics near
   each accepted upper formant.
 - **Live display.** The [weighted fit](../dsp-utils.js) estimates ΔF from
-  `Fᵢ ≈ (i − 0.5) × ΔF`. The [analyzer](../voice-analyzer.js) pools 8–100 fresh fits
-  using a weighted median. A gap longer than 0.2 seconds, or four fits
+  `Fᵢ ≈ (i − 0.5) × ΔF`. The [analyzer](../voice-analyzer.js) normally pools
+  8–100 fresh fits using a weighted median. During startup four consecutive
+  fits can suffice if all four peaks are present, the raw and tracked
+  spacings agree and the upper peaks are stable. A gap longer than 0.2 seconds, or four fits
   showing a consistent shift in F2, F3 and spacing relative to an earlier
   stretch, reduces the influence of older fits on the meter. The vowel
   classifier keeps the longer context. One isolated estimate cannot
-  dominate the new median. Brief holds bridge gaps without adding evidence.
+  dominate the new median. A fourth peak can briefly be inferred from
+  prior support when the current upper assignment is ambiguous. That guard
+  expires after 60 ms or a gap. Brief display holds add no new evidence.
   The pool expires after 0.6 seconds without a fresh fit. The meter still
   responds to vowel shape, so repeat the same sounds when comparing takes.
 - **Recorded review.** The [clip analyzer](../recording-analysis.js) checks
@@ -252,8 +289,11 @@ for this app remain unestablished.
 
 The [review report](REVIEW_FOLLOWUP.md) compares the updated and previous
 builds on the same 100 speakers. The updated live system returned spacing
-at 813 of 913 eligible centers. Of these, 720 were within 5% of reference.
-Recorded analysis returned 898 estimates, of which 839 met that criterion.
+at 840 of 913 eligible centers. Of these, 757 were within 5% of reference.
+Recorded analysis returned 903 estimates, of which 846 met that criterion.
+Counting gaps, those results are 82.9% live and 92.7% recorded. The test
+uses labeled vowels in short English words. It does not measure a listener's
+impression, arbitrary conversation or a change between sessions.
 
 ### Live replay of labeled speech in earlier builds
 

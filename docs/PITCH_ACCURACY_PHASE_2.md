@@ -5,6 +5,29 @@ Run `node tools/pitch-accuracy.mjs --check` for the detector benchmark and
 command also measures the optional speech filter on the recorded passage.
 Both use local fixtures. The watch implementations need separate validation.
 
+## Follow-up checks for weak fundamentals and low tones
+
+The [acoustic validation report](ACOUSTIC_VALIDATION.md) adds coverage,
+errors and failure cases for short words, narration, singing, mains tones
+and imported audio. The Phase 2 tables below record earlier versions.
+
+- `npm run test:pitch-harmonics` challenges the period search with loud
+  third and fifth harmonics and a separate set of synthesized vowels. A
+  strong third harmonic can create a convincing trough at two thirds of
+  a period. Checking only integer multiples of that trough can land at
+  two periods and halve the displayed pitch. The updated detector looks
+  for a much deeper intermediate match and tests weak fundamentals.
+- `npm run test:hum` covers both 50 and 60 Hz interference, low notes,
+  background-only windows and pitched vowels. The app still admits
+  pitches down to 50 Hz. It checks for a strong narrow background line,
+  measures how its level compares with the quiet room and can retry the
+  pitch search after removing that component. The original spectrum
+  remains available to verify upper harmonics and formants.
+- Recorded analysis can check adjacent windows for support. In both modes
+  a stable tone can still be mistaken for voice. The room check and clip
+  guidance now identify possible low-tone interference. Pitch and
+  resonance can legitimately have different coverage.
+
 ## What changed
 
 The worklet supplies fixed sample hops at 60 Hz. A shared YIN detector compares

@@ -37,6 +37,13 @@ unexpected. Leave names and client recordings out of the test notes.
   Compare **Live** with a timed average. The average can linger through a gap.
 - Repeat with a quiet voice, a higher pitch and background sound. Listen
   back before interpreting a change. A blank estimate can be appropriate.
+- In **Charts → Compare a held vowel**, set a baseline, pause and compare.
+  Confirm the last completed comparison stays labeled if a repeat fails.
+  Clear it, change the input and end practice. Confirm a new session has
+  no baseline. A clipped or interrupted sound should give no new result.
+- With spoken readings enabled, change the averaging interval. Confirm
+  the time window, units and missing readings make sense without looking.
+  Check that spoken alerts and feedback stay clear of recorded takes.
 - Use a personal target first without alerts and then with vibration enabled.
   Check a brief excursion and a sustained one. Recheck thresholds after
   changing the resonance range. Verify vibration on actual hardware.
@@ -57,8 +64,19 @@ unexpected. Leave names and client recordings out of the test notes.
 - Compare matched words at similar pitch and then a different prompt. Check
   the explanation when no comparison is available. Listen through a pause
   while watching for gaps in the trace.
+- Record two held vowels with a pause. Select **Use as reference** on the
+  first. Select **Choose another section** and adjust the suggested times.
+  Confirm the match and select **Compare two holds of one vowel**. Repeat
+  with a short or interrupted section and check the explanation.
+- Open a file with different voices on separate channels. Switch channels
+  and check that the selected voice is the one heard and measured. Repeat
+  for a section and reference playback. Switching channels in that file
+  should clear its earlier reference. A duplicate channel needs no picker.
 - Check **End**, **Review last take** and deletion from **Clips**. Reopen the
   app in airplane mode after one complete online load and repeat local practice.
+- On a busy device, check that Review plays the full saved phrase even
+  if the live display briefly falls behind. If the audio source disconnects,
+  verify that a shortened recording is identified before comparing it.
 - In a **Guest session**, change settings, calibrate, record and pin a reference.
   Start a fresh guest session. Confirm no earlier clips, custom text, targets,
   calibrations or references appear. Exit guest mode and verify saved settings
@@ -69,10 +87,11 @@ unexpected. Leave names and client recordings out of the test notes.
 ## Optional second devices
 
 - Pair a phone microphone using both QR and manual entry. Check expiry,
-  code confirmation, denied permission and retry. Speak and confirm the
-  live meter responds to the phone. Try disconnecting mid-recording, then
-  reconnect and check the room again. Verify **Stop microphone** on the phone
-  releases the mic. Test on the intended network.
+  matching digits on both screens, computer approval, denied permission
+  and retry. Hide the phone page and check that its mic turns off. Reconnect
+  and confirm the meter responds to speech through the phone. Disconnect
+  mid-recording, then reconnect and check the room again. Verify that
+  **Stop microphone** on the phone releases the mic. Test on the intended network.
 - On a [Wear OS watch](../wear/README.md), check that **Voice** starts with
   the mic off. Verify Start and Stop fit on the round screen. Check both
   cue switches, room sampling, the test patterns, a pause and leaving the

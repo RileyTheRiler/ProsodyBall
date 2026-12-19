@@ -1,59 +1,60 @@
 # Vox Ball follow-up review
 
-**Recommendation** — Keep these changes in review. Use live pitch and spacing for exploration. For a closer comparison, repeat the same vowel at a similar comfortable pitch, record it and examine the middle of the hold. Listen when ready. A gap means the evidence did not support a reading.
+The reviewed app code ends at `2f08f0b`. The earlier GitHub comparison build is `voice-feedback-review` at `3a8751f`. The checks below ran in the cloud. They do not cover a deployed site or a client session.
 
-## What changed for practice
+## Recommendation for this review build
 
-- **Charts → Compare a held vowel** sets a two-second reference for any vowel the speaker chooses. The display compares the overlapping formants, reports changes in spacing and F2 in Hz, and shows an overall shift in cents. It pauses if pitch changes by over two semitones. A new setup or session clears this temporary reference.
-- **Guided resonance setup** retains vowel summaries with the calibration. Extended setup repeats five prompts three times. A suggested vowel can be wrong, particularly for a different accent or inventory. The automatic comparison requires a stable classified vowel with a personal reference. The ring, averages and alerts stay on the same range throughout.
-- **Charts → LPC envelope and harmonics** plots the fitted model and measured spectrum at estimated harmonic positions. Each trace uses its own peak. Experimental tone balance is hidden by default. It cannot establish strain or vocal weight.
-- **Review a recording** allows dragging in either direction to select a section. Use Shift and an arrow key on the position slider to jump one second. Selection leaves the audio intact. Review and session summaries show coverage.
-- Headphone confirmation, adjustable monitoring level and sustained-tone muting reduce some feedback risks. Check the output at low volume. The detector can miss feedback or mute a held tone.
-- Phone pairing discloses network services and shows matching digits on both devices. Verify them before speaking. The check depends on the user comparing the digits. The local Hue helper binds to loopback and keeps credentials outside the project. Necklace cues start disabled and require fresh, sustained evidence.
+Use pitch and spacing for exploration. For a comparison, repeat the same sound at a comfortable pitch and listen to both takes. Review a recording if the live signal is patchy. A gap means there was too little usable evidence. The app cannot establish perceived gender, anatomy, vocal health or treatment progress.
 
-## Replay of 1,200 words from 100 speakers
+[Practice guide](PRACTICE_GUIDE.md) · [Printable guide](../output/pdf/Vox-Ball-practice-guide.pdf) · [Detailed acoustic checks](ACOUSTIC_VALIDATION.md) · [Recording instructions](RECORDING_REVIEW.md)
 
-The [Hillenbrand procedure](RECORDING_REVIEW.md#how-to-reproduce-the-measurement-check) uses 913 eligible spacing targets. Each cell below gives **within 5% / emitted / eligible**. Missing readings stay in the last denominator. Center comparisons use the reference time, and vowel comparisons use the median of available estimates across the vowel. This is a known regression set. No tuning used the held-out speakers in this review.
+## What the two reviews changed
 
-| Analysis | Pitch at center | Spacing at center | Spacing across vowel |
+- **Gaps during a recording.** A delay in live analysis can leave the browser's microphone recorder running. In that case the app continues the recording, hides incomplete live averages and directs the speaker to Review. A WAV recording has a short backup buffer. If the actual samples are missing, the app tries to save the audio up to the gap and labels the shortened clip **Stopped early**.
+- **Live practice.** In **Charts → Compare a held vowel**, set a two-second baseline, rest, then select **Compare a second hold**. Choose your own vowel in any language. The app cannot verify that the vowels match. It checks steadiness, similar pitch and comparable formant support. The last successful pair stays labeled if a repeat fails. Changing setup or ending practice clears the baseline.
+- **Recorded practice.** Record two holds with a pause between them. Drag across the first or enter times. Choose **Use as reference** and **Choose another section**. Adjust the suggested boundaries before applying them. Confirm the match and select **Compare two holds of one vowel**. This checks the middle of both selections. It explains why a pair may be hard to compare. For phrases keep the extra hold option off.
+- **Choosing a speaker.** For distinct audio channels, choose the one with the voice you want. Review plays and measures that same channel in the full take, excerpts and pinned comparison. A switch clears the reference from that file. Mono and identical tracks need no channel controls. Use the same recorder and file type when possible.
+- **Understanding the display.** Lower, Middle and Upper are thirds of the selected range. Details show physical measurements and the scale in use. The ball and meters use consistent colors. Optional screen-reader announcements distinguish live readings, timed summaries and gaps. An alert has priority over a routine cue.
+- **Personal setup.** Three optional rounds repeat five vowel prompts. A suggested vowel can be wrong across speakers and languages. Automatic comparisons require a stable classification and a personal example of that sound. The main meter and alerts keep their selected scale. Changing that scale can change the meter on identical audio.
+- **Comfort and privacy.** Feedback is goal-neutral. The optional warm-up, live rest reminders and end-of-session comfort check support speaker choice. Tone balance starts hidden. Headphone confirmation, gain control and sustained-tone muting reduce some monitoring risks. Check the output at low volume. The detector can miss feedback or mute a held tone.
+- **Connected devices.** Phone pairing describes the network services and shows digits for the user to compare before speaking. The Hue helper binds to loopback and keeps credentials outside the project. Necklace cues start disabled. Local practice and tests serve only the offline app assets. A guest session keeps separate preferences and clears clips on reload. Downloads remain on the device.
+
+## Did the live regression recover?
+
+Yes on the known benchmark. The [Hillenbrand recordings](https://doi.org/10.1121/1.411872) include short English words from 100 evaluation speakers, 12 words each. The app received audio without speaker or word labels. Each table entry gives **within 5% / readings issued / eligible targets**. A withheld reading stays in the final denominator. See the [scoring procedure](RECORDING_REVIEW.md#how-to-reproduce-the-measurement-check).
+
+| Build and mode | Pitch at center | Spacing at center | Median spacing across vowel |
 | --- | ---: | ---: | ---: |
-| Live at `3a8751f` | 1,172 / 1,200 / 1,200 | 725 / 814 / 913 | 824 / 907 / 913 |
-| Live after review | 1,174 / 1,200 / 1,200 | 720 / 813 / 913 | 823 / 906 / 913 |
-| Recorded after review | 1,175 / 1,200 / 1,200 | 839 / 898 / 913 | 845 / 910 / 913 |
+| Live, original review branch `3a8751f` | 1,172 / 1,200 / 1,200 | 725 / 814 / 913 | 824 / 907 / 913 |
+| Live, interim `c9cb250` | 1,174 / 1,200 / 1,200 | 720 / 813 / 913 | 823 / 906 / 913 |
+| Live, updated | 1,174 / 1,200 / 1,200 | **757 / 840 / 913** | 828 / 904 / 913 |
+| Recorded, interim `c9cb250` | 1,175 / 1,200 / 1,200 | 839 / 898 / 913 | 845 / 910 / 913 |
+| Recorded, updated | 1,175 / 1,200 / 1,200 | **846 / 903 / 913** | 847 / 911 / 913 |
 
-Recorded center results match the previously documented recording baseline. Correct spacing at the center including gaps was 91.9% recorded and 78.9% live. The strict live check **fails** by one emitted spacing and five accurate spacings. The 39-speaker development split moved in the opposite direction on accurate centers, from 282/320 emitted to 284/319 emitted out of 360 eligible. Changes to tracking and weighting affect which windows pass. These checks do not isolate a single cause or establish an overall improvement.
+The updated live center score is **82.9% including gaps** and 90.1% among issued estimates. The recorded score is **92.7% including gaps** and 93.7% among issued estimates. The original review branch issued 898 recorded estimates, of which 839 were within 5% of the reference. Both checks passed against the unchanged thresholds in the [original manifest](../fixtures/holdout/manifest.json). This is a regression check on familiar material. Development used a separate group of 39 speakers.
 
-Run the following after preparing the local audio. The final command exits nonzero on the current live regression. The ordinary test suite works without private copies of the research audio.
+There are tradeoffs. Three fewer live vowel medians were available than on the original branch. The whole-take median agreed within 5% for 92 of 100 speakers in both modes. Recorded whole-take agreement was previously 93 of 100. These whole-take medians give more weight to sounds that provide longer usable readings.
 
-```sh
-node tools/holdout-eval.mjs --check
-node tools/holdout-eval.mjs --live --check
-```
+**R-colored vowels are separate.** Among 100 such words, 19 lacked complete reference formants. Live analysis issued 12 of the other 81 center estimates, with 3 more than 0.10 of the meter range from the label-derived value. Recorded analysis issued 39, with 4 that far away. Those numbers are outside the 913-target comparison. A speaker can get a valid pitch and no usable spacing on these sounds.
 
-The reserved manifest records [DiapixFL](https://doi.org/10.7488/ds/139) as a candidate for independent English and Spanish testing. Its [vowel table](https://zenodo.org/records/14411925) lists F1 through F3. Audio access, alignment and a separate scoring protocol are unresolved. No multilingual scores are claimed.
+## What improved the readings
 
-## Synthetic recordings
+1. A strong upper harmonic could move pitch to a multiple of the true period. The detector checks for a stronger intermediate match. It reuses the same sample arithmetic across four lags for speed.
+2. A room tone around 50 or 60 Hz could masquerade as a low voice. The live path uses the measured background to decide when to retry. Recorded analysis can also use neighboring frames. Genuine low voices remain possible. A steady tone can still trigger the caution.
+3. A constant tolerance in Hz rejected some vowels when the entire filter pattern was scaled up. Complete four-peak fits can now scale their tolerance. Incomplete fits keep the stricter fixed test. A short, corroborated four-peak sequence can start live feedback earlier. An ambiguous fourth peak has at most 60 ms of support from a preceding fit.
+4. In recordings, a broad peak can split into two apparent resonances. Extra checks on bandwidth, peak overlap and alternate fits reduce that error. More audio can still improve evidence, especially when there is a quiet interval.
 
-The fixed seed 1963441 challenge has 180 clips per table cell. Values are **emitted / within 5% / over 10% error** for valid targets. The two-resonator condition has no spacing target and counts false readings.
+## What remains uncertain
 
-| Condition | Four or five resonators | Three resonators | Two resonators |
-| --- | ---: | ---: | ---: |
-| Clean | 158 / 141 / 6 | 113 / 105 / 5 | 0 of 180 |
-| 20 dB | 78 / 72 / 1 | 39 / 39 / 0 | 0 of 180 |
-| 12 dB | 37 / 34 / 0 | 10 / 10 / 0 | 0 of 180 |
+No automatic gender score or universal target follows from these results. The automatic comparison never substitutes a population mean for a missing personal baseline. A cents change combines formants and can vary with pitch or vowel choice. It does not measure perceived change. A single vowel also cannot represent a speaker’s conversation.
 
-The two additional seeds 5142 and 623003 produced zero readings in 1,080 two-resonator cases. Under noise, high precision among the few readings can coexist with very low coverage. A steady hold and a quieter room can help. Confidence thresholds should stay visible in the test results.
+Synthetic tests, English vowels, three narrators and sustained singing cover different questions. None supplies an independent trial with gender-affirming voice clients. There is no new multilingual formant validation. [DiapixFL](https://doi.org/10.7488/ds/139) remains a candidate for separate English and Spanish checks. The [associated vowel table](https://zenodo.org/records/14411925) covers F1 through F3. Suitable recording access, alignment and scoring are unresolved.
 
-## Live pitch sweep
+The reviewers’ original E1-E12 scripts were unavailable. The repository checks are separate experiments. Unverified proposals include changing the main meter automatically by vowel, running additional live LPC orders every frame, time-aligning different readings of a phrase and using a neural formant tracker. Validate accuracy, time and failure behavior before using any of these to guide a client.
 
-`node tools/held-vowel-grid.mjs --rate=48000` varies pitch from 90 to 400 Hz with fixed filters, four vowels and two tract scale factors. It scores the median after warm-up. Of 256 holds, 224 yielded readings. Of those, 218 stayed within 0.10 of the matching 130 Hz control value. Six /u/ holds at scale 1.17 exceeded that difference when F4 dropped out. All 32 /i/ holds at that scale failed the fit check even with four detected poles. Relaxing the gate could also admit wrong pole assignments. The 11,776 timed capture steps had a median of 1.67 ms and a 95th percentile of 2.90 ms in one cloud run. Device latency includes other costs.
+## What was exercised
 
-The personal-reference arithmetic test uses the same known vowel with a uniform 6% shift, about 101 cents. It tests the formula independently of audio extraction. It cannot establish across-session repeatability. The review authors’ original E1–E12 scripts were unavailable. The repository tests and the new grid are separate experiments.
-
-## Verification and limits
-
-- `npm run test:all` passed after the module split, including the fixed recording challenge. The subsequent core rerun passed 673 unit tests and the audio, evaluation and pitch checks.
-- Chromium and Firefox exercised small windows, keyboard controls, audio permissions, guest sessions, phone simulation, file import, playback, section selection and offline reload. At 320 × 180 and 320 × 256 the app scrolls to expose controls. A Chromium axe scan of the menu and expanded charts returned no WCAG A/AA findings for the tested states.
-- C++ host checks and 15 Kotlin host tests passed. No physical Bluetooth device, Android package, watch, iOS Safari session, real microphone path or screen reader was tested in this cloud run.
-- Matched-vowel changes are exploratory. Automatic switching of the main meter, continuous extra LPC solves, trajectory-based ceiling selection, corrected harmonic weighting and time-warped phrase comparison remain unvalidated. The current recording comparison retains aggregate reference data and checks pitch, coverage and comparable analysis settings.
-- These tests do not measure perceived gender, comfort, vocal health or therapy outcomes. The app cannot infer a client's goals. Follow the speaker’s own description of what they want to explore.
+- The [CI workflow](../.github/workflows/ci.yml) splits the full suite into three groups. The final check ran these groups in a clean copy with Node 22. They include 722 unit tests, generated constants, audio fixtures, pitch checks, resonance evaluations and the fixed recording challenge. The new `npm run test:practice` group covers paired holds, high pitches, strong harmonics and mains hum. Run `npm run test:all` for all three groups. See [timings](ACOUSTIC_VALIDATION.md#timing-and-numerical-checks) for the remaining slow frames.
+- Chromium and Firefox passed `npm run test:browser-matrix` in a clean checkout. Tests include input cancellation, guest mode, the simulated phone link, local files, playback, selected channels, keyboard input, zoomed layouts and offline reload. The channel tests included duplicate and separate tracks. Both browsers also recovered a 240 Hz segment from a recording made during a gap in the live callback stream.
+- Chromium and Firefox layout checks included viewports down to 320 × 180 and a 280-pixel-wide case, with regular and doubled text. The app uses scrolling when space is short. The axe checks returned no violations on the tested welcome, settings, live charts and recording states at 320 × 568. Linux WebKitGTK also exercised held-vowel review, channel changes and the tested short layouts.
+- Earlier C++ host checks and 15 Kotlin host tests passed. No physical microphone path, iPhone Safari, Android device, Bluetooth accessory, watch or real screen reader was tested in this cloud environment. Device timing, network pairing outside the simulator and user experience with assistive technology remain open.

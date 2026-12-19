@@ -4,12 +4,26 @@ Use **Review a recording** to open an existing file without starting the microph
 For a new take, start live practice, press **Record**, then **Done**. In **Clips**,
 choose **Review**. The last take is also available from the session summary.
 
+If **Clips** says the live readings had a gap, listen to the recording and
+choose **Review**. The browser can keep recording when live readings fall
+behind. Review checks the saved sound from the beginning. If you see **Stopped
+early**, check where the clip ends before comparing two takes.
+
 Listen when ready. Tap the graph to seek or drag across the whole recording
 to select a section. Adjust the start and end before applying it. The position
 slider supports fine steps with the arrow keys and one-second jumps with Shift
 and an arrow key. A gap
 means there was too little evidence for a reading at that moment. The app leaves
 gaps in place when you play or scrub through the audio.
+
+When a file has different audio on different channels, listen for the
+voice you want. Review starts with the channel with the most variation,
+which can be a louder speaker or background noise. Select **Voice channel**
+and press **Use channel** to switch. Review plays and analyzes just that
+channel, including sections and reference playback. A switch returns to the
+whole recording and clears a reference from that file. Original audio and
+downloads stay intact. If the voices share a channel, choose a section
+where only one person speaks.
 
 ## Listen to one section
 
@@ -21,8 +35,9 @@ recording** to return. Your original clip, its download and its entry in
 **Clips** stay intact.
 
 For a comparison, try recording the same vowel twice with a pause between
-attempts. Select the first hold and choose **Use as reference**. Return to
-**Whole recording** and select the second hold. Two selections from one
+attempts. Select the first hold and choose **Use as reference**. Select
+**Choose another section** and adjust the suggested start and end to the
+second hold. Confirm with **Review section**. Two selections from one
 recording must be separate, with no overlap. The same comparison checks
 apply as for two files.
 
@@ -35,12 +50,35 @@ recording contains too little vowel sound overall. Playback for a selection
 uses the analyzed channel at 22.05 kHz. Its working copy is released
 when you close review or switch files.
 
+## Compare two holds of one vowel
+
+Select **Same words or vowel, similar mic setup** only if both sounds match.
+For one steady vowel on each side, also select **Compare two holds of one
+vowel**. For phrases, leave the second box off. Take time to listen first.
+Check **See hold measurements** if you want the two pitches, two median
+spacings, the difference in Hz and how much time supported each estimate.
+
+The comparison looks for at least half a second between the first and last
+usable pitches. It trims about a tenth from each end, up to 150 ms. The
+middle needs at least 0.4 seconds and 70% coverage with the same kind of
+formant support. Gaps over 150 ms, clipped windows, a pitch span over two
+semitones across the middle 80%, or a spacing ratio above 1.05 across the
+middle half stop the comparison. The two holds must agree on use of F4
+and their typical pitches must be within two semitones.
+
+The app describes overlapping middle halves or medians within a factor of
+1.03 as overlapping or close. A direction requires separate ranges and a
+larger ratio. These are practical display choices. They cannot establish
+that you repeated a vowel, heard a difference or changed your usual voice.
+If the check declines a comparison, try a steady middle section, or use
+playback on its own. You never have to force a hold to get a result.
+
 ## Compare by ear
 
 1. Select **Use as reference** on the first take or section.
 2. For two clips already in **Clips**, close Review and review the second
-   clip. For two sections of one file, return to **Whole recording** and
-   select the second section.
+   clip. For two sections of one file, select **Choose another section**
+   and adjust the boundaries.
 3. For separate imported files, select **Keep reference audio** after
    pinning the first file, then **Choose another file**. Without that
    choice, only measurements remain available when you change files.
@@ -80,7 +118,8 @@ was produced.
 
 - Pitch is the median fundamental frequency (F0) of accepted frames, in Hz. The
   pitch range covers the middle 80% of readings.
-- The resonance estimate is the median **formant spacing** (ΔF) in Hz. Its range
+- The main resonance cue shows the lower, middle or upper third of the meter.
+  **Measurements and ranges** shows median **formant spacing** (ΔF) in Hz. Its range
   covers the middle 50% of supported estimates. These intervals describe variation
   within a recording. They do not quantify measurement error.
 - The supported share is the proportion of pitched time with a usable spacing
@@ -113,8 +152,12 @@ strain, health or treatment progress.
 The file is decoded in the browser. Analysis uses a worker when available and
 can yield between batches on the main thread. It works with the cached app
 offline. Review needs a file the browser can decode, up to 10 minutes and 64 MiB.
-For multichannel files the analyzer chooses the channel with the most signal
-variation. Use one voice at a time. A louder music or noise channel can dominate.
+If the browser cannot decode the file, try the original WAV or MP3. Use the
+same recorder, settings and file type for comparisons when possible. Changing
+formats can affect estimated formants. Converting a compressed recording to WAV
+cannot restore the original signal. For identical channels the original file
+plays without a channel picker. For distinct channels Review uses one 22.05 kHz
+mono preview. A saved clip remembers the selection in this tab.
 
 Review pauses live measurement and delayed audio feedback. A live session can
 keep the microphone open while you listen back. End the session to release it.
@@ -126,6 +169,11 @@ The [follow-up review](REVIEW_FOLLOWUP.md) gives current coverage and
 failure counts. The tables below record earlier versions of the estimator.
 
 ## How to reproduce the measurement check
+
+The [latest recorded and live results](REVIEW_FOLLOWUP.md#did-the-live-regression-recover)
+include missed readings. The [acoustic checks](ACOUSTIC_VALIDATION.md) also cover
+low voices, hum, spoken passages, sustained sounds and file formats.
+The tables below retain historical results to show the effects of earlier changes.
 
 The optional benchmark uses the original recordings from
 [Hillenbrand, Getty, Clark and Wheeler (1995)](https://doi.org/10.1121/1.411872).

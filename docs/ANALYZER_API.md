@@ -2,21 +2,24 @@
 
 This document defines the stable interface between the DSP analyzer and UI/game modes.
 
-## Analyzer output contract
+## Live measurements and display values
 
-`VoiceAnalyzer.metrics` emits normalized values in `[0, 1]`:
+Use [measuredPitch and measuredResonance](../live-feedback.js) for the current indicators. A missing reading is `null`. The value zero is a valid resonance position. A reading requires current input, a running audio context, a usable pitch and an accepted frame. Paused feedback, a pending room check or clipping blocks a reading. A frame older than 150 ms is stale. A held ring adds no fresh measurement. [SessionController](../session-controller.js) samples at the analysis cadence, independently of rendering.
 
-- `bounce`: pitch-variance expressiveness.
-- `tempo`: not computed (always `0`); kept for compatibility.
-- `vowel`: sustained voiced-vowel continuity.
-- `articulation`: high-frequency consonant clarity (noise-floor normalized).
-- `syllable`: onset impulse for separated syllables.
-- `pitch`: user-adaptive pitch position.
-- `energy`: adaptive energy position (P50/P90 normalized).
-- `resonance`: smoothed resonance/formant-derived signal.
-- `snrDb`: smoothed per-frame a-posteriori SNR over the voice band (300–3500 Hz), in dB.
-- `snrTier`: coarse noise-trust tier — `'green'` (≥20 dB), `'yellow'` (10–20 dB), `'red'` (<10 dB).
-- `snrConfidence`: `[0,1]` trust derived from SNR; drives reliability and (later) UI vividness / haptic gating.
+`VoiceAnalyzer.metrics` also contains values for animation and diagnostics. Some change gradually or decay after a measurement ends.
+
+| Field | Meaning |
+| --- | --- |
+| `pitch`, `pitchEffort` | The same adaptive position in the pitch range, from 0 to 1. Neither estimates vocal effort. |
+| `resonance` | Position in the current span from 0 to 1, or `null`. Check `resonanceHeld` before counting a new estimate. |
+| `bounce`, `vowel`, `articulation` | Recent pitch variation, sustained voicing and high-frequency energy cues. |
+| `energy` | Relative energy using the speaker's recent level distribution. A sustained vowel can have a value of zero. |
+| `attack`, `weight` | Decaying onset cue and experimental tone proxy. Use `onsetMeasurement` for a single voiced onset. |
+| `snrDb`, `snrTier`, `snrConfidence` | Smoothed voice-band signal-to-noise estimate in dB, its tier and confidence. Tiers start at 10 dB for yellow and 20 dB for green. |
+| `speechLikelihood` | Optional gate score. The gate defaults to allowing all frames. |
+| `resMethod`, `resSteadiness` | Legacy estimator diagnostics. The live spacing path uses the canonical LPC fit. |
+
+The app has no tempo-variation reading. The syllable state is internal. The [practice guide](VOICE_ACOUSTICS.md) describes how to interpret current readings, windowed summaries and the separate recording analysis.
 
 ## Confidence contract
 
@@ -34,8 +37,7 @@ estimate). See `docs/DSP_CONTRACT.md` for the canonical feature-packet definitio
 ## Pitch fields and the update rate
 
 - `currentPitch`: this frame's pitch in Hz, `0` when the frame has none. Use it for "is the
-  voice pitched right now" and for anything recorded or averaged (clip review, phrase takes,
-  session statistics).
+  voice pitched right now" inside analysis. Recorded review measures decoded audio separately.
 - `lastPitch` is the legacy alias of `currentPitch`, including zero during silence.
 - `lastVoicedHz` is held through unvoiced frames. Only for
   analysis that needs a recent F0 when the current frame has none (tilt band placement).
@@ -60,14 +62,16 @@ estimate). See `docs/DSP_CONTRACT.md` for the canonical feature-packet definitio
 
 ## UI integration rules
 
-- UI/game logic should read metrics only through `analyzer.metrics`.
+- Use [alertValue](../live-feedback.js) for live cue thresholds. Use the clearly labeled windowed or session summaries for longer intervals.
 - Do not re-normalize metrics in mode-specific renderers.
 - Feature additions that need raw DSP values should be introduced via explicit analyzer fields and documented here.
 
 ## Recording ownership boundary
 
 - `VoiceAnalyzer` owns the input `MediaStream`, `AudioContext`, source and analyser nodes for the
-  session. `VoiceAnalyzer.stop()` stops tracks, disconnects the source and closes the context.
+  session. `VoiceAnalyzer.stop()` stops tracks, disconnects the source, closes the context
+  and drops the short-term waveform, spectra and analysis workspaces. A saved clip,
+  the last session's summary and the reusable room calibration have separate owners.
 - The recorder borrows `analyzer.stream` or receives continuous samples from
   `analyzer.capture`. For a playing file without a worklet it owns a separate
   output stream. Stopping a take leaves the shared session input running.
@@ -88,6 +92,6 @@ On supported browsers the capture processor emits a 4,096-sample mono window and
 
 The audio thread owns the rolling buffers and a pool of three transferable packets. The main thread computes the spectra and synchronous YIN from the same packet. The two main spectra share a transform and have independent linear-magnitude smoothing histories. VoiceAnalyzer.update is a no-op in this mode. Without AudioWorklet, update reads native AnalyserNodes on the caller's clock. That compatibility path has timing limitations.
 
-VoiceAnalyzer.captureStats describes the last input. The mode is sample-clock or polling. Input and context sample rates can differ. Missing track settings stay unknown. The counters measure windows, so several clipped windows can represent one overloaded interval. A plateau at a digital rail or an over-range value suppresses current confidence. This check cannot detect every form of analog clipping. Three in-flight packets bound the queue. A skipped sequence increments dropped, and a packet over 100 ms late is discarded. The analyzer clears current evidence on suspension. The browser can suspend the audio context independently of rendering.
+VoiceAnalyzer.captureStats describes the last input. The mode is sample-clock or polling. Input and context sample rates can differ. Missing track settings stay unknown. The counters measure windows, so several clipped windows can represent one overloaded interval. A plateau at a digital rail or an over-range value suppresses current confidence. This check cannot detect every form of analog clipping. Three in-flight packets bound the queue. A skipped sequence increments `dropped`. A packet more than 100 ms late cannot supply a live reading. During an explicit worklet WAV recording, a running context can still supply contiguous samples to the [recorder](RECORDING_LIFECYCLE.md#audio-clock). The analyzer clears current evidence on suspension. The browser can suspend the audio context independently of rendering.
 
 VoiceAnalyzer.onMeasurement(dt) runs once per completed analysis. Session pitch uses the current pitch when confidence exceeds 0.35. The display animation can interpolate independently. Pitch confidence returns to zero on an unvoiced window. Session prosody integrates eligible voiced time separately from the rolling sparkline. Guided calibration is excluded from these totals. A change of display span resets the control-scale aggregate.

@@ -2,14 +2,19 @@
 
 Vox Ball is a browser-based voice practice tool. Follow pitch and resonance
 while speaking, listen to recordings and compare matched takes. Choose changes
-that fit your own goals. Start with [Voice acoustics for practice and review](docs/VOICE_ACOUSTICS.md).
+that fit your own goals. Start with the [practice guide](docs/PRACTICE_GUIDE.md)
+or its [one-page printable version](output/pdf/Vox-Ball-practice-guide.pdf).
+[Voice acoustics for practice and review](docs/VOICE_ACOUSTICS.md) explains how
+to read the feedback and where it can go wrong.
 
 ## Quick start
 
 - **Start live practice** uses the microphone. Do the room check in quiet.
   Try changing pitch, holding a vowel, or making a crisp consonant.
-- **Charts → Compare a held vowel** sets a temporary two-second reference.
-  Repeat the same vowel at a similar pitch to see changes in spacing and F2.
+- **Charts → Compare a held vowel** works with a vowel in any language.
+  Choose **Set baseline**, hold for two seconds, then rest. Choose
+  **Compare a second hold** and repeat at a similar, comfortable pitch.
+  **See measurements** shows spacing, F2 and a shift in cents.
   See [the follow-up review](docs/REVIEW_FOLLOWUP.md) for limitations.
 - **Record** and **Done** save a take in this tab. **Clips** lets you listen,
   review, download or delete.
@@ -18,7 +23,10 @@ that fit your own goals. Start with [Voice acoustics for practice and review](do
   words. **Done** analyzes your recording and **Repeat** keeps the prompt.
 - **Review a recording** opens a file directly, without a mic. Use
   **Focus on a section** to loop a vowel or compare two parts of a take.
-  Choose **Use as reference** to switch between two sounds. For two
+  Choose **Use as reference**, then **Choose another section**. Check the
+  boundaries and confirm the match. For steady vowels, choose **Compare
+  two holds of one vowel**. If the speakers are on separate tracks,
+  **Voice channel** controls which one Review plays and measures. For two
   imported files, check **Keep reference audio** before choosing the
   second file. Closing Review releases that audio. The
   [recording guide](docs/RECORDING_REVIEW.md) covers comparisons, gaps,
@@ -73,7 +81,7 @@ See [`IMPROVEMENT_SUGGESTIONS.md`](./IMPROVEMENT_SUGGESTIONS.md) for a prioritiz
 
 - Pitch detection via YIN analysis on time-domain audio data
 - High-pass filtering at 2 kHz for a high-frequency sound cue
-- Energy envelope zero-crossing detection for syllable segmentation
+- Adaptive energy thresholds for detecting syllable onsets
 - Sustained voicing duration tracking for vowel elongation measurement
 
 For live pitch and optional spectral brightness cues on a Wear OS watch,
@@ -81,6 +89,11 @@ see [the native watch app](wear/README.md). Use the browser for recording
 review and formant spacing.
 
 ## Analyzer architecture notes
+
+For local practice, run `npm start` with Node.js 22 or newer and open
+`http://127.0.0.1:3000`. You can set `PORT` to choose a different port.
+The local server serves the offline app assets on loopback. Keep research
+audio, credentials and development files out of any site you publish.
 
 - Shared analyzer normalization and reliability gating helpers live in `dsp-utils.js`.
 - Internal analyzer/UI contract is documented in [`docs/ANALYZER_API.md`](./docs/ANALYZER_API.md).
@@ -90,7 +103,13 @@ review and formant spacing.
 ## Regression harness
 
 - Run `npm run test:audio-fixtures` to validate reference analyzer frame fixtures.
-- Run `npm run test:all` for unit tests, fixtures, pitch, live resonance and the recorded spacing challenge.
+- Run `npm run test:all` for unit tests, fixtures, pitch, live resonance, the
+  recorded spacing challenge and the practice checks.
+- Run `npm run test:browser-matrix` for Chromium and Firefox, including offline use.
+- Run `npm run test:practice` for just the generated audio checks on paired
+  holds, pitch changes, strong harmonics, interference and pauses. The
+  [review report](docs/REVIEW_FOLLOWUP.md) covers file formats, recorded
+  speech, within-note comparisons, coverage and unresolved errors.
 - `npm run test:eval-pipeline` runs the full audio→features pipeline over the Rainbow Passage
   at **two frame rates**: the historical 93 ms chunked walk and the app's real
   60 Hz hop. They are different operating points — every EMA rate and
@@ -125,7 +144,8 @@ for sources, examples and limitations.
 
 **How to read the ring.** The ring, resonance marker and vibration rules use
 `resonanceControl`, the position inside a default reference range or a range
-measured in guided setup. The ring fades during a gap. Window averages can
+measured in guided setup. Lower, Middle and Upper refer to thirds of that
+range. The ring fades during a gap. Window averages can
 briefly retain earlier measurements. The recording comparison uses spacing
 in Hz across similar takes.
 
