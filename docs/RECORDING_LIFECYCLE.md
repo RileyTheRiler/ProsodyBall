@@ -26,6 +26,9 @@ what the browser has emitted. The UI tells the user when a limit caused the stop
 | Private stream for a playing file on browsers without a worklet | Active `RecordingAttempt` | Finalization, failure, cancellation, or page hide |
 | Per-take metric snapshots | Active `RecordingAttempt` | Summary/phrase analysis, failure, cancellation, or page hide |
 | Saved audio `Blob` | `recordings[]` entry | Delete, Clear all, or page close/reload |
+| Imported comparison audio, only when explicitly selected | Active recording review | Uncheck, replace, clear reference, close review or page hide |
+| Reference section preview from a saved clip | Active reference player | Change selection or file, replace or delete reference, close review or page hide |
+| Reference player and URL | Active reference playback | End, error, stop, switch, seek, delete, replace, close or page hide |
 | Playback object URL | Current playback consumer | Stop, ended, playback error, replacement, deletion, restart, or page hide |
 | Download object URL | Download hand-off consumer | One-second post-click grace timer or page hide |
 | Playback `Audio` and its listeners | Current playback consumer | Stop, ended, error, replacement, deletion, restart, or page hide |

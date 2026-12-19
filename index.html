@@ -2073,6 +2073,14 @@
       <section class="review-compare" id="reviewCompare" aria-label="Compare recordings" hidden>
         <h3>Compare takes</h3>
         <p id="reviewReferenceNote"></p>
+        <label id="reviewRetainLabel" hidden>
+          <input type="checkbox" id="reviewRetain"> Keep reference audio for playback until I close Review.
+        </label>
+        <div id="reviewListen" role="group" aria-label="Compare by ear" hidden>
+          <button id="reviewListenRef" type="button" aria-label="Play reference">Reference</button>
+          <button id="reviewListenCurrent" type="button" aria-label="Play this take from the start">This take</button>
+        </div>
+        <p id="reviewListenMessage" class="review-caption" role="status" hidden></p>
         <label id="reviewMatchLabel" hidden><input type="checkbox" id="reviewMatch"> I used the same words or vowel and a similar mic setup.</label>
         <p id="reviewDifference" role="status" hidden></p>
         <div class="review-actions">

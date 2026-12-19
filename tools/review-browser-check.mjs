@@ -2,6 +2,29 @@
 // phone size. Also run this after killing the server for the PWA smoke test.
 import { synthVowel } from './synth-vowel.mjs';
 
+async function checkListening(page, duration) {
+  await page.click('#reviewListenRef');
+  await page.waitForFunction(expected => {
+    const r = window.voxGame.review;
+    const a = r.referencePlayer.active?.audio;
+    return a && !a.paused && a.currentTime > 0.03 && Math.abs(a.duration - expected) < .002
+      && r.audio.paused && window.voxGame.getRecordingResourceSnapshot().activeObjectUrls === 2;
+  }, { timeout: 5000 }, duration);
+  await page.click('#reviewListenCurrent');
+  await page.waitForFunction(() => {
+    const r = window.voxGame.review;
+    return !r.referencePlayer.active && !r.audio.paused && r.audio.currentTime > 0.03
+      && window.voxGame.getRecordingResourceSnapshot().activeObjectUrls === 1;
+  }, { timeout: 5000 });
+  await page.click('#reviewListenRef');
+  await page.click('#reviewForget');
+  if (!await page.evaluate(() => {
+    const r = window.voxGame.review;
+    return !r.reference && !r.retainedAudio && !r.referencePlayer.active && !r.referencePlayer.preview
+      && r.audio.paused && window.voxGame.getRecordingResourceSnapshot().activeObjectUrls === 1;
+  })) throw new Error('Reference playback remained active after clearing it');
+}
+
 export async function checkRecordingReview(page, { offline = false } = {}) {
   const expected = 1140;
   const samples = synthVowel({ f0: 150, formants: [570, 1710, 2850, 3990], seconds: 2, sampleRate: 44100 });
@@ -79,12 +102,21 @@ export async function checkRecordingReview(page, { offline = false } = {}) {
   }, { timeout: 5000 });
   await page.click('#reviewPlay');
   await page.click('#reviewPin');
+  if (!await page.evaluate(() => !window.voxGame.review.retainedAudio && !document.getElementById('reviewRetain').checked)) {
+    throw new Error('Uploaded reference audio was retained without opting in');
+  }
+  if (!offline) await page.click('#reviewRetain');
   await page.evaluate(() => window.reviewFile());
   await ready();
   await page.click('#reviewMatch');
   const difference = await page.$eval('#reviewDifference', el => el.textContent);
   if (!difference.includes('spacing 0 Hz')) throw new Error('Comparison failed: ' + difference);
-  await page.click('#reviewForget');
+  if (offline) {
+    if (!await page.$eval('#reviewListen', el => el.hidden)) throw new Error('Reference audio was available after changing files');
+    await page.click('#reviewForget');
+  } else {
+    await checkListening(page, 2);
+  }
   // Select and loop a portion, then compare two non-overlapping portions
   // of this same file. The player must physically end at the cut even if
   // background-tab timers and animation frames are suspended.
@@ -140,13 +172,14 @@ export async function checkRecordingReview(page, { offline = false } = {}) {
   if (!await page.$eval('#reviewDifference', el => !el.hidden && el.textContent.includes('Formant spacing'))) {
     throw new Error('Could not compare separate sections of a take');
   }
-  await page.click('#reviewForget');
+  await checkListening(page, .8);
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => !window.voxGame.review.active);
   const clean = await page.evaluate(() => {
     const g = window.voxGame;
     return !g.review.result && !g.review.reference && !g.review.audio.hasAttribute('src') &&
-      !g.review.pcm && !g.review.sourceBlob && !g.review.whole &&
+      !g.review.pcm && !g.review.sourceBlob && !g.review.whole && !g.review.retainedAudio &&
+      !g.review.referencePlayer.active && !g.review.referencePlayer.preview &&
       g.getRecordingResourceSnapshot().activeObjectUrls === 0 && !g.isRunning;
   });
   if (!clean) throw new Error('Review retained source audio after closing');

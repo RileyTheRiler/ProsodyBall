@@ -4821,7 +4821,10 @@ export class VoxBallGame {
       liveStreams: liveTracks > 0 ? 1 : 0,
       liveTracks,
       liveRecordingNodes: this._recordingAttempt?.fileOutput ? 1 : 0,
-      liveAudioElements: this.currentPlayback ? 1 : 0,
+      liveAudioElements: Number(!!this.currentPlayback) + Number(!!this.review?.url)
+        + Number(!!this.review?.referencePlayer?.active?.audio),
+      reviewReferenceBytes: (this.review?.retainedAudio?.size || 0)
+        + (this.review?.referencePlayer?.preview?.blob.size || 0),
       recordingTimers: Number(this._recInterval != null) + Number(this._recDurationTimer != null)
         + Number(this._recStopTimer != null) + urlState.objectUrlTimers,
       recordingListeners: this._recordingListenerCount,
@@ -5094,6 +5097,7 @@ export class VoxBallGame {
     this._showRecordingStatus = showError;
     this.review = new RecordingReview({
       urls: this._recordingUrls,
+      clipAudio: id => this.recordings.find(clip => clip.id === id)?.blob,
       // An imported recording could be from a different speaker.
       fileSettings: () => ({ span: RESONANCE_POPULATION_SPAN, ceilingHz: LPC_DEFAULT_CEILING_HZ }),
       canOpen: () => {

@@ -1,5 +1,6 @@
 import { checkRecordingSize, reviewAudio, sectionAudio, playbackWav } from './recording-review-client.js';
 import { analyzeSection } from './recording-analysis.js';
+import { ReferencePlayer } from './review-listening.js';
 
 export const AXIS = 33; // keep the cursor and time series clear of the Hz labels
 
@@ -21,13 +22,14 @@ const atHighPitch = hz => hz >= 260; // extra caution for the upper band in the 
 
 // A reference keeps only these numbers. In particular there is no Blob,
 // object URL, name, device ID or time series keeping a deleted take alive.
-export function referenceFor(result, id, phrase) {
+export function referenceFor(result, id, phrase, whole = result) {
   return {
     id, phrase, pitch: result.pitch?.medianHz, spacing: result.resonance?.spacingHz,
     pairedPitch: result.resonance?.pairedPitchHz, fullFit: fullFit(result),
     comparable: comparableCoverage(result),
     ceilingHz: result.ceilingHz, version: result.metricVersion,
     fromSec: result.fromSec, toSec: result.toSec,
+    duration: whole.duration, channel: whole.channel,
   };
 }
 
@@ -138,7 +140,7 @@ export function drawTrack(canvas, series, result, isPitch) {
 }
 
 export class RecordingReview {
-  constructor({ urls, fileSettings, onActiveChange, onResult, canOpen }) {
+  constructor({ urls, fileSettings, onActiveChange, onResult, canOpen, clipAudio = () => null }) {
     this.urls = urls;
     this.fileSettings = fileSettings;
     this.onActiveChange = onActiveChange;
@@ -146,6 +148,9 @@ export class RecordingReview {
     this.canOpen = canOpen;
     this.dialog = document.getElementById('recordingReview');
     this.audio = this.el('Audio');
+    this.clipAudio = clipAudio;
+    this.retainedAudio = null;
+    this.referencePlayer = new ReferencePlayer(urls, message => this.listeningState(message));
     this.reference = null;
     this.current = null;
     this.result = null;
@@ -155,11 +160,14 @@ export class RecordingReview {
     this.fileInput.addEventListener('change', () => {
       const file = this.fileInput.files?.[0];
       this.fileInput.value = '';
-      if (file) this.open({ id: Symbol(), name: file.name, blob: file, reviewSettings: this.fileSettings() });
+      if (file) this.open({ id: Symbol(), imported: true, name: file.name, blob: file, reviewSettings: this.fileSettings() });
     });
     for (const name of ['FileBtn', 'Another']) {
       this.el(name).addEventListener('click', () => {
-        if (this.canOpen()) this.fileInput.click();
+        if (!this.canOpen()) return;
+        this.referencePlayer.stop();
+        this.audio.pause();
+        this.fileInput.click();
       });
     }
     this.dialog.addEventListener('click', e => e.stopPropagation());
@@ -169,6 +177,22 @@ export class RecordingReview {
     this.el('PitchTab').addEventListener('click', () => this.select(true));
     this.el('SpacingTab').addEventListener('click', () => this.select(false));
     this.el('Play').addEventListener('click', () => this.play());
+    this.el('ListenRef').addEventListener('click', () => this.playReference());
+    this.el('ListenCurrent').addEventListener('click', () => {
+      if (!this.result) return;
+      if (!this.audio.paused) {
+        this.audio.pause();
+        this.seek(0);
+      } else {
+        this.seek(0);
+        this.play();
+      }
+    });
+    this.el('Retain').addEventListener('change', e => {
+      if (!this.current?.imported || comparisonScope(this.reference, this.result, this.current.id) !== 'same') return;
+      this.retainedAudio = !e.target.checked ? null : this.result.toSec
+        ? playbackWav(this.pcm, this.result.fromSec, this.result.toSec) : this.sourceBlob;
+    });
     this.el('Seek').addEventListener('input', e => this.seek(Number(e.target.value)));
     this.el('Focus').addEventListener('click', () => this.toggleEditor(this.el('SectionForm').hidden));
     this.el('Whole').addEventListener('click', () => this.displaySection(this.whole));
@@ -198,19 +222,23 @@ export class RecordingReview {
       point(e);
     });
     graph.addEventListener('pointermove', e => { if (graph.hasPointerCapture(e.pointerId)) point(e); });
-    this.audio.addEventListener('play', () => this.playState());
+    this.audio.addEventListener('play', () => {
+      if (!this.audio.paused) this.referencePlayer.stop();
+      this.playState();
+    });
     this.audio.addEventListener('pause', () => this.playState());
     this.audio.addEventListener('ended', () => this.playState());
     this.audio.addEventListener('timeupdate', () => this.cursor(this.audio.currentTime));
     this.el('Pin').addEventListener('click', () => {
       if (!this.result?.pitch) return;
       this.el('Match').checked = false;
-      this.reference = referenceFor(this.result, this.current.id, this.current.phrase);
+      this.clearReference();
+      this.reference = referenceFor(this.result, this.current.id, this.current.phrase, this.whole);
       this.renderComparison();
-      this.el('Forget').focus({ preventScroll: true });
+      this.el(this.current.imported ? 'Retain' : 'Forget').focus();
     });
     this.el('Forget').addEventListener('click', () => {
-      this.reference = null;
+      this.clearReference();
       this.renderComparison();
       this.el('Pin').focus({ preventScroll: true });
     });
@@ -232,7 +260,7 @@ export class RecordingReview {
     this.release();
     const controller = this.controller = new AbortController();
     const { signal } = controller;
-    this.current = { id: source.id, phrase: source.phrase };
+    this.current = { id: source.id, phrase: source.phrase, imported: !!source.imported };
     this.el('Name').textContent = source.label || source.name;
     this.el('Status').textContent = 'Reading audio on this device…';
     this.el('Status').classList.remove('is-error');
@@ -422,11 +450,52 @@ export class RecordingReview {
         : 'Review another recording to compare with this one.')
         : scope === 'overlap' ? label + ' overlaps this selection. Choose two separate sections or another recording.'
           : label + ' · ' + Hz(ref.pitch) + ' pitch' + (ref.spacing ? ' · ' + Hz(ref.spacing) + ' spacing' : '');
+    // Audio from another imported file is opt-in. Sections of the open
+    // file and existing clips are available without another retained copy.
+    this.el('RetainLabel').hidden = scope !== 'same' || !current.imported;
+    this.el('Retain').checked = !!this.retainedAudio;
+    const available = compare && (this.retainedAudio || this.clipAudio(ref.id)
+      || (ref.id === current.id && ref.toSec && this.pcm));
+    this.el('Listen').hidden = !available;
+    if (compare && !available) this.el('ReferenceNote').textContent += ' Only measurements were kept.';
+    this.listeningState();
     const mismatch = ref?.phrase && current.phrase && ref.phrase !== current.phrase;
     this.el('MatchLabel').hidden = !compare || !!mismatch;
     const show = compare && (mismatch || this.el('Match').checked);
     this.el('Difference').hidden = !show;
     this.el('Difference').textContent = show ? compareTakes(ref, this.result, current.phrase) : '';
+  }
+
+  playReference() {
+    if (this.referencePlayer.active) { this.referencePlayer.stop(); return; }
+    const ref = this.reference;
+    if (!ref || !this.current || this.el('Listen').hidden) return;
+    this.audio.pause();
+    if (ref.id === this.current.id && ref.toSec && this.pcm) {
+      this.referencePlayer.play(playbackWav(this.pcm, ref.fromSec, ref.toSec));
+    } else if (this.retainedAudio) {
+      this.referencePlayer.play(this.retainedAudio);
+    } else {
+      const clip = this.clipAudio(ref.id);
+      if (clip) this.referencePlayer.play(clip, ref.toSec ? ref : null);
+      else this.listeningState('Reference audio is no longer available.');
+    }
+  }
+
+  listeningState(message) {
+    const ref = this.el('ListenRef'), current = this.el('ListenCurrent');
+    const referencePlaying = !!this.referencePlayer.active;
+    const playing = !this.audio.paused && !this.audio.ended;
+    ref.classList.toggle('is-playing', referencePlaying);
+    ref.setAttribute('aria-label', referencePlaying ? 'Stop reference' : 'Play reference');
+    current.classList.toggle('is-playing', playing);
+    current.textContent = this.result?.toSec ? 'This section' : 'This take';
+    current.setAttribute('aria-label', (playing ? 'Stop ' : 'Play ') + current.textContent.toLowerCase()
+      + (playing ? '' : ' from the start'));
+    if (message !== undefined) {
+      this.el('ListenMessage').textContent = message;
+      this.el('ListenMessage').hidden = !message;
+    }
   }
 
   select(isPitch) {
@@ -447,6 +516,8 @@ export class RecordingReview {
 
   async play() {
     if (!this.audio.paused) { this.audio.pause(); return; }
+    this.referencePlayer.stop();
+    this.listeningState('');
     try {
       this.el('PlayerMessage').hidden = true;
       await this.audio.play();
@@ -460,6 +531,7 @@ export class RecordingReview {
   playState() {
     cancelAnimationFrame(this.raf);
     if (!this.result) return;
+    this.listeningState();
     const playing = !this.audio.paused && !this.audio.ended;
     this.el('Play').setAttribute('aria-label', (playing ? 'Pause ' : 'Play ') + (this.result.toSec ? 'section' : 'recording'));
     this.el('PlayIcon').toggleAttribute('hidden', playing);
@@ -474,6 +546,7 @@ export class RecordingReview {
 
   seek(time) {
     if (!this.result) return;
+    this.referencePlayer.stop();
     this.audio.currentTime = time;
     this.cursor(time);
   }
@@ -492,12 +565,24 @@ export class RecordingReview {
     slider.setAttribute('aria-valuetext', t.toFixed(2) + ' seconds, ' + (value ? this.el('TrackName').textContent + ' ' + reading : 'no reading'));
   }
 
+  clearReference() {
+    this.referencePlayer.clear();
+    this.reference = this.retainedAudio = null;
+    this.el('Retain').checked = false;
+    this.listeningState('');
+  }
+
   remove(id) {
-    if (this.reference && (id === undefined || id === this.reference.id)) this.reference = null;
+    if (this.reference && (id === undefined || id === this.reference.id)) {
+      this.clearReference();
+      if (this.current && this.result) this.renderComparison();
+    }
     if (this.current && (id === undefined || id === this.current.id)) this.close();
   }
 
   releaseAudio() {
+    this.referencePlayer.clear();
+    this.listeningState('');
     if (!this.url) return;
     this.audio.pause();
     this.audio.removeAttribute('src');
@@ -529,6 +614,8 @@ export class RecordingReview {
   close() {
     if (!this.active) return;
     this.release();
+    this.retainedAudio = null;
+    this.el('Retain').checked = false;
     this.dialog.close();
     this.onActiveChange(false);
   }

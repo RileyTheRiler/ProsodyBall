@@ -29,8 +29,27 @@ the selection, then checks neighboring frames, coverage and overload again.
 It estimates background sound from the whole file, excluding clipped windows
 and detected pitch. A short passage can yield an estimate even when the full
 recording contains too little vowel sound overall. Playback for a selection
-uses the analyzed channel at 22.05 kHz. Its temporary audio is released
+uses the analyzed channel at 22.05 kHz. Its working copy is released
 when you close review or switch files.
+
+## Compare by ear
+
+1. Select **Use as reference** on the first take or section.
+2. For two clips already in **Clips**, close Review and review the second
+   clip. For two sections of one file, return to **Whole recording** and
+   select the second section.
+3. For separate imported files, select **Keep reference audio** after
+   pinning the first file, then **Choose another file**. Without that
+   choice, only measurements remain available when you change files.
+4. Press **Reference** or **This take** (or **This section**) to switch
+   between sounds. Each starts from the beginning. Press the square to
+   stop. Listen for something you want to try again before comparing
+   numbers. The graph always belongs to the current take.
+
+Imported reference audio stays in this dialog until you clear or replace
+the reference or close Review. Closing leaves the measurements pinned.
+The app can still play a reference from **Clips** while that clip exists.
+Deleting the referenced clip clears its reference.
 
 ## Guided practice
 

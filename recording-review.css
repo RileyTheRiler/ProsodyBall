@@ -156,8 +156,23 @@
 #reviewDetails p { margin-bottom: 10px; color: var(--rv-muted); }
 .review-compare { margin: 8px 0 0; padding-top: 16px; border-top: 1px solid var(--rv-line); }
 .review-compare h3 { font-size: 1.04em; line-height: 1.3; margin: 0 0 5px; }
-#reviewMatchLabel { display: flex; align-items: center; line-height: 1.45; color: var(--rv-text); gap: 12px; margin-top: 7px; }
-#reviewMatch { accent-color: var(--rv-pitch); width: 20px; height: 20px; flex: none; }
+#reviewMatchLabel, #reviewRetainLabel { display: flex; align-items: center; line-height: 1.45; color: var(--rv-text); gap: 12px; margin-top: 7px; }
+#reviewMatch, #reviewRetain { accent-color: var(--rv-pitch); width: 20px; height: 20px; flex: none; }
+#reviewListen { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(8em, 100%), 1fr)); gap: 8px; margin: 12px 0; }
+#reviewListen button { padding-inline: 8px; color: var(--marker); }
+#reviewListenRef { --marker: var(--rv-spacing); }
+#reviewListenCurrent { --marker: var(--rv-pitch); }
+#reviewListen button::before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  flex: none;
+  background: currentColor;
+  clip-path: polygon(10% 0%, 100% 50%, 10% 100%);
+}
+#reviewListen button.is-playing { border-color: var(--marker); }
+#reviewListen button.is-playing::before { clip-path: inset(1px round 1px); }
+#reviewListenMessage { margin-block: 8px; }
 .review-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
 #reviewAnother { margin-top: 20px; width: 100%; background: transparent; }
 .recording-review .review-privacy { margin-top: 12px; text-align: center; font-size: .85em; }

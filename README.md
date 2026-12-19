@@ -14,7 +14,10 @@ that fit your own goals. Start with [Voice acoustics for practice and review](do
   prompt. **Exercises** lets you jump to a steady vowel or enter your own
   words. **Done** analyzes your recording and **Repeat** keeps the prompt.
 - **Review a recording** opens a file directly, without a mic. Use
-  **Focus on a section** to loop a vowel or compare two parts of a take. The
+  **Focus on a section** to loop a vowel or compare two parts of a take.
+  Choose **Use as reference** to switch between two sounds. For two
+  imported files, check **Keep reference audio** before choosing the
+  second file. Closing Review releases that audio. The
   [recording guide](docs/RECORDING_REVIEW.md) covers comparisons, gaps,
   measurement limitations and the reproducible speech benchmark.
 - **Play a file with the ball** gives feedback as an audio file plays.
