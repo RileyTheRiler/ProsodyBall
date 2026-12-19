@@ -17,9 +17,26 @@ export class DelayPanel {
     this.toggle = el('EnableToggle');
     this.select = el('OutputSelect');
     this.hint = el('OutputHint');
+    this.headphones = el('Headphones');
+    this.headphones.addEventListener('change', () => {
+      if (!this.headphones.checked) this.stop(true);
+      else this.update();
+    });
+    game.daf.onFeedback = () => {
+      this.headphones.checked = false;
+      this.stop(true);
+      const message = 'Monitoring muted after a sustained tone. Check your headphones and lower the volume.';
+      this.hint.textContent = message;
+      if (!this.panel.classList.contains('show')) game._showRecordingStatus?.(message);
+    };
+    el('Level').addEventListener('input', e => {
+      game.daf.setLevel(e.target.valueAsNumber / 100);
+      el('LevelValue').textContent = e.target.value + '%';
+    });
     navigator.mediaDevices?.addEventListener?.('devicechange', () => {
       // A default output may have fallen back from headphones to speakers.
       // Avoid reconnecting automatically, including when playback ends.
+      this.headphones.checked = false;
       const wasEnabled = game.dafEnabled;
       if (wasEnabled) this.stop(true);
       const warning = 'Audio devices changed. Check your headphones before turning monitoring back on.';
@@ -42,11 +59,12 @@ export class DelayPanel {
       game.daf.setBassFilter(game.dafBassFilter);
     });
     this.select.addEventListener('change', () => {
+      this.headphones.checked = false;
       game.dafOutputDeviceId = this.select.value;
       storage.setItem('vox:daf:outputDeviceId', this.select.value);
       if (game.dafEnabled) {
         this.stop(true);
-        void this.start();
+        this.hint.textContent = 'Output changed. Confirm your headphones to restart monitoring.';
       } else {
         this.hint.textContent = 'Output chosen. Enable monitoring when your headphones are ready.';
       }
@@ -84,7 +102,7 @@ export class DelayPanel {
     const g = this.game;
     const a = g.analyzer;
     const available = g.isRunning && !a.audioElement && !!a.source && (!a.feedbackPaused || g.dafEnabled);
-    this.toggle.disabled = !available || (this.switching && !g.dafEnabled);
+    this.toggle.disabled = !this.headphones.checked || !available || (this.switching && !g.dafEnabled);
     this.toggle.checked = g.dafEnabled;
     el('Btn').classList.toggle('active', g.dafActive);
     el('DelaySlider').value = g.dafDelayMs;
@@ -131,7 +149,7 @@ export class DelayPanel {
     const g = this.game;
     const a = g.analyzer;
     const ctx = a.audioCtx, source = a.source;
-    if (!g.isRunning || a.audioElement || a.feedbackPaused || !ctx || !source || g.dafActive || this.switching) {
+    if (!this.headphones.checked || !g.isRunning || a.audioElement || a.feedbackPaused || !ctx || !source || g.dafActive || this.switching) {
       this.update();
       return false;
     }
@@ -187,7 +205,11 @@ export class DelayPanel {
   }
 
   end() {
+    this.headphones.checked = false;
     this.stop(true);
+    this.game.daf.setLevel(.3);
+    el('Level').value = '30';
+    el('LevelValue').textContent = '30%';
     this.close();
     this.select.replaceChildren();
   }

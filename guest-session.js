@@ -25,12 +25,9 @@ export function setupGuestSession(game) {
       'A fresh session clears guest settings, clips and comparisons. Return to saved settings to leave guest mode. Files you downloaded stay on the device.';
     confirm.textContent = 'New guest session';
     exit.hidden = false;
-    // Import requires a reload, which clears the in-memory guest store.
-    // Keep it out of this session along with the device-wide reset.
     document.getElementById('settingsDataHint').textContent =
       'Guest settings last until reload. An export includes any calibration and practice preferences you set here. Keep it private.';
     document.getElementById('settingsReloadHint').hidden = true;
-    document.getElementById('importSettingsBtn').hidden = true;
     document.getElementById('resetSettingsBtn').hidden = true;
   }
   button.addEventListener('click', () => {

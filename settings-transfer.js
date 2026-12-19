@@ -3,6 +3,7 @@ import { parseVibrationPreferences, serializeVibrationPreferences } from './vibr
 
 const PORTABLE_KEY_PATTERNS = [
   /^vox:colorMode$/,
+  /^vox:(showTone|spokenSummary|stageMode)$/,
   /^vox:daf:(delayMs|bassFilter)$/,
   /^vox:goalMode$/,
   /^vox:motionPreference$/,
@@ -19,7 +20,7 @@ const PORTABLE_KEY_PATTERNS = [
 ];
 
 const BOOLEAN_KEYS = new Set([
-  'vox:alternatePalette',
+  'vox:alternatePalette', 'vox:showTone', 'vox:spokenSummary',
   'vox:daf:bassFilter',
   'vox:echoCancellation',
   'vox:noiseSuppression',
@@ -43,6 +44,7 @@ export function normalizePortableSetting(key, value) {
   if (!isPortableSettingKey(key) || typeof value !== 'string') return null;
   if (BOOLEAN_KEYS.has(key)) return normalizeBoolean(value);
 
+  if (key === 'vox:stageMode') return ['pitch','bounce'].includes(value) ? value : null;
   if (key === 'vox:colorMode') return new Set(['pitch', 'gender', 'resonance', 'blend']).has(value) ? value : null;
   if (key === 'vox:goalMode') return new Set(['explore', 'feminization', 'masculinization']).has(value) ? value : null;
   if (key === 'vox:motionPreference') return new Set(['auto', 'low', 'full']).has(value) ? value : null;

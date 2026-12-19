@@ -40,7 +40,7 @@
   border-radius: 11px;
   padding: 10px 14px;
   color: var(--ink);
-  border: 1px solid #565f80;
+  border: 1px solid #848db2;
   background-color: #292e49;
   font: 500 1rem/1.25 Outfit, sans-serif;
   text-align: left;
@@ -49,7 +49,7 @@
 }
 #settingsPanel .bulb-input::placeholder { color: #b8c1dd; }
 #settingsPanel :where(button,select,summary,label,input[type=checkbox]) { cursor: pointer; }
-#settingsPanel :is(button,select,input,summary,a):focus-visible { outline: 3px solid var(--focus); outline-offset: -3px; }
+#settingsPanel :is(button,select,input,summary,a):focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 #settingsPanel #settingsCloseTopBtn { width: 46px; font-size: 1.6rem; line-height: 1; padding: 0; flex: none; text-align: center; }
 #settingsPanel button[aria-disabled=true], #settingsPanel button:disabled {
   color: #b7bed7;

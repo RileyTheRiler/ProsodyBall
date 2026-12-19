@@ -506,6 +506,9 @@ async function checkMonitoring(p) {
     const g = window.voxGame;
     const toggle = document.getElementById('dafEnableToggle');
     const ctx = g.analyzer.audioCtx;
+    const headphones = document.getElementById('dafHeadphones');
+    if (!toggle.disabled || await g.delayPanel.start()) throw new Error('monitoring without headphones');
+    headphones.click();
     if (g.dafActive || toggle.checked || toggle.disabled) throw new Error('unexpected initial monitor state');
     let output = '';
     const calls = [];
@@ -537,6 +540,8 @@ async function checkMonitoring(p) {
     if (!g.dafActive) throw new Error('monitoring did not resume');
     navigator.mediaDevices.dispatchEvent(new Event('devicechange'));
     if (g.dafActive || g.dafEnabled || toggle.checked) throw new Error('monitoring continued on device change');
+    if (headphones.checked || !toggle.disabled) throw new Error('unconfirmed device change');
+    headphones.click();
     toggle.click();
     if (!g.dafActive) throw new Error('monitoring did not restart on request');
   });

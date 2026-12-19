@@ -257,6 +257,7 @@ export class RecordingReview {
   async open(source) {
     if (!source?.blob || !this.canOpen()) return;
     const wasActive = this.active;
+    if (!wasActive) this.opener = document.activeElement;
     this.release();
     const controller = this.controller = new AbortController();
     const { signal } = controller;
@@ -408,8 +409,7 @@ export class RecordingReview {
     this.el('Focus').hidden = selected;
     this.el('Whole').hidden = this.el('LoopLabel').hidden = !selected;
     const extent = selected ? 'Section ' + interval(r) : formatTime(r.duration) + ' total';
-    this.el('Status').textContent = extent + ' · ' + seconds(r.voicedSec) + ' pitched'
-      + (r.channels > 1 ? ' · Channel ' + r.channel + ' of ' + r.channels : '');
+    this.el('Status').textContent = extent + ' · ' + seconds(r.voicedSec) + ' pitched';
     this.el('Results').hidden = false;
     this.el('Pitch').textContent = r.pitch ? Hz(r.pitch.medianHz) : '—';
     this.el('PitchRange').textContent = r.pitch ? range(r.pitch) : 'No clear pitch';
@@ -618,5 +618,7 @@ export class RecordingReview {
     this.el('Retain').checked = false;
     this.dialog.close();
     this.onActiveChange(false);
+    if (this.opener?.isConnected) this.opener.focus({preventScroll:true});
+    this.opener = null;
   }
 }

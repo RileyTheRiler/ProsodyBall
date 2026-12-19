@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { colorMode, colorPosition, meterHue, updateBallColor } from './voice-color.js';
+import { colorMode, colorPosition, meterHue, meterRGB, updateBallColor } from './voice-color.js';
 import { pitchAxis } from './meter-charts.js';
 
 const clean = { lastPitch: 150, pitchConfidence: 0.9, resonancePresent: true, resonanceControl: 0.8 };
@@ -54,14 +54,16 @@ test('changing exercise or frame rate cannot change the mix', () => {
   }
 });
 
-test('position maps continuously in both palettes', () => {
-  for (const mode of ['pitch', 'blend', 'resonance']) {
-    for (const alt of [true, false]) {
-      const direction = alt ? -1 : 1;
-      for (let i = 1; i <= 1000; i++) {
-        const delta = meterHue(mode, i / 1000, alt) - meterHue(mode, (i - 1) / 1000, alt);
-        assert.ok(direction * delta > 0 && Math.abs(delta) < 0.28);
-      }
+test('sRGB ramps are continuous and the alternate has no green segment', () => {
+  for (const alt of [true, false]) {
+    let prior = meterRGB(0, alt);
+    for (let i = 1; i <= 1000; i++) {
+      const rgb = meterRGB(i/1000, alt);
+      assert.ok(rgb.every((x,j) => Math.abs(x - prior[j]) < 0.45));
+      if (alt) assert.ok(rgb[1] <= Math.max(rgb[0],rgb[2]));
+      prior = rgb;
     }
   }
+  assert.deepEqual(meterRGB(0, true), [59,120,216]);
+  assert.deepEqual(meterRGB(1, true), [242,204,75]);
 });

@@ -101,6 +101,15 @@ export function watchPhoneCall(call, connected, lost) {
   return close;
 }
 
+// A visual cross-check for accidental pairing. This is not authentication
+// of the remote device. The random room name remains the invitation secret.
+export function pairingDigits(receiver, caller) {
+  const ids = JSON.stringify([receiver, caller]);
+  let hash = 2166136261;
+  for (const ch of ids) hash = Math.imul(hash ^ ch.charCodeAt(0), 16777619);
+  return String((hash >>> 0) % 10000).padStart(4, '0');
+}
+
 export async function receivePhone({ signal, ready, approve, lost }) {
   const Peer = await loadPhonePeer(signal);
   if (signal.aborted) throw signal.reason;
@@ -172,7 +181,7 @@ export async function receivePhone({ signal, ready, approve, lost }) {
           call.answer();
           detach = watchPhoneCall(call, () => { connected = true; deliver(); }, ended);
         } catch { ended(); }
-      });
+      }, pairingDigits(peer.id, call.peer));
     });
   });
 }

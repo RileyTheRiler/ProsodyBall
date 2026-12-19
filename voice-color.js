@@ -19,11 +19,41 @@ export function colorPosition(mode, a, now) {
   return mode === 'resonance' ? clamp01(res) : (p + clamp01(res)) / 2;
 }
 
-export function meterHue(mode, position, alternate) {
+const neutral = [[145,127,255], [64,217,207], [255,187,76]];
+const accessible = [[59,120,216], [214,236,255], [242,204,75]];
+
+// Interpolate directly in sRGB. Passing through gray between pale blue
+// and yellow avoids the green intermediate produced by rotating hue.
+export function meterRGB(position, alternate) {
   const t = clamp01(position);
-  if (alternate) return t < 0.5 ? 220 - 60 * t : 190 - 270 * (t - 0.5);
-  // HSL wraps past red into gold on the resonance ramp.
-  return mode === 'resonance' ? 230 + t * 170 : 216 + t * 126;
+  const stops = alternate ? accessible : neutral;
+  if (alternate && t > .5 && t < .6) {
+    const u = (t-.5)*10;
+    return stops[1].map(v => v + (234 - v)*u);
+  }
+  const index = t < .5 ? 0 : 1;
+  const u = alternate && index ? Math.max(0, (t-.6)/.4) : 2*t-index;
+  return stops[index+1].map((v,i) => {
+    const start = alternate && index && t >= .6 ? 234 : stops[index][i];
+    return start + (v-start)*u;
+  });
+}
+
+export function meterColor(position, alternate, alpha = 1, strength = 1, shade = 0) {
+  const rgb = meterRGB(position, alternate).map(v => {
+    const channel = 159 + strength*(v - 159);
+    return Math.round(channel + Math.abs(shade) * ((shade > 0 ? 255 : 0) - channel));
+  });
+  return 'rgba(' + rgb.join(',') + ',' + alpha + ')';
+}
+
+// Translate to the hue channel for hardware that only accepts HSL.
+export function meterHue(mode, position, alternate) {
+  const [r,g,b] = meterRGB(position, alternate);
+  const max = Math.max(r,g,b), d = max - Math.min(r,g,b);
+  if (d < 1e-5) return 48;
+  const h = max === r ? (g-b)/d : max === g ? 2+(b-r)/d : 4+(r-g)/d;
+  return (h*60+360)%360;
 }
 
 // Easing belongs to the visualization. Silence fades saturation, never
@@ -43,8 +73,7 @@ export function updateBallColor(scene, dt, now) {
   if (scene._colorPosition != null) {
     scene.ballHue = meterHue(mode, scene._colorPosition, scene.colorblindMode);
   }
-  scene.ballSat = 9 + strength * (49 + scene.prosodyScore * 42);
-  scene.ballLit = scene.colorblindMode
-    ? 48 + 14 * scene.prosodyScore + 17 * (scene._colorPosition ?? 0.5)
-    : 58 + scene.prosodyScore * 10;
+  const express = scene.stageMode === 'bounce' && !scene.colorblindMode;
+  scene.ballSat = 9 + strength * (express ? 49 + scene.prosodyScore * 42 : 80);
+  scene.ballLit = express ? 58 + scene.prosodyScore * 10 : 63;
 }

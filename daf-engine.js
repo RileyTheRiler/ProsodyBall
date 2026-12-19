@@ -31,7 +31,7 @@
  */
 
 export const DAF_MAX_DELAY_SEC = 0.5;      // DelayNode capacity; UI tops out at 200 ms, headroom to spare
-export const DAF_OUTPUT_GAIN = 0.9;        // Playback level of the delayed voice
+export const DAF_OUTPUT_GAIN = 0.3;        // Playback level of the delayed voice
 export const DAF_FADE_SEC = 0.02;          // Gain fade in/out so enable/disable doesn't click
 export const DAF_DELAY_GLIDE_SEC = 0.08;   // Glide when the delay slider moves (brief pitch bend, not a click)
 export const DAF_FILTER_ON_HZ = 150;       // Highpass corner when "cut bass" is on
@@ -153,7 +153,41 @@ export function clampDelaySeconds(delayMs) {
   return Math.min(DAF_MAX_DELAY_SEC, Math.max(0, secs));
 }
 
+// Conservative feedback trip. Ordinary voiced sounds can exceed the
+// median by 20 dB, so also require one *stationary*, dominant narrow line.
+export class FeedbackGuard {
+  since = null;
+  peak = 0;
+  observe(db, now) {
+    let peak = 0, power = 0;
+    for (let i = 0; i < db.length; ++i) {
+      if (db[i] > db[peak]) peak = i;
+      power += 10 ** (db[i] / 10);
+    }
+    let line = 0;
+    for (let i = Math.max(0, peak - 2); i <= Math.min(db.length - 1, peak + 2); ++i)
+      line += 10 ** (db[i] / 10);
+    if (!(db[peak] > -48 && line > 0.85 * power && db[peak] > db.slice().sort()[db.length >> 1] + 20)) {
+      this.since = null;
+      return false;
+    }
+    if (this.since == null || Math.abs(peak - this.peak) > 1) {
+      this.since = now;
+      this.peak = peak;
+    }
+    return now - this.since >= .3;
+  }
+}
+
 export class DafEngine {
+  level = DAF_OUTPUT_GAIN;
+
+  setLevel(value) {
+    if (!Number.isFinite(value)) return;
+    this.level = Math.max(0, Math.min(1, value));
+    this.gain?.gain.setTargetAtTime(this.level, this.ctx.currentTime, timeConstant(DAF_FADE_SEC));
+  }
+
   constructor({ delayMs = 75, bassFilter = false } = {}) {
     this.delayMs = delayMs;
     this.bassFilter = bassFilter;
@@ -202,7 +236,7 @@ export class DafEngine {
     this.gain = ctx.createGain();
     // Start silent and fade up — snapping to full gain is itself a click.
     this.gain.gain.value = 0;
-    this.gain.gain.setTargetAtTime(DAF_OUTPUT_GAIN, ctx.currentTime, timeConstant(DAF_FADE_SEC));
+    this.gain.gain.setTargetAtTime(this.level, ctx.currentTime, timeConstant(DAF_FADE_SEC));
 
     this.source = sourceNode;
     sourceNode.connect(this.input);
@@ -211,11 +245,25 @@ export class DafEngine {
     this.filter.connect(this.limiter);
     this.limiter.connect(this.gain);
     this.gain.connect(ctx.destination);
+    if (ctx.createAnalyser) {
+      const meter = this.input.connect(ctx.createAnalyser());
+      meter.fftSize = 2048;
+      meter.smoothingTimeConstant = 0;
+      const db = new Float32Array(meter.frequencyBinCount);
+      const guard = new FeedbackGuard();
+      this.guardTimer = setInterval(() => {
+        meter.getFloatFrequencyData(db);
+        if (!guard.observe(db, ctx.currentTime)) return;
+        this.stop();
+        this.onFeedback?.();
+      }, 40);
+    }
     return true;
   }
 
   /** Fade out, then disconnect. Safe to call when already stopped. */
   stop() {
+    clearInterval(this.guardTimer);
     const ctx = this.ctx;
     const source = this.source;
     this.source = null;

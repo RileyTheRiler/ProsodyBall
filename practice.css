@@ -255,7 +255,7 @@ button, a, summary, input, select, textarea { -webkit-tap-highlight-color: trans
   transition: box-shadow .2s, transform .2s, background .2s;
 }
 .welcome-primary { background: var(--mint); color: #09262b; border: 1px solid #99ffea; box-shadow: 0 4px 28px #30dfc51a; }
-.welcome-secondary { color: var(--ink); border: 1px solid #4e546f; background: #20243a; }
+.welcome-secondary { color: var(--ink); border: 1px solid #818ab0; background: #20243a; }
 .welcome-choice button {
   color: #bebadf;
   background: none;
@@ -446,7 +446,7 @@ button, a, summary, input, select, textarea { -webkit-tap-highlight-color: trans
   overscroll-behavior: contain;
   padding: 16px;
   box-shadow: 0 15px 44px #030512ad;
-  border: 1px solid #434764;
+  border: 1px solid #818ab0;
   border-radius: 18px;
   background: var(--panel);
 }
@@ -708,4 +708,20 @@ body.low-motion #app *, body.low-motion #app *::before, body.low-motion #app *::
   #app .hud button:disabled .play-mark { color: GrayText; }
   #app .hud .recording .rec-dot, #app .hud .rec-dot { background: ButtonText; }
   #app .hud button[aria-pressed=true] { outline: 2px solid Highlight; outline-offset: -4px; }
+}
+
+#app [data-metric="weight"][hidden], #toneOptions[hidden], #app:not(.playing) #liveGuest { display:none; }
+#liveGuest { color: var(--mint); font-size: .85rem; font-weight: 600; }
+#app #settingsPanel select, #app #teleprompterModeSelect {
+  appearance: auto; min-height: 46px; height: 46px; padding: 5px 10px;
+  border-color: #848db2; white-space: nowrap; text-overflow: ellipsis;
+}
+#app .game-area.vib-shake { animation: none; }
+@media (max-height: 320px) {
+  #app.playing { overflow-y: auto; }
+  #app.playing .game-area { flex: 1 0 160px; min-height: 160px; }
+  #app.playing :is(.hud,#metersPanel) { flex-shrink: 0; }
+}
+@media (forced-colors: active) {
+  #practiceRecordBtn::before, #reviewListen button::before, #liveSource::before, .rec-progress-fill { forced-color-adjust: none; }
 }

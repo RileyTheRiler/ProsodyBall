@@ -1,5 +1,8 @@
 import { normalizePortableSetting, exportPortableSettings, importPortableSettings, resetPortableSettings, portableEntries } from './settings-transfer.js';
 
+import { isGuestSession } from './safe-storage.js';
+import { parseResonanceProfile, RESONANCE_PROFILE_KEY } from './resonance-metric.js';
+
 const byId = id => document.getElementById(id);
 
 // One set of inputs across layouts. Keep the selected section and keyboard
@@ -147,6 +150,24 @@ export function bindDisplaySettings(game, storage) {
     game.userMotionPreference = value;
     game._applyMotionPreferences();
   });
+  const stageMode = byId('stageMode');
+  stageMode.value = game.stageMode = storage.getItem('vox:stageMode') === 'bounce' ? 'bounce' : 'pitch';
+  stageMode.addEventListener('change', () => {
+    game.stageMode = stageMode.value;
+    storage.setItem('vox:stageMode', stageMode.value);
+  });
+  for (const id of ['showTone','spokenSummary']) {
+    const toggle = byId(id);
+    const render = () => {
+      game[id] = toggle.checked;
+      if (id === 'showTone') {
+        document.querySelector('[data-metric="weight"]').hidden = byId('toneOptions').hidden = !toggle.checked;
+      }
+    };
+    toggle.checked = storage.getItem('vox:' + id) === 'true';
+    render();
+    toggle.addEventListener('change', () => { render(); storage.setItem('vox:' + id, String(toggle.checked)); });
+  }
   const palette = byId('paletteToggle');
   const cbBtn = byId('cbToggle');
   function setPalette(alt) {
@@ -167,7 +188,8 @@ export function bindSettingsTransfer(game, storage) {
   const status = byId('settingsDataStatus');
   const input = byId('importSettingsInput');
   const allowed = () => {
-    if (!storage.persistent) status.textContent = 'Storage is unavailable here. You can still export settings.';
+    if (isGuestSession && game.isRunning) status.textContent = 'Return to the menu before importing guest settings.';
+    else if (!storage.persistent && !isGuestSession) status.textContent = 'Storage is unavailable here. You can still export settings.';
     else if (game.isRecording || game._recordingFinalizePromise) status.textContent = 'Finish recording before changing saved settings.';
     else return true;
     return false;
@@ -205,6 +227,33 @@ export function bindSettingsTransfer(game, storage) {
       const bundle = JSON.parse(await file.text());
       const entries = portableEntries(bundle);
       if (!entries.length) throw new Error('No supported preferences were found in this file.');
+      if (isGuestSession) {
+        if (!allowed() || !window.confirm('Apply display preferences, goals and calibration to this guest session? Device connections and alerts stay unchanged.')) return;
+        const controls = {
+          'vox:colorMode':'colorModeSelect', 'vox:stageMode':'stageMode', 'vox:goalMode':'goalModeSelect',
+          'vox:motionPreference':'motionToggle', 'vox:alternatePalette':'paletteToggle', 'vox:showTone':'showTone',
+          'vox:spokenSummary':'spokenSummary', 'vox:pitchDisplay':'pitchDisplaySelect', 'vox:averageSeconds':'avgWindowSelect',
+          'vox:toneDisplay':'weightModeSelect', 'vox:onsetDisplay':'attackModeSelect'
+        };
+        let applied = 0;
+        for (const [key,value] of entries) {
+          if (key === RESONANCE_PROFILE_KEY) {
+            const {profile} = parseResonanceProfile(value);
+            if (!profile || !game.analyzer.applyResonanceProfile(profile)) continue;
+            game.resonanceProfileStatus = 'ok';
+            storage.setItem(key,value);
+          } else {
+            const control = controls[key] && byId(controls[key]);
+            if (!control) continue;
+            if (control.type === 'checkbox') control.checked = value === 'true';
+            else control.value = value === 'gender' ? 'blend' : value;
+            control.dispatchEvent(new Event('change'));
+          }
+          applied++;
+        }
+        status.textContent = 'Applied ' + applied + ' of ' + entries.length + ' preferences in memory until reload.';
+        return;
+      }
       if (!allowed() || !confirmChanges('Import ' + entries.length + ' preferences and reload? Saved values with the same names will be replaced. Only import settings you trust.')) return;
       importPortableSettings(storage, bundle);
       reload();

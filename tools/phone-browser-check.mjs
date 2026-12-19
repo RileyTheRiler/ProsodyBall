@@ -22,6 +22,7 @@ function stubTransport() {
   window.Peer = class extends Channel {
     constructor() {
       super();
+      this.id = arguments[0] || 'test-phone';
       window.peer = this;
       queueMicrotask(() => this.emit('open'));
     }
@@ -31,6 +32,7 @@ function stubTransport() {
     }
     receive(stream) {
       const call = window.call = new Call();
+      call.peer = 'test-phone';
       this.emit('call', call);
       if (call.answered) throw new Error('phone call answered without approval');
       return call;
@@ -88,6 +90,7 @@ export async function checkPhone(browser, base) {
       if (!a.echoCancellation || a.noiseSuppression || !a.autoGainControl ||
           window.peer.target !== 'vox-t3stab' || document.body.dataset.state === 'connected')
         throw new Error('wrong room, input processing or premature connected state');
+      if (!/Check [0-9]{4}/.test(document.body.innerText)) throw new Error('no check digits on phone');
       // No return stream in a one-way call.
       window.call.transition('connected');
     });
@@ -131,6 +134,7 @@ export async function checkPhone(browser, base) {
       await page.evaluate(async () => {
         const input = window.input = await window.synthStream();
         window.peer.receive(input.stream);
+        if (!/Check [0-9]{4}/.test(document.getElementById('inputStatus').textContent)) throw new Error('missing check digits');
       });
       await page.click('#phoneConfirm');
       await page.evaluate(() => {

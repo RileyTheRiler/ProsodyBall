@@ -516,3 +516,18 @@ test('setters applied while stopped are stored and take effect on next start', (
   assert.equal(daf.delay.delayTime.value, 0.14);
   assert.equal(daf.filter.frequency.value, DAF_FILTER_ON_HZ);
 });
+
+test('a persistent narrow tone trips monitoring within 400 ms, speech-like mixtures do not', async () => {
+  const { FeedbackGuard } = await import('./daf-engine.js');
+  const { Spectrum } = await import('./audio-spectrum.js');
+  const guard = new FeedbackGuard();
+  const s = new Spectrum(2048);
+  const tone = Float32Array.from({length:2048}, (_,i) => Math.sin(i * 2 * Math.PI * 1200 / 48000));
+  const bins = input => { s.transform(input); return s.magnitude.map(v => 20*Math.log10(v)); };
+  const mixed = bins(tone.map((v,i) => v + .9*Math.sin(i * .3)));
+  const pure = bins(tone);
+  for (let j = 0; j < 30; j++) assert.equal(guard.observe(mixed, j/30), false);
+  for (let j = 0; j < 8; j++) assert.equal(guard.observe(pure, 1 + j*.04), false);
+  assert.equal(guard.observe(pure, 1.32), true);
+  assert.equal(guard.observe(mixed, 1.36), false);
+});

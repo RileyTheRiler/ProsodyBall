@@ -10,12 +10,12 @@ const SPECTRUM_HZ = 5000;
 const SPECTRUM_WIDTH = SPECTRUM_SECONDS * 60;
 
 const charts = {
-  pitch: { ticks: [100, 200, 400], unit: '', color: '#c6a6ff', scale: pitchAxis },
+  pitch: { ticks: [100, 200, 400], unit: ' Hz', color: '#c6a6ff', scale: pitchAxis },
   resonance: { ticks: [0, 50, 100], unit: '%', color: '#ffca89', scale: x => x },
   bounce: { ticks: [0, 50, 100], unit: '%', color: '#ff9eac', scale: x => x },
-  tilt: { ticks: [-40, -20, 0], unit: '', color: '#f5a7ca', scale: x => (x + 50) / 70 },
-  h1h2: { ticks: [-20, 0, 20], unit: '', color: '#f5a7ca', scale: x => (x + 40) / 80 },
-  spectrum: { ticks: [0, 2500, 5000], unit: '' },
+  tilt: { ticks: [-40, -20, 0], unit: ' dB', color: '#f5a7ca', scale: x => (x + 50) / 70 },
+  h1h2: { ticks: [-20, 0, 20], unit: ' dB', color: '#f5a7ca', scale: x => (x + 40) / 80 },
+  spectrum: { ticks: [0, 2500, 5000], unit: ' Hz' },
 };
 for (const key of ['attack', 'rise', 'abrupt']) {
   charts[key] = { ticks: [0, 50, 100], unit: '%', color: '#79ecd4', scale: x => x, dots: true };
@@ -67,7 +67,7 @@ export function chartSegments(history, metric, now) {
       prev = null;
       continue;
     }
-    if (charts[metric].dots || !prev || p.t - prev.t > 0.05 || p.epoch !== prev.epoch) segments.push([]);
+    if (charts[metric].dots || !prev || p.t - prev.t > 0.05 || (metric === 'resonance' && p.epoch !== prev.epoch)) segments.push([]);
     segments.at(-1).push(p);
     prev = p;
   }
@@ -129,7 +129,7 @@ export function drawHistory(canvas, history, metric, now) {
   const spectrum = metric === 'spectrum';
   const duration = spectrum ? SPECTRUM_SECONDS : SECONDS;
   const font = h > 170 ? 13 : 11;
-  const left = 14 + font * 2.6, top = 12;
+  const left = 12 + font * (unit === '%' ? 2.6 : 4.3), top = 12;
   const width = w - left - 10, height = h - top - 25;
   if (width < 1 || height < 1) return;
   const Y = v => top + height * (1 - v);
@@ -157,7 +157,11 @@ export function drawHistory(canvas, history, metric, now) {
   ctx.fillText('−' + duration + 's', left, h - 11);
   if (!spectrum) {
     const segments = chartSegments(history, metric, now);
-    ctx.strokeStyle = ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.rect(left, top, width, height);
+    ctx.clip();
+    ctx.strokeStyle = ctx.fillStyle = document.documentElement.classList.contains('colorblind')
+      ? (metric === 'resonance' ? '#f2cc4b' : '#d6ecff') : color;
     ctx.lineWidth = 2;
     ctx.lineJoin = ctx.lineCap = 'round';
     for (const points of segments) {

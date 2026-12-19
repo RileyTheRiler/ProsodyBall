@@ -23,7 +23,7 @@ test('track gaps, held resonance, lost audio and changes of scale never become l
   sampleHistory(h, a, 0.064);
   sampleHistory(h, a, 0.2);
   sampleHistory(h, { ...a, resonanceEpoch: 2 }, 0.216);
-  assert.deepEqual(chartSegments(h, 'pitch', 0.23).map(s => s.length), [3, 1, 1, 1]);
+  assert.deepEqual(chartSegments(h, 'pitch', 0.23).map(s => s.length), [3, 1, 2]);
   assert.deepEqual(chartSegments(h, 'resonance', 0.23).map(s => s.length), [1, 1, 1, 1, 1]);
   assert.equal(h[0].resonance, 0);
   assert.equal(h[1].resonance, null);

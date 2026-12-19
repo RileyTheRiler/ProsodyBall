@@ -1,5 +1,5 @@
 import { SessionWakeLock } from './pwa.js';
-import { describePhoneInput, loadPhonePeer, parsePhoneCode, phoneCodeFromUrl, watchPhoneCall } from './phone-link.js';
+import { pairingDigits, describePhoneInput, loadPhonePeer, parsePhoneCode, phoneCodeFromUrl, watchPhoneCall } from './phone-link.js';
 
 const el = id => document.getElementById(id);
 const form = el('pairForm');
@@ -87,7 +87,10 @@ async function connect(event) {
     peer.on('open', () => {
       if (session !== active || session.call) return;
       try {
-        const call = session.call = peer.call('vox-' + target.room.toLowerCase(), stream);
+        const receiver = 'vox-' + target.room.toLowerCase();
+        const digits = pairingDigits(receiver, peer.id);
+        status('Check ' + digits, 'Accept on the other device only if it shows the same four digits.', 'pending');
+        const call = session.call = peer.call(receiver, stream);
         if (!call) return disconnected();
         session.detach = watchPhoneCall(call, () => {
           if (active !== session) return;

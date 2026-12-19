@@ -22,14 +22,14 @@ export function groundHeight(x, height) {
 // Follow in screen space. A pre-zoom clamp fails at the top of a bounce
 // because the pivot sits at the ground, far below the ball. Keep the ring,
 // pointer and the largest squash inside the field after scaling.
-export function frameBall({ width, height, ball, cameraZoom, cameraY, groundY, lowMotion }, dt) {
+export function frameBall({ width, height, ball, cameraZoom, cameraY, groundY, lowMotion, stageMode }, dt) {
   const radius = ball.radius * 1.14 + 16;
   const zoom = Math.min(cameraZoom, Math.max(0.01, Math.min(width * 0.31, height * 0.4) / radius));
   const inset = Math.min(height / 2, radius * zoom + Math.min(8, height * 0.035));
   const naturalY = groundY + (ball.y - groundY) * zoom;
   const target = Math.max(0, height * 0.32 - naturalY);
   const follow = approach(-cameraY * zoom, target, target > -cameraY * zoom ? 14 : 8, dt);
-  const y = lowMotion ? height * 0.46 : clamp(naturalY + follow, inset, height - inset);
+  const y = lowMotion ? height * 0.46 : clamp(naturalY + (stageMode === 'pitch' ? 0 : follow), inset, height - inset);
   return { zoom, y, cameraY: (naturalY - y) / zoom };
 }
 
@@ -141,7 +141,7 @@ export function drawGround(ctx, { width, height, scrollX, cameraZoom: zoom, ball
 }
 
 export function drawOrb(ctx, scene, intensity) {
-  const { ball, ballHue: hue, ballSat: sat, ballLit: lit, lowMotion, trustVividness } = scene;
+  const { ball, lowMotion, trustVividness } = scene;
   const r = ball.radius;
   const squash = lowMotion ? 1 : ball.squash;
   const alpha = clamp(scene._resPresence, 0, 1);
@@ -159,11 +159,11 @@ export function drawOrb(ctx, scene, intensity) {
   ctx.scale(1 + (1 - squash) * 0.23, squash);
   ctx.translate(0, r * (1 - squash) * 0.65);
   const body = ctx.createRadialGradient(-0.37 * r, -0.62 * r, 0, 0, 0, r * 1.08);
-  body.addColorStop(0, 'hsl(' + (hue - 17) + ', 84%, 92%)');
-  body.addColorStop(0.29, 'hsl(' + (hue - 12) + ', ' + sat + '%, ' + Math.min(lit + 22, 88) + '%)');
-  body.addColorStop(0.65, scene.getBallColor());
-  body.addColorStop(0.88, 'hsl(' + (hue + 22) + ', ' + sat + '%, ' + lit + '%)');
-  body.addColorStop(1, '#e1ceff');
+  body.addColorStop(0, scene.getBallColor(1, .81));
+  body.addColorStop(.29, scene.getBallColor(1, .4));
+  body.addColorStop(.65, scene.getBallColor());
+  body.addColorStop(.88, scene.getBallColor(1, -.18));
+  body.addColorStop(1, scene.getBallColor(1, .52));
   ctx.fillStyle = body;
   ctx.beginPath();
   ctx.arc(0, 0, r, 0, TAU);
@@ -197,9 +197,8 @@ export function drawOrb(ctx, scene, intensity) {
   if (scene._resDisplayValue != null && alpha > 0) {
     const value = clamp(scene._resDisplayValue, 0, 1);
     const angle = start + span * value;
-    const light = scene.colorblindMode ? 56 + value * 28 : 77;
-    const tone = scene.colorblindMode ? 215 - value * 161 : 240 + value * 155;
-    const color = 'hsl(' + tone + ', 98%, ' + light + '%)';
+    const color = scene.getMeterColor(value);
+
     ctx.globalAlpha = alpha * (0.65 + 0.35 * clamp(scene.analyzer.resonanceConfidenceV2, 0, 1));
     ctx.lineWidth = 2.5;
     ctx.strokeStyle = color;

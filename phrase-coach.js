@@ -6,9 +6,9 @@ import { recordingGuidance } from './recording-review.js';
 export const PRACTICE_PHRASES = [
   {
     label: 'Resonance',
-    text: 'Heat from fire, fire from heat.',
+    text: 'We see the sea from here.',
     focus: 'resonance',
-    tip: 'Listen for the two “heat” sounds. Try repeating them at a similar, comfortable pitch.',
+    tip: 'Listen for “see” and “sea”. Try repeating them at a similar, comfortable pitch.',
   },
   {
     label: 'Steady vowel',

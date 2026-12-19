@@ -1,4 +1,4 @@
-import { colorMode, updateBallColor } from './voice-color.js';
+import { colorMode, meterColor, updateBallColor } from './voice-color.js';
 import { Spectrum, realCepstrum } from './audio-spectrum.js';
 import { ClipList } from './clips.js';
 import { PitchDistribution, renderSummary } from './session-summary.js';
@@ -4042,12 +4042,12 @@ export class VoxBallGame {
     return groundHeight(worldX, this.height);
   }
 
-  // FIX: Helper for proper HSLA color strings
-  getBallColor(alpha) {
-    if (alpha !== undefined) {
-      return `hsla(${this.ballHue}, ${this.ballSat}%, ${this.ballLit}%, ${alpha})`;
-    }
-    return `hsl(${this.ballHue}, ${this.ballSat}%, ${this.ballLit}%)`;
+  getMeterColor(value) { return meterColor(value, this.colorblindMode); }
+
+  getBallColor(alpha = 1, shade = 0) {
+    const strength = this._colorStrength ?? 0;
+    const modulation = this.stageMode === 'bounce' && !this.colorblindMode ? .6 + .4*this.prosodyScore : 1;
+    return meterColor(this._colorPosition ?? .5, this.colorblindMode, alpha, strength * modulation, shade);
   }
 
   // ============================================
@@ -4989,6 +4989,17 @@ export class VoxBallGame {
     const cameraClose = document.getElementById('cameraClose');
     const cameraVideo = document.getElementById('cameraVideo');
     const cameraZoom = document.getElementById('cameraZoom');
+    const recBtn = document.getElementById('recBtn');
+    this.timerEl = document.getElementById('sessionTimer');
+    document.getElementById('liveGuest').hidden = !isGuestSession;
+    const warmUp = document.getElementById('warmUp');
+    const warmGuide = document.getElementById('warmUpGuide');
+    warmUp.addEventListener('click', () => {
+      this.warmStep = 0;
+      this.warmStart = this.warmStart == null ? this.session.duration : null;
+      warmUp.textContent = this.warmStart == null ? 'Start a two-minute warm-up' : 'End warm-up';
+      warmGuide.textContent = this.warmStart == null ? '' : 'Start with easy breathing. Close Help to see the live feedback.';
+    });
     const cameraHeader = document.getElementById('cameraHeader');
 
     const recordingsBtn = document.getElementById('recordingsBtn');
@@ -5031,13 +5042,12 @@ export class VoxBallGame {
     // Every banner also gets a close button, so anything can be tapped away.
     let errorHideTimer = null;
     const showError = (msg, { autoHideMs = 0, tone = 'error' } = {}) => {
+      errorBanner.setAttribute('role', tone === 'info' ? 'status' : 'alert');
       if (msg instanceof Node) {
         errorBanner.textContent = '';
         errorBanner.appendChild(msg);
-        if (statusLiveRegion) statusLiveRegion.textContent = msg.textContent.trim();
       } else {
         errorBanner.textContent = msg;
-        if (statusLiveRegion) statusLiveRegion.textContent = String(msg).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
       }
       const dismissBtn = Object.assign(document.createElement('button'), {
         className: 'error-banner-close',
@@ -5104,7 +5114,6 @@ export class VoxBallGame {
       if (phoneMicPanel) phoneMicPanel.style.display = this.micInputPreferences.deviceId === 'phone-mic' ? '' : 'none';
       if (colorModeSelect) colorModeSelect.value = this.colorMode || 'pitch';
       if (goalModeSelect) goalModeSelect.value = practiceGoal(this.goalMode);
-      document.getElementById('colorModeChange').hidden = safeStorage.getItem('vox:colorMode') !== 'gender';
     };
 
     // Browsers can withhold labels and IDs until permission is granted.
@@ -5152,6 +5161,7 @@ export class VoxBallGame {
       cameraBtn?.setAttribute('aria-expanded', 'false');
       cameraBtn?.classList.remove('active');
       if (cameraBtn) cameraBtn.disabled = false;
+      if (cameraModal?.contains(document.activeElement) && this.isRunning) cameraBtn?.focus();
     };
 
     const toggleCamera = async () => {
@@ -5177,6 +5187,7 @@ export class VoxBallGame {
         }
         cameraVideo.srcObject = stream;
         cameraModal.classList.add('show');
+        cameraClose?.focus({preventScroll:true});
         cameraBtn.setAttribute('aria-expanded', 'true');
         cameraBtn.classList.add('active');
       } catch {
@@ -5212,6 +5223,7 @@ export class VoxBallGame {
     let cameraModalStartY = 0;
 
     cameraHeader?.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('button') || !e.isPrimary) return;
       isDraggingCamera = true;
       cameraDragStartX = e.clientX;
       cameraDragStartY = e.clientY;
@@ -5239,7 +5251,10 @@ export class VoxBallGame {
       cameraModal.style.right = 'auto'; // overriding initial right positioning
     });
 
+    cameraHeader?.addEventListener('pointercancel', () => { isDraggingCamera = false; });
+    cameraHeader?.addEventListener('lostpointercapture', () => { isDraggingCamera = false; });
     cameraHeader?.addEventListener('pointerup', (e) => {
+      if (!isDraggingCamera) return;
       isDraggingCamera = false;
       cameraHeader.releasePointerCapture(e.pointerId);
     });
@@ -5415,7 +5430,7 @@ export class VoxBallGame {
           let proceed;
           const consent = new Promise(resolve => { proceed = () => resolve(); });
           pairing.ask('Get pairing code', 'Use your phone as a mic',
-            'Pairing uses 0.peerjs.com and Google STUN. Audio may pass through a PeerJS relay. Only continue if you want to connect over the network.',
+            'Pairing uses 0.peerjs.com for signaling and Google STUN (stun.l.google.com) to find a route. These services see connection details. Encrypted audio may pass through PeerJS TURN relays. Only continue if you want to connect over the network.',
             proceed);
           inputDialog.showModal();
           signal.addEventListener('abort', proceed, { once: true });
@@ -5425,8 +5440,8 @@ export class VoxBallGame {
           const { stream, cleanup } = await receivePhone({
             signal,
             ready: code => pairing.show(code, this.micInputPreferences),
-            approve: accept => pairing.ask('Accept phone mic', 'Accept this connection?',
-              'Only accept if you just turned on your phone mic with this code. Otherwise choose Cancel.', accept),
+            approve: (accept, digits) => pairing.ask('Accept phone mic', 'Accept this connection?',
+              'Check ' + digits + ' on your phone. Accept only if both numbers match. Otherwise choose Cancel.', accept),
             lost: () => {
               if (signal.aborted || this._stopping || away) return;
               if (opening === request) abortOpening();
@@ -5504,7 +5519,9 @@ export class VoxBallGame {
       const resumed = await ensureAudioContextRunning(this.analyzer.audioCtx);
       if (signal.aborted) return;
       if (!resumed.ok) {
-        showError('🔊 Audio context could not be resumed automatically. Tap Start again after interacting with the page.');
+        abortOpening();
+        showError('Audio didn’t start. Tap Start to try again or review a recording.');
+        return;
       }
 
       const activeSource = this.analyzer.source;
@@ -5563,6 +5580,7 @@ export class VoxBallGame {
       if (!result.audioElement && !restored && !(roomKey && roomKey === this._skippedRoomKey)) {
         calResult = await runRoomCheck();
         if (signal.aborted) return;
+        if (calResult.outcome === 'cancelled') { abortOpening(); return; }
         this._skippedRoomKey = calResult.reason === 'user-skip' ? roomKey : null;
       }
 
@@ -5645,8 +5663,12 @@ export class VoxBallGame {
       this.analyzer.f2PositionAggregator.reset();
 
       // Show session timer
-      const timerEl = document.getElementById('sessionTimer');
+      const timerEl = this.timerEl;
       timerEl.textContent = '0:00';
+      this._lastCaptureSecond = -1;
+      this.warmStart = null;
+      warmUp.textContent = 'Start a two-minute warm-up';
+      warmGuide.textContent = '';
       timerEl.classList.add('active');
 
       // Hide summary if visible
@@ -5767,6 +5789,7 @@ export class VoxBallGame {
     const onPageHide = () => {
       if (this.clips.dialog.open) this.clips.dialog.close();
       away = true;
+      this.timerEl.classList.remove('active');
       abortOpening();
       this.isRunning = false;
       cancelAnimationFrame(this._gameFrame);
@@ -5814,6 +5837,7 @@ export class VoxBallGame {
     });
 
     document.getElementById('summaryBackBtn')?.addEventListener('click', () => {
+      this.timerEl.classList.remove('active');
       document.getElementById('summaryOverlay').classList.remove('show');
       welcomeOverlay.classList.remove('hidden');
       document.getElementById('app').classList.remove('playing');
@@ -5847,6 +5871,12 @@ export class VoxBallGame {
       if (e.key === 'Escape' && dafPanel.classList.contains('show')) {
         e.preventDefault();
         closeDelay();
+        return;
+      }
+      if (e.key === 'Escape' && cameraStream && !this.dialogManager.active) {
+        e.preventDefault();
+        stopCamera();
+        cameraBtn?.focus();
         return;
       }
       if (e.key === 'Escape' && vibPanel.classList.contains('show')) {
@@ -5892,7 +5922,7 @@ export class VoxBallGame {
         if (document.getElementById('summaryOverlay').classList.contains('show')) {
           document.getElementById('summaryAgainBtn').click();
         } else {
-          startBtn.click();
+          if (!this.isRunning) startBtn.click();
         }
       }
       if (e.code === 'KeyP') {
@@ -5931,7 +5961,6 @@ export class VoxBallGame {
 
     colorModeSelect?.addEventListener('change', (e) => {
       this.colorMode = colorMode(e.target.value);
-      document.getElementById('colorModeChange').hidden = true;
       safeStorage.setItem('vox:colorMode', this.colorMode);
     });
 
@@ -6410,7 +6439,8 @@ export class VoxBallGame {
       try {
         if (!this.analyzer.isPhoneMic && !this.analyzer.audioElement && navigator.permissions?.query) {
           const mic = await navigator.permissions.query({ name: 'microphone' });
-          if (mic.state === 'denied') {
+          if (mic.state === 'denied' && this.isRunning && !this.analyzer.audioElement && !this.analyzer.isPhoneMic) {
+            await stopGame();
             showError('🎙 Microphone permission changed to denied. Re-enable browser mic permission, then press Start.');
           }
         }
@@ -6515,7 +6545,10 @@ export class VoxBallGame {
     const lag = a.capture && Number.isFinite(end) ? Math.max(0, a.audioCtx.currentTime - end) : 0;
     const t = Math.max(this._metricHistory?.at(-1)?.t ?? 0, now - lag);
     if (this._metricHistory) sampleHistory(this._metricHistory, a, t);
-    if (!a.isSpeechFrame || a.inputClipped) return;
+    if (!a.isSpeechFrame || a.inputClipped) {
+      this.prosodyScore *= Math.exp(-dt * 3);
+      return;
+    }
     const sess = this.session;
     this._syncSessionSpan();
     const alpha = 1 - Math.pow(1 - 0.12 * a.frameConfidence, dt * 60);
@@ -6651,10 +6684,29 @@ export class VoxBallGame {
     // Update HUD timer
     const mins = Math.floor(sess.duration / 60);
     const secs = Math.floor(sess.duration % 60);
-    const timerEl = document.getElementById('sessionTimer');
-    if (timerEl) timerEl.textContent = `${mins}:${secs < 10 ? '0' : ''}${secs}`;
     if (this._lastCaptureSecond !== Math.floor(sess.duration)) {
+      if (this.timerEl) this.timerEl.textContent = `${mins}:${secs < 10 ? '0' : ''}${secs}`;
       this._lastCaptureSecond = Math.floor(sess.duration);
+      const second = this._lastCaptureSecond;
+      if (second > 0 && second % 900 === 0) {
+        this._showRecordingStatus('Take a moment to check in. Rest or sip some water if you’d like.', {tone:'info', autoHideMs:12000});
+      }
+      if (this.spokenSummary && second > 0 && second % 10 === 0) {
+        document.getElementById('statusLiveRegion').textContent = 'Pitch ' + this._pitchReadout() + '. Resonance ' + this._resonanceReadout();
+      }
+      if (this.warmStart != null) {
+        const step = Math.floor((sess.duration - this.warmStart)/30);
+        if (step > (this.warmStep ?? 0)) {
+          this.warmStep = step;
+          const text = ['','Try a gentle hum, then pause.', 'Try an easy vowel with rests.', 'Say a short phrase at a comfortable pitch.', 'Warm-up complete. Continue only if it feels easy.'][Math.min(4,step)];
+          document.getElementById('warmUpGuide').textContent = text;
+          this._showRecordingStatus(text, {tone:'info', autoHideMs:10000});
+          if (step >= 4) {
+            this.warmStart = null;
+            document.getElementById('warmUp').textContent = 'Start a two-minute warm-up';
+          }
+        }
+      }
       const health = document.getElementById('captureHealth');
       const stats = this.analyzer.captureStats;
       if (health && stats) health.textContent =
@@ -6671,13 +6723,13 @@ export class VoxBallGame {
       // Edge flash — orange border glow
       const edgeW = 4 + fa * 4;
       const grad = ctx.createLinearGradient(0, 0, edgeW * 3, 0);
-      grad.addColorStop(0, `rgba(255,140,40,${fa * 0.4})`);
-      grad.addColorStop(1, 'rgba(255,140,40,0)');
+      grad.addColorStop(0, `rgba(121,236,212,${fa * 0.22})`);
+      grad.addColorStop(1, 'rgba(121,236,212,0)');
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, edgeW * 3, this.height); // left edge
       const grad2 = ctx.createLinearGradient(this.width, 0, this.width - edgeW * 3, 0);
-      grad2.addColorStop(0, `rgba(255,140,40,${fa * 0.4})`);
-      grad2.addColorStop(1, 'rgba(255,140,40,0)');
+      grad2.addColorStop(0, `rgba(121,236,212,${fa * 0.22})`);
+      grad2.addColorStop(1, 'rgba(121,236,212,0)');
       ctx.fillStyle = grad2;
       ctx.fillRect(this.width - edgeW * 3, 0, edgeW * 3, this.height); // right edge
 
@@ -6686,7 +6738,7 @@ export class VoxBallGame {
         const badgeAlpha = Math.min(1, (fa - 0.3) * 2);
         ctx.font = '600 12px "Outfit", sans-serif';
         ctx.textAlign = 'center';
-        const text = `⚠ ${vib.flashMetric}`;
+        const text = `Check ${vib.flashMetric}`;
         const tw = ctx.measureText(text).width;
         const bx = this.width / 2 - tw / 2 - 10;
         const by = 32;
@@ -6832,14 +6884,23 @@ export class VoxBallGame {
     }
 
     this.ball.squash = approach(this.ball.squash, 1, 7, dt);
+    if (this.stageMode === 'pitch') {
+      const pitch = measuredPitch(this.analyzer, now);
+      const pos = pitch == null ? null : pitchHzToLogPosition(pitch, 50, 600);
+      const margin = Math.min(this.height/2, this.ball.radius * 1.6 + 12);
+      const target = pos == null ? localGround - this.ball.radius : margin + (1 - pos)*(this.height - 2*margin);
+      this.ball.y = approach(this.ball.y, target, 15, dt);
+      this.ball.squash = 1;
+      this.ball.vy = 0;
+    }
 
     const altitude = Math.max(0, localGround - this.ball.radius - this.ball.y);
     const heightRatio = Math.min(1, altitude / Math.max(1, this.height * 0.5));
     const vowel = voiced ? m.vowel : 0;
     const base = this.ball.baseRadius;
-    this.ball.targetRadius = base * (this.lowMotion ? 1 : 0.88 + 0.25 * ps + 0.44 * vowel);
+    this.ball.targetRadius = base * (this.lowMotion || this.stageMode === 'pitch' ? 1 : 0.88 + 0.25 * ps + 0.44 * vowel);
     this.ball.radius = approach(this.ball.radius, this.ball.targetRadius, 7, dt);
-    this.targetZoom = (this.lowMotion ? 1.45 : 1.42 - heightRatio * 0.2) * this.userZoomMultiplier;
+    this.targetZoom = (this.stageMode === 'pitch' ? 1 : this.lowMotion ? 1.45 : 1.42 - heightRatio * 0.2) * this.userZoomMultiplier;
     this.cameraZoom = approach(this.cameraZoom, this.targetZoom, 6, dt);
     this._frameCamera(dt);
 
@@ -6850,7 +6911,7 @@ export class VoxBallGame {
         sy: this.ball.y,
         size: this.ball.radius * 0.6 * vowel,
         life: 1.0,
-        hue: this.ballHue
+        color: this.getBallColor()
       });
     }
 
@@ -6942,7 +7003,7 @@ export class VoxBallGame {
       const screenX = tp.wx - this.scrollX;
       if (screenX < -50 || screenX > w + 50) continue;
       ctx.globalAlpha = tp.life * 0.4;
-      ctx.fillStyle = `hsl(${tp.hue}, 80%, 60%)`;
+      ctx.fillStyle = tp.color;
       ctx.beginPath();
       ctx.arc(screenX, tp.sy, tp.size * tp.life, 0, Math.PI * 2);
       ctx.fill();
@@ -7619,7 +7680,7 @@ export class VoxBallGame {
     const Y = (hz) => (1 - pitchHzToLogPosition(hz, MIN_HZ, MAX_HZ)) * h;
 
     ctx.clearRect(0, 0, w, h);
-    const tint = p => this.colorblindMode ? 215 - p.res * 161 : 240 + p.res * 155;
+    const tint = p => alpha => meterColor(p.res, this.colorblindMode, alpha);
 
     // Log-pitch gridlines + Hz labels (equal vertical steps = equal musical intervals).
     // Labels sit ON the line, right-aligned in a quiet left gutter, so they read as part
@@ -7682,7 +7743,7 @@ export class VoxBallGame {
     for (const p of pts) {
       const ageFade = Math.max(0.3, 1 - (now - p.t) / 300);
       const hue = tint(p);
-      ctx.fillStyle = `hsla(${hue}, 80%, 60%, ${(0.04 + 0.10 * p.w) * ageFade})`;
+      ctx.fillStyle = hue((0.04 + 0.10 * p.w) * ageFade);
       ctx.beginPath();
       ctx.arc(X(p.res), Y(p.hz), 1.1 * sz, 0, Math.PI * 2);
       ctx.fill();
@@ -7718,7 +7779,7 @@ export class VoxBallGame {
       if (p1.t - p0.t > 0.5) continue;
       const k = Math.pow(1 - age / TRAIL_SECS, 1.4);
       const hue = tint(p1);
-      ctx.strokeStyle = `hsla(${hue}, 85%, 65%, ${0.06 + 0.40 * k})`;
+      ctx.strokeStyle = hue(0.06 + 0.40 * k);
       ctx.lineWidth = (0.5 + 2.5 * k) * sz;
       ctx.beginPath();
       ctx.moveTo(X(p0.res), Y(p0.hz));
@@ -7737,12 +7798,12 @@ export class VoxBallGame {
         const hx = X(head.res), hy = Y(head.hz);
         const r = (4 + 3 * conf) * sz;
         const glow = ctx.createRadialGradient(hx, hy, 0, hx, hy, r * 2.4);
-        glow.addColorStop(0, `hsla(${hue}, 90%, 72%, ${0.35 + 0.55 * conf})`);
-        glow.addColorStop(0.55, `hsla(${hue}, 90%, 60%, ${0.18})`);
-        glow.addColorStop(1, `hsla(${hue}, 90%, 55%, 0)`);
+        glow.addColorStop(0, hue(0.35 + 0.55 * conf));
+        glow.addColorStop(0.55, hue(0.18));
+        glow.addColorStop(1, hue(0));
         ctx.fillStyle = glow;
         ctx.beginPath(); ctx.arc(hx, hy, r * 2.4, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = `hsla(${hue}, 95%, 78%, ${0.5 + 0.5 * conf})`;
+        ctx.fillStyle = hue(0.5 + 0.5 * conf);
         ctx.beginPath(); ctx.arc(hx, hy, r * 0.55, 0, Math.PI * 2); ctx.fill();
       }
     }

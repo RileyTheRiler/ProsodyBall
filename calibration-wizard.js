@@ -315,7 +315,7 @@ export class CalibrationWizard {
         100,
       );
       this._showBtn(this.nextBtn, 'Done');
-      await this._waitForClick(6000, 'next');
+      await this._waitForClick();
       return {
         outcome: 'completed', reason: 'completed',
         profile: applied.profile, span: applied.span, ceiling, counts: applied.counts,
@@ -340,7 +340,7 @@ export class CalibrationWizard {
     this._setStep(title, body, 100);
     this._hideBtn(this.skipBtn);
     this._showBtn(this.nextBtn, 'Done');
-    await this._waitForClick(5000, 'next');
+    await this._waitForClick();
     this._hide();
     return result;
   }
@@ -533,7 +533,7 @@ export class CalibrationWizard {
         );
         this._hideBtn(this.skipBtn);
         this._showBtn(this.nextBtn, 'Done');
-        await this._waitForClick(5000, 'next');
+        await this._waitForClick();
         this._hide();
         return { outcome: 'incomplete', reason: 'insufficient-samples', darkN: dark.f1.length, brightN: bright.f1.length };
       }
@@ -544,7 +544,7 @@ export class CalibrationWizard {
       if (!applied) {
         this._setStep('Couldn’t map the range', 'Something looked off in the readings — please try again from Settings.', 100);
         this._showBtn(this.nextBtn, 'Done');
-        await this._waitForClick(5000, 'next');
+        await this._waitForClick();
         this._hide();
         return { outcome: 'incomplete', reason: 'apply-failed' };
       }
@@ -746,9 +746,7 @@ export class CalibrationWizard {
         );
         this._showBtn(this.nextBtn, 'Continue');
         this._showBtn(this.skipBtn, 'Cancel');
-        // Never block indefinitely here: auto-continue after a short grace period
-        // so the session does not appear frozen when ambient calibration times out.
-        const failChoice = await this._waitForClick(4500, 'next');
+        const failChoice = await this._waitForClick();
         this._hide();
         if (failChoice === 'skip') {
           return { outcome: 'cancelled', skipped: true, reason: 'user-cancel' };
@@ -905,13 +903,13 @@ export class CalibrationWizard {
       );
       this._showBtn(this.nextBtn, 'Continue');
       this._hideBtn(this.skipBtn);
-      await this._waitForClick(6000, 'next');
+      await this._waitForClick();
       this._hide();
       return { outcome: 'partial', skipped: false, reason: 'vowel-not-heard' };
     }
 
     // Same safeguard for the final confirmation step.
-    const vowelChoice = pendingChoice ?? await this._waitForClick(5000, 'next');
+    const vowelChoice = pendingChoice ?? await this._waitForClick();
     // A "next" can only mean done once the vowel was heard. Anything else is a skip.
     if (vowelChoice === 'skip' || !vowelPassed) {
       this._hide();
