@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer';
 import { checkRecordingReview } from './review-browser-check.mjs';
+import { checkSettings } from './settings-browser-check.mjs';
 
 const browserName = process.env.BROWSER || 'chrome'; // chrome | firefox
 const port = Number(process.env.PORT || 4173);
@@ -971,6 +972,7 @@ try {
   // including the half that is easy to get wrong: a FIRST-TIME user must not be nagged, because
   // nothing was reinterpreted for them.
   await checkResonanceSpanNotice(page);
+  await checkSettings(page);
 
   // Deterministic recording-resource stress: the fake recorder emits one chunk per take,
   // while the real game code owns timers, callbacks, Blob URLs, audio elements and deletion.
@@ -1246,10 +1248,12 @@ try {
   await filePage.evaluate(policy => {
     const game = window.voxGame;
     game.analyzer.applyResonanceProfile({ span: { min: 0.42, max: 0.6 }, spanId: 'saved-range', ceilingHz: 5000 });
-    const preset = document.getElementById('voiceProfileSelect');
-    preset.value = 'lighter';
-    preset.dispatchEvent(new Event('change'));
-    if (game.analyzer.resonanceSpanId !== 'saved-range') throw new Error('Voice preset removed a saved range');
+    const level = game.analyzer.sustainedThreshold;
+    const numbers = document.getElementById('settingsWindowSelect');
+    numbers.value = '5';
+    numbers.dispatchEvent(new Event('change'));
+    if (game.analyzer.resonanceSpanId !== 'saved-range' || game.analyzer.sustainedThreshold !== level ||
+        document.getElementById('avgWindowSelect').value !== '5') throw new Error('Display preference altered analysis or lost sync');
     const meta = document.createElement('meta');
     meta.httpEquiv = 'Content-Security-Policy';
     meta.content = policy;

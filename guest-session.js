@@ -29,6 +29,7 @@ export function setupGuestSession(game) {
     // Keep it out of this session along with the device-wide reset.
     document.getElementById('settingsDataHint').textContent =
       'Guest settings last until reload. An export includes any calibration and practice preferences you set here. Keep it private.';
+    document.getElementById('settingsReloadHint').hidden = true;
     document.getElementById('importSettingsBtn').hidden = true;
     document.getElementById('resetSettingsBtn').hidden = true;
   }

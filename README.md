@@ -109,9 +109,9 @@ table and the cross-port golden-vector status.
 
 ## Accessibility and device ergonomics
 
-- Added a **Motion** toggle (Auto / Low / Full) to support reduced-animation sessions.
-- Added keyboard focus-visible styling improvements for controls.
-- Added voice profile presets (Auto / Deeper / Lighter / Expressive) to reduce false negatives across voice ranges.
+- **Settings → Color & motion** offers reduced motion and an alternate blue and yellow palette.
+- In **Settings → Live readings**, choose the averaging window and display units before you start. The same choices appear in **Charts** during a session. They leave the acoustic analysis unchanged.
+- Choose **Tools → Targets & alerts** to mark your own pitch or resonance range. Alerts are optional.
 
 ## Test and release confidence
 

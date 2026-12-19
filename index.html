@@ -917,30 +917,6 @@
       background: rgba(255, 255, 255, 0.1);
     }
 
-    .settings-data-actions {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 8px;
-    }
-
-    .settings-data-actions .danger {
-      color: #ffb4b4;
-      border-color: rgba(255, 107, 107, 0.45);
-    }
-
-    .settings-data-status {
-      min-height: 1.3em;
-      margin: 8px 0 0;
-      color: var(--text-muted);
-      font-size: 0.78rem;
-    }
-
-    @media (max-width: 420px) {
-      .settings-data-actions {
-        grid-template-columns: 1fr;
-      }
-    }
-
     .error-banner a {
       color: #fff;
       text-decoration: underline;
@@ -1535,111 +1511,6 @@
       opacity: 1;
     }
 
-    /* Settings modal */
-    .settings-panel {
-      position: absolute;
-      top: 50%;
-      left: 50%;
-      transform: translate(-50%, -45%) scale(0.95);
-      background: rgba(18, 18, 31, 0.98);
-      backdrop-filter: blur(24px);
-      -webkit-backdrop-filter: blur(24px);
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      border-radius: 20px;
-      padding: 24px;
-      max-width: 360px;
-      width: 92vw;
-      max-height: 85vh;
-      overflow-y: auto;
-      -webkit-overflow-scrolling: touch;
-      z-index: var(--z-settings);
-      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.7);
-      display: none;
-      flex-direction: column;
-      gap: 18px;
-      opacity: 0;
-      transition: opacity 0.3s cubic-bezier(0.18, 0.89, 0.32, 1.28), transform 0.3s cubic-bezier(0.18, 0.89, 0.32, 1.28);
-      pointer-events: none;
-    }
-
-    .settings-panel.show {
-      display: flex;
-      opacity: 1;
-      transform: translate(-50%, -50%) scale(1);
-      pointer-events: auto;
-    }
-
-    .settings-panel-header {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-    }
-
-    .settings-panel h3 {
-      font-size: 1.25rem;
-      color: var(--text-primary);
-      margin-bottom: 4px;
-      font-weight: 800;
-      letter-spacing: 0.02em;
-      text-align: center;
-      flex: 1;
-    }
-
-    .settings-panel-close {
-      width: 38px;
-      height: 38px;
-      flex: 0 0 38px;
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      border-radius: 10px;
-      background: rgba(255, 255, 255, 0.05);
-      color: var(--text-primary);
-      font: inherit;
-      font-size: 1.2rem;
-      line-height: 1;
-      cursor: pointer;
-    }
-
-    .settings-panel-close:hover,
-    .settings-panel-close:focus-visible {
-      background: rgba(255, 255, 255, 0.12);
-      border-color: rgba(255, 255, 255, 0.24);
-      outline: none;
-    }
-
-    .settings-section-toggle {
-      display: none;
-    }
-
-    .settings-section-content {
-      display: contents;
-    }
-
-    .settings-group {
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-      padding-bottom: 16px;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-    }
-
-    .settings-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      font-size: 0.86rem;
-      color: var(--text-muted);
-    }
-
-    .settings-status {
-      display: grid;
-      gap: 8px;
-      padding: 12px;
-      border-radius: 10px;
-      background: rgba(255, 255, 255, 0.03);
-      border: 1px solid rgba(255, 255, 255, 0.08);
-    }
-
     .bulb-sim {
       display: flex;
       align-items: center;
@@ -1694,73 +1565,6 @@
 
     .bulb-status[data-kind="ok"] { color: #6ee7a8; }
     .bulb-status[data-kind="err"] { color: #ff8080; }
-
-    .settings-status-item {
-      display: flex;
-      justify-content: space-between;
-      gap: 8px;
-      font-family: 'Space Mono', monospace;
-      font-size: 0.72rem;
-      color: rgba(232, 230, 240, 0.7);
-    }
-
-    .settings-status-item strong {
-      color: var(--text-primary);
-      font-weight: 700;
-      text-align: right;
-      min-width: 0;
-    }
-
-    /* The short label keeps its words whole; the (possibly long) value wraps instead.
-       With the page-wide word-break: break-word, the label was the one squeezed and broke
-       as "Resonanc / e range". */
-    .settings-status-item > span {
-      flex-shrink: 0;
-    }
-
-    .settings-group:last-child {
-      border-bottom: none;
-    }
-
-    .settings-label {
-      font-size: 0.75rem;
-      color: var(--text-muted);
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.1em;
-    }
-
-    .calibration-readiness {
-      margin: 0;
-      padding: 9px 10px;
-      border-radius: 9px;
-      background: rgba(255, 255, 255, 0.035);
-      color: var(--text-muted);
-      font-size: 0.78rem;
-      line-height: 1.4;
-    }
-
-    .calibration-readiness.ready {
-      color: #8de3b1;
-      background: rgba(107, 203, 119, 0.08);
-    }
-
-    .btn-close-settings {
-      margin-top: 8px;
-      background: rgba(255, 255, 255, 0.06);
-      color: var(--text-primary);
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      font-weight: 600;
-      padding: 10px;
-      border-radius: 10px;
-      cursor: pointer;
-      transition: background 0.2s, transform 0.2s;
-    }
-
-    .btn-close-settings:hover {
-      background: rgba(255, 255, 255, 0.12);
-      transform: translateY(-1px);
-    }
 
     /* Camera Modal */
     .camera-modal {
@@ -1894,136 +1698,6 @@
       transition: width 0.06s linear; /* Smooth micro-jitter tracking noise streams */
     }
 
-    /* Phone Settings sheet + accordion. This block must come AFTER the base .settings-*
-       rules: it used to sit inside the big max-width: 600px block above them, so the base
-       rules (same specificity, later in the file) won — the section toggles stayed
-       display:none, the sections stayed display:contents with a 16 px padding, and on
-       phones every section showed as an empty ~18 px strip with no way to open it. */
-    @media (max-width: 600px) {
-
-
-      .settings-panel.show {
-        transform: none;
-      }
-
-      .settings-panel-header {
-        position: sticky;
-        top: -18px;
-        z-index: 3;
-        margin: -18px -14px 2px;
-        padding: 12px 14px 10px;
-        background: rgba(18, 18, 31, 0.98);
-        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-      }
-
-      .settings-panel-close {
-        width: 44px;
-        height: 44px;
-        flex-basis: 44px;
-      }
-
-      .settings-panel h3 {
-        font-size: 1.15rem;
-      }
-
-      .settings-panel .theme-select {
-        display: block;
-        min-height: 44px;
-        font-size: 16px;
-        border-radius: 10px;
-        padding: 10px 12px;
-      }
-
-      /* flex-shrink: 0 — the panel is a scrolling flex column, and with overflow: clip
-         each accordion section was otherwise shrunk to fit the panel's height instead of
-         the panel scrolling: sections collapsed to ~18 px with their titles cut off. */
-      .settings-group {
-        gap: 0;
-        padding: 0;
-        border: 1px solid rgba(255, 255, 255, 0.08);
-        border-radius: 12px;
-        overflow: clip;
-        flex-shrink: 0;
-      }
-
-      .settings-section-toggle {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 12px;
-        width: 100%;
-        min-height: 52px;
-        padding: 12px 14px;
-        border: 0;
-        background: rgba(255, 255, 255, 0.035);
-        color: var(--text-primary);
-        font: inherit;
-        font-size: 0.9rem;
-        font-weight: 700;
-        text-align: left;
-        cursor: pointer;
-      }
-
-      .settings-section-toggle::after {
-        content: '⌄';
-        color: var(--text-muted);
-        font-size: 1.15rem;
-        transform: rotate(-90deg);
-        transition: transform 0.18s ease;
-      }
-
-      .settings-section-toggle[aria-expanded="true"]::after {
-        transform: rotate(0deg);
-      }
-
-      .settings-section-content {
-        display: flex;
-        flex-direction: column;
-        gap: 12px;
-        padding: 12px 14px 14px;
-      }
-
-      .settings-section-content[hidden] {
-        display: none;
-      }
-
-      .settings-section-content > .settings-label {
-        display: none;
-      }
-
-
-
-      .calibration-readiness {
-        margin: 0;
-        padding: 9px 10px;
-        border-radius: 9px;
-        background: rgba(255, 255, 255, 0.035);
-        color: var(--text-muted);
-        font-size: 0.82rem;
-        line-height: 1.4;
-      }
-
-      .calibration-readiness.ready {
-        color: #8de3b1;
-        background: rgba(107, 203, 119, 0.08);
-      }
-
-      .btn-close-settings {
-        min-height: 52px;
-        font-size: 1.05rem;
-        border-radius: 12px;
-        margin-top: 12px;
-      }
-
-      .settings-panel .btn-help {
-        display: block;
-        min-height: 44px;
-        font-size: 0.92rem;
-        text-align: center;
-        border-radius: 10px;
-      }
-    }
-
     /* Responsive overrides that must follow the base component rules. These were written
        inside the responsive blocks above, but the base rules for the same selectors come
        later in the file and (same specificity) silently won, so none of them ever applied:
@@ -2031,12 +1705,6 @@
        info popups, landscape drawer/camera sizes. Moved here unchanged, in their original
        order. A media rule for these components belongs here or later, not above. */
     @media (max-width: 600px) {
-      /* --- GLOBAL TYPOGRAPHY FIXES: bump up tiny labels for readability --- */
-      .settings-label {
-        font-size: 0.82rem;
-        letter-spacing: 0.08em;
-      }
-
       /* --- CAMERA MODAL: mobile-optimized --- */
       .camera-modal {
         right: 8px;
@@ -2104,39 +1772,12 @@
         min-width: 160px;
       }
 
-      /* Settings: constrain */
-      .settings-panel {
-        max-height: 90vh;
-      }
-    }
-
-    @media (max-width: 600px) {
-      /* --- SETTINGS PANEL: full-width mobile sheet --- */
-      .settings-panel {
-        position: fixed;
-        top: max(8px, env(safe-area-inset-top, 0px));
-        right: max(8px, env(safe-area-inset-right, 0px));
-        bottom: max(8px, env(safe-area-inset-bottom, 0px));
-        left: max(8px, env(safe-area-inset-left, 0px));
-        max-width: 100%;
-        width: auto;
-        max-height: none;
-        overflow-y: auto;
-        -webkit-overflow-scrolling: touch;
-        overscroll-behavior: contain;
-        border-radius: 16px;
-        padding: 18px 14px;
-        transform: none;
-      }
-
-      .settings-label {
-        font-size: 0.85rem;
-      }
     }
   </style>
   <link rel="stylesheet" href="practice.css">
   <link rel="stylesheet" href="meters.css">
   <link rel="stylesheet" href="practice-targets.css">
+  <link rel="stylesheet" href="settings.css">
   <link rel="stylesheet" href="session-summary.css">
   <link rel="stylesheet" href="clips.css">
   <link rel="stylesheet" href="guided-practice.css">
@@ -2234,12 +1875,12 @@
               <path d="M2 10v4" />
               <path d="M22 10v4" />
             </svg>Targets &amp; alerts</button>
-          <button class="btn btn-cb" id="cbToggle" aria-label="Colorblind mode" title="Colorblind mode">
+          <button class="btn btn-cb" id="cbToggle" aria-pressed="false" title="Alternate palette">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
               stroke-linecap="round">
               <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8S1 12 1 12z" />
               <circle cx="12" cy="12" r="3" />
-            </svg>Colorblind mode</button>
+            </svg>Blue &amp; yellow</button>
           <button class="btn btn-help hud-setting" hidden id="homeBtn" title="Return to Main Menu" aria-label="Return to menu">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
               stroke-linecap="round">
@@ -2266,188 +1907,192 @@
     </header>
 
     <div id="modalBackdrop" class="modal-backdrop"></div>
-    <div id="settingsPanel" class="settings-panel" role="dialog" aria-modal="true" aria-labelledby="settingsPanelTitle" tabindex="-1">
+    <div id="settingsPanel" class="settings-panel" role="dialog" aria-modal="true" aria-labelledby="settingsPanelTitle" tabindex="-1" hidden>
       <div class="settings-panel-header">
-        <h3 id="settingsPanelTitle">Session Settings</h3>
-        <button class="settings-panel-close" id="settingsCloseTopBtn" type="button" aria-label="Close session settings">×</button>
+        <h2 id="settingsPanelTitle">Settings</h2>
+        <span class="settings-location" id="settingsLocation"></span>
+        <button id="settingsCloseTopBtn" type="button" aria-label="Close settings">×</button>
       </div>
-
-      <div class="settings-group">
-        <span class="settings-label">Voice Tracking</span>
-        <select id="voiceProfileSelect" class="theme-select btn-fill" aria-label="Voice profile preset">
-          <option value="auto" selected>Automatic response</option>
-          <option value="deeper">Lower starting range</option>
-          <option value="lighter">Higher starting range</option>
-          <option value="expressive">Wider starting range</option>
-        </select>
-        <p class="settings-hint">Sets the initial response to your voice. Pitch detection and your saved resonance range stay the same.</p>
-        <div class="settings-status">
-          <div class="settings-status-item"><span>Pitch profile</span><strong id="pitchProfileLearned">Learning… 0%</strong></div>
-          <div class="settings-status-item"><span>Tilt profile</span><strong id="tiltProfileLearned">Learning… 0%</strong></div>
-          <div class="settings-status-item"><span>Resonance range</span><strong id="resonanceProfileLearned">Typical adult range</strong></div>
-          <div class="settings-status-item"><span>Frame confidence</span><strong id="frameConfidenceLabel">0%</strong></div>
-        </div>
-        <!-- One-time notice when the resonance AXIS changed under an existing user (§3.5 of
-             docs/RESONANCE_REDESIGN.md: migrated or re-prompted, never silently reinterpreted).
-             Populated by _renderResonanceSpanNotice(); hidden for first-time users, who had
-             nothing reinterpreted. -->
-        <div id="resonanceSpanNotice" class="settings-notice" role="status" hidden
-             style="font-size:0.66rem;line-height:1.4;color:#ffb86b;margin-top:8px;padding:8px;
-                    border:1px solid rgba(255,184,107,0.35);border-radius:6px"></div>
-      </div>
-
-      <div class="settings-group">
-        <label class="settings-label" for="goalModeSelect">Resonance prompt</label>
-        <select id="goalModeSelect" class="theme-select btn-fill">
-          <option value="explore">Explore freely</option>
-          <option value="feminization">Try brighter · feminization</option>
-          <option value="masculinization">Try darker · masculinization</option>
-        </select>
-      </div>
-
-      <div class="settings-group">
-        <label class="settings-label" for="colorModeSelect">Ball color</label>
-        <select id="colorModeSelect" class="theme-select btn-fill" aria-describedby="colorModeHint">
-          <option value="pitch" selected>Pitch</option>
-          <option value="resonance">Resonance</option>
-          <option value="blend">Pitch + resonance</option>
-        </select>
-        <p class="settings-hint" id="colorModeHint">Color follows the meter markers. The combined option averages their positions. Color fades when a reading is missing.</p>
-        <p class="settings-hint" id="colorModeChange" hidden>The old perceived gender color now follows pitch and resonance equally. It can’t tell how someone hears your gender.</p>
-      </div>
-
-      <div class="settings-group">
-        <span class="settings-label">Input Source</span>
-        <details style="font-size:0.8rem;overflow-wrap:anywhere">
-          <summary>Input diagnostics</summary>
-          <p id="diagPanel">Start a session to check audio capture.</p>
-          <p id="captureHealth"></p>
-        </details>
-        <select id="micDeviceSelect" class="theme-select btn-fill" aria-label="Microphone device selection">
-          <option value="default">Microphone: System Default</option>
-        </select>
-        <div class="settings-row">
-          <label for="echoCancelToggle">Echo cancellation</label>
-          <label class="toggle-switch"><input id="echoCancelToggle" type="checkbox" aria-label="Toggle echo cancellation"><span class="toggle-slider"></span></label>
-        </div>
-        <div class="settings-row">
-          <label for="noiseSuppressToggle">Noise suppression</label>
-          <label class="toggle-switch"><input id="noiseSuppressToggle" type="checkbox" aria-label="Toggle noise suppression"><span class="toggle-slider"></span></label>
-        </div>
-        <div class="settings-row">
-          <label for="autoGainToggle">Auto gain control</label>
-          <label class="toggle-switch"><input id="autoGainToggle" type="checkbox" aria-label="Toggle auto gain control"><span class="toggle-slider"></span></label>
-        </div>
-        <div class="settings-row">
-          <label for="speechGateToggle">Measure voice only</label>
-          <label class="toggle-switch"><input id="speechGateToggle" type="checkbox" aria-label="Toggle voice-only measurement"><span class="toggle-slider"></span></label>
-        </div>
-        <p class="settings-hint" style="margin:4px 0">
-          Ignores fans, hum, traffic and clatter so only your voice moves the meters.
-          Sustained vowels still count. Turn off if it ever stops responding to you.
-        </p>
-      </div>
-
-      <div id="phoneMicPanel" class="settings-group" style="display:none" aria-live="polite">
-        <span class="settings-label">Phone Mic Pairing</span>
-        <p class="settings-hint" style="margin:4px 0">Press <strong>Start</strong> to get a pairing code, then open the link on your phone's browser.</p>
-        <a id="phoneMicUrl" class="settings-hint" style="display:none;word-break:break-all;font-size:0.8em;color:var(--accent,#7af)" target="_blank" rel="noopener noreferrer"></a>
-        <p id="phoneMicCode" class="settings-hint" style="display:none;margin:4px 0">Room: <strong style="font-family:monospace;letter-spacing:2px"></strong></p>
-        <p id="phoneMicStatus" class="settings-hint" style="display:none;margin:4px 0;font-style:italic"></p>
-      </div>
-
-      <div class="settings-group">
-        <span class="settings-label">Performance</span>
-        <button class="btn btn-help btn-fill" id="motionToggle" aria-label="Toggle low motion mode"
-          title="Low motion mode">Motion: Auto</button>
-      </div>
-
-      <div class="settings-group">
-        <span class="settings-label">Calibration</span>
-        <p class="calibration-readiness" id="calibrationReadiness" aria-live="polite"></p>
-        <button class="btn btn-help btn-fill" id="recalibrateBtn"
-          title="Run mic calibration again">Recalibrate</button>
-        <button class="btn btn-help btn-fill" id="guidedResonanceBtn"
-          title="About a minute: five short vowels to tune the analysis to your voice, then one sentence read three ways to map the ring to your own range">🎚 Guided resonance setup</button>
-      </div>
-
-      <div class="settings-group">
-        <span class="settings-label">Smart Bulb</span>
-        <div class="settings-row">
-          <label for="bulbEnableToggle">Mirror ball color to bulb</label>
-          <label class="toggle-switch"><input id="bulbEnableToggle" type="checkbox" aria-label="Enable smart bulb sync"><span class="toggle-slider"></span></label>
-        </div>
-        <div class="bulb-sim"><div id="bulbSimSwatch" class="bulb-swatch" aria-hidden="true"></div><span class="bulb-sim-label">Simulated bulb</span></div>
-        <select id="bulbTransportSelect" class="theme-select btn-fill" aria-label="Smart bulb connection type">
-          <option value="mock" selected>Connection: Simulated (no hardware)</option>
-          <option value="genericble">Connection: Generic BLE bulb — no hub (Chrome/Edge)</option>
-          <option value="esp32">Connection: DIY ESP32 orb (Chrome/Edge)</option>
-          <option value="webbluetooth">Connection: Philips Hue (Bluetooth)</option>
-          <option value="hue">Connection: Philips Hue Bridge</option>
-          <option value="homeassistant">Connection: Home Assistant webhook</option>
-          <option value="http">Connection: Custom HTTP endpoint</option>
-        </select>
-        <div id="bulbBtFields" class="bulb-fields" style="display:none">
-          <button class="btn btn-help btn-fill" id="bulbConnectBtn" aria-label="Connect to a Bluetooth bulb" title="Pick your bulb over Bluetooth">Connect bulb (Bluetooth)</button>
-          <label class="bulb-reconnect"><input id="bulbAutoReconnect" type="checkbox"> Reconnect automatically next session</label>
-        </div>
-        <div id="bulbGenericbleFields" class="bulb-fields" style="display:none">
-          <input id="bulbBleNamePrefix" class="bulb-input" type="text" placeholder="Advanced: name filter (optional)" aria-label="Bluetooth device name filter">
-          <input id="bulbBleServiceUuid" class="bulb-input" type="text" placeholder="Advanced: service UUID (optional)" aria-label="Bluetooth service UUID override">
-          <input id="bulbBleWriteUuid" class="bulb-input" type="text" placeholder="Advanced: write characteristic UUID (optional)" aria-label="Bluetooth write characteristic UUID override">
-        </div>
-        <div id="bulbHueFields" class="bulb-fields" style="display:none">
-          <input id="bulbHueBridge" class="bulb-input" type="text" placeholder="Bridge IP (e.g. 192.168.1.20)" aria-label="Hue bridge IP">
-          <input id="bulbHueUser" class="bulb-input" type="text" placeholder="API username" aria-label="Hue API username">
-          <input id="bulbHueLightId" class="bulb-input" type="text" placeholder="Light ID (e.g. 1)" aria-label="Hue light ID">
-        </div>
-        <div id="bulbHaFields" class="bulb-fields" style="display:none">
-          <input id="bulbWebhookUrl" class="bulb-input" type="text" placeholder="Webhook URL" aria-label="Home Assistant webhook URL">
-        </div>
-        <div id="bulbHttpFields" class="bulb-fields" style="display:none">
-          <input id="bulbHttpUrl" class="bulb-input" type="text" placeholder="POST URL" aria-label="Custom HTTP endpoint URL">
-        </div>
-        <button class="btn btn-help btn-fill" id="bulbTestBtn" aria-label="Test smart bulb connection" title="Send a test color to the bulb">Test connection</button>
-        <div id="bulbStatus" class="bulb-status" aria-live="polite"></div>
-      </div>
-
-      <div class="settings-group">
-        <span class="settings-label">Necklace</span>
-        <p class="settings-hint" style="margin:4px 0">Standalone haptic trainer — it buzzes on its
-          own when your voice drifts outside the target below. Connect just to push calibration.</p>
-        <button class="btn btn-help btn-fill" id="necklaceConnectBtn" aria-label="Connect to the ProsodyBall necklace" title="Pair the necklace over Bluetooth">Connect necklace (Bluetooth)</button>
-        <div class="bulb-fields" style="margin-top:6px">
-          <select id="necklaceHapticSrcSelect" class="theme-select btn-fill" aria-label="Necklace haptic trigger metric">
-            <option value="0" selected>Train: Pitch</option>
-            <option value="1">Train: Resonance</option>
-            <option value="2">Tone balance (estimate)</option>
-          </select>
-          <div id="necklacePitchFields" class="bulb-fields">
-            <input id="necklaceTargetLoHz" class="bulb-input" type="number" min="50" max="500" step="5" placeholder="Target low (Hz)" aria-label="Necklace pitch target low (Hz)">
-            <input id="necklaceTargetHiHz" class="bulb-input" type="number" min="50" max="500" step="5" placeholder="Target high (Hz)" aria-label="Necklace pitch target high (Hz)">
+      <div class="settings-body">
+        <div id="settingsNav" role="tablist" aria-label="Settings" aria-orientation="vertical" hidden></div>
+        <div id="settingsPages">
+          <div class="settings-group" id="settingsCalibration">
+            <h3 class="settings-label">Calibration</h3>
+            <p id="calibrationReadiness" aria-live="polite"></p>
+            <div class="settings-block">
+              <h4>Room sound</h4>
+              <p>Listen to a few seconds of quiet. Check again if you move or change microphones.</p>
+              <button id="recalibrateBtn" type="button">Check room sound</button>
+            </div>
+            <div class="settings-block">
+              <h4>Resonance</h4>
+              <p id="resonanceProfileLearned">Typical adult range</p>
+              <p>Use five vowels and a repeated phrase to personalize the ring and meter. Changing your range pauses existing resonance limits for review.</p>
+              <button id="guidedResonanceBtn" type="button">Guided resonance setup</button>
+              <button id="clearRangeBtn" type="button" hidden>Remove my calibration</button>
+              <p id="clearRangeStatus" role="status"></p>
+            </div>
+            <div id="resonanceSpanNotice" role="status" hidden></div>
           </div>
-          <div id="necklaceThrFields" class="bulb-fields" style="display:none">
-            <input id="necklaceHapticThr" class="bulb-input" type="number" min="0" max="100" step="5" placeholder="Threshold (%, don't exceed)" aria-label="Necklace resonance or tone threshold percent">
+
+          <div class="settings-group" id="settingsMic">
+            <h3 class="settings-label">Microphone</h3>
+            <label for="micDeviceSelect">Input for your next session</label>
+            <select id="micDeviceSelect">
+              <option value="default">System microphone</option>
+              <option value="phone-mic">Phone microphone</option>
+            </select>
+            <div id="phoneMicPanel" style="display:none" aria-live="polite">
+              <p>Start live practice to pair your phone. The phone sends its microphone audio to this browser over a network connection. Keep the link and code private.</p>
+              <a id="phoneMicUrl" style="display:none" target="_blank" rel="noopener noreferrer"></a>
+              <p id="phoneMicCode" style="display:none">Room <strong></strong></p>
+              <p id="phoneMicStatus" style="display:none"></p>
+            </div>
+            <div class="settings-block">
+              <h4>Microphone processing</h4>
+              <p>Changes apply next session. Processing can change the tone and level of a recording. Keep the same settings when comparing takes.</p>
+              <label class="preference-check"><input id="echoCancelToggle" type="checkbox">Echo cancellation</label>
+              <label class="preference-check"><input id="noiseSuppressToggle" type="checkbox">Noise suppression</label>
+              <label class="preference-check"><input id="autoGainToggle" type="checkbox">Automatic gain</label>
+            </div>
+            <label class="preference-check"><input id="speechGateToggle" type="checkbox">Filter background sounds</label>
+            <p>Helps the meters ignore noise during live practice. Other sounds can still register. Turn this off if soft sounds drop out.</p>
+            <details>
+              <summary>Input diagnostics</summary>
+              <p id="diagPanel">Start a session to check audio capture.</p>
+              <p id="captureHealth"></p>
+            </details>
           </div>
-        </div>
-        <button class="btn btn-help btn-fill" id="necklacePushBtn" aria-label="Push calibration to necklace" title="Send the settings above to the necklace" style="margin-top:6px">Push to necklace</button>
-        <div id="necklaceLive" class="bulb-status" aria-live="polite"></div>
-        <div id="necklaceStatus" class="bulb-status" aria-live="polite"></div>
-      </div>
 
-      <div class="settings-group">
-        <span class="settings-label">Settings Data</span>
-        <p class="settings-hint" id="settingsDataHint">An export includes your calibration and practice preferences. Keep it private. Bulb credentials and private endpoint URLs are excluded.</p>
-        <div class="settings-data-actions">
-          <button class="btn btn-help btn-fill" id="exportSettingsBtn" type="button">Export</button>
-          <button class="btn btn-help btn-fill" id="importSettingsBtn" type="button">Import</button>
-          <button class="btn btn-help btn-fill danger" id="resetSettingsBtn" type="button">Reset all</button>
-        </div>
-        <input id="importSettingsInput" type="file" accept="application/json,.json" hidden>
-        <p class="settings-data-status" id="settingsDataStatus" aria-live="polite"></p>
-      </div>
+          <div class="settings-group" id="settingsLive">
+            <h3 class="settings-label">Live readings</h3>
+            <p>The markers move with each reading. Choose how much recent speech to include in the numbers below the ball.</p>
+            <label for="settingsWindowSelect">Average over</label>
+            <select id="settingsWindowSelect"></select>
+            <label for="settingsPitchSelect">Pitch display</label>
+            <select id="settingsPitchSelect"></select>
+            <p>Range shows the distance from lowest to highest pitch in semitones. Choose a timed average to see it.</p>
+            <div class="settings-block">
+              <h4>Current input</h4>
+              <p id="frameConfidenceLabel">Start live practice to check your signal.</p>
+              <div class="settings-status-item"><span>Pitch profile</span><strong id="pitchProfileLearned">—</strong></div>
+              <div class="settings-status-item"><span>Tone profile</span><strong id="tiltProfileLearned">—</strong></div>
+              <p>These ranges adapt as you speak and reset each session. Use Tools → Targets &amp; alerts to set practice limits.</p>
+            </div>
+          </div>
 
-      <button class="btn btn-close-settings" id="closeSettingsBtn">Close</button>
+          <div class="settings-group" id="settingsPrompt">
+            <h3 class="settings-label">Practice prompts</h3>
+            <label for="goalModeSelect">Resonance direction</label>
+            <select id="goalModeSelect">
+              <option value="explore">Explore freely</option>
+              <option value="feminization">Brighter · feminization</option>
+              <option value="masculinization">Darker · masculinization</option>
+            </select>
+            <p>Choose a cue for guided practice. The same measurements and colors apply whichever direction you choose.</p>
+            <div class="settings-block">
+              <h4>Compare your own takes</h4>
+              <p>In a session, open Practice and choose a short phrase or vowel. Record a comfortable take, listen back and save it as a reference in Review. Then try the same words again.</p>
+              <p>Use the same microphone, distance and a similar pitch to compare resonance. Choose what feels right to you.</p>
+            </div>
+          </div>
+
+          <div class="settings-group" id="settingsAppearance">
+            <h3 class="settings-label">Color &amp; motion</h3>
+            <label for="colorModeSelect">Ball color follows</label>
+            <select id="colorModeSelect" aria-describedby="colorModeHint">
+              <option value="pitch" selected>Pitch</option>
+              <option value="resonance">Resonance</option>
+              <option value="blend">Pitch + resonance</option>
+            </select>
+            <p id="colorModeHint">Combined color follows the average of both marker positions. It fades if either reading is missing.</p>
+            <p id="colorModeChange" hidden>Your previous perceived gender setting now uses pitch and resonance equally.</p>
+            <label class="preference-check"><input id="paletteToggle" type="checkbox">Blue and yellow palette</label>
+            <label for="motionToggle">Motion</label>
+            <select id="motionToggle">
+              <option value="auto">Follow device setting</option>
+              <option value="low">Reduced motion</option>
+              <option value="full">Full motion</option>
+            </select>
+            <p>Reduced motion keeps the ball in place, removes the moving trail and turns off screen shake.</p>
+          </div>
+
+          <div class="settings-group" id="settingsBulb">
+            <h3 class="settings-label">Smart bulb</h3>
+            <label class="preference-check"><input id="bulbEnableToggle" type="checkbox">Mirror ball color to bulb</label>
+            <p>Use a simulated light or connect a device. A network connection shares color updates with the endpoint you choose.</p>
+            <div class="bulb-sim"><div id="bulbSimSwatch" class="bulb-swatch" aria-hidden="true"></div><span class="bulb-sim-label">Simulated bulb</span></div>
+            <select id="bulbTransportSelect" aria-label="Smart bulb connection type">
+              <option value="mock" selected>Simulated light</option>
+              <option value="genericble">Generic Bluetooth bulb</option>
+              <option value="esp32">DIY ESP32 orb</option>
+              <option value="webbluetooth">Philips Hue (Bluetooth)</option>
+              <option value="hue">Philips Hue Bridge</option>
+              <option value="homeassistant">Home Assistant webhook</option>
+              <option value="http">Custom HTTP endpoint</option>
+            </select>
+            <div id="bulbBtFields" class="bulb-fields" style="display:none">
+              <button id="bulbConnectBtn" title="Pick your bulb over Bluetooth">Connect bulb (Bluetooth)</button>
+              <label class="bulb-reconnect"><input id="bulbAutoReconnect" type="checkbox"> Reconnect automatically next session</label>
+            </div>
+            <div id="bulbGenericbleFields" class="bulb-fields" style="display:none">
+              <label>Bluetooth device name filter<input id="bulbBleNamePrefix" class="bulb-input" type="text" placeholder="Advanced: name filter (optional)" aria-label="Bluetooth device name filter"></label>
+              <label>Bluetooth service UUID override<input id="bulbBleServiceUuid" class="bulb-input" type="text" placeholder="Advanced: service UUID (optional)" aria-label="Bluetooth service UUID override"></label>
+              <label>Bluetooth write characteristic UUID override<input id="bulbBleWriteUuid" class="bulb-input" type="text" placeholder="Advanced: write characteristic UUID (optional)" aria-label="Bluetooth write characteristic UUID override"></label>
+            </div>
+            <div id="bulbHueFields" class="bulb-fields" style="display:none">
+              <label>Hue bridge IP<input id="bulbHueBridge" class="bulb-input" type="text" placeholder="Bridge IP (e.g. 192.168.1.20)" aria-label="Hue bridge IP"></label>
+              <label>Hue API username<input id="bulbHueUser" class="bulb-input" type="password" autocomplete="off" placeholder="API username" aria-label="Hue API username"></label>
+              <label>Hue light ID<input id="bulbHueLightId" class="bulb-input" type="text" placeholder="Light ID (e.g. 1)" aria-label="Hue light ID"></label>
+            </div>
+            <div id="bulbHaFields" class="bulb-fields" style="display:none">
+              <label>Home Assistant webhook URL<input id="bulbWebhookUrl" class="bulb-input" type="password" autocomplete="off" placeholder="Webhook URL" aria-label="Home Assistant webhook URL"></label>
+            </div>
+            <div id="bulbHttpFields" class="bulb-fields" style="display:none">
+              <label>Custom HTTP endpoint URL<input id="bulbHttpUrl" class="bulb-input" type="text" placeholder="POST URL" aria-label="Custom HTTP endpoint URL"></label>
+            </div>
+            <button id="bulbTestBtn" title="Send a test color to the bulb">Test connection</button>
+            <div id="bulbStatus" class="bulb-status" aria-live="polite"></div>
+          </div>
+
+          <div class="settings-group" id="settingsNecklace">
+            <h3 class="settings-label">Necklace</h3>
+            <p class="settings-hint" style="margin:4px 0">Set limits on the standalone haptic necklace. The device uses its own measurements. Its numbers may differ from the app.</p>
+            <button id="necklaceConnectBtn" title="Pair the necklace over Bluetooth">Connect necklace (Bluetooth)</button>
+            <div class="bulb-fields" style="margin-top:6px">
+              <select id="necklaceHapticSrcSelect" aria-label="Necklace haptic trigger metric">
+                <option value="0" selected>Pitch</option>
+                <option value="1">Resonance</option>
+                <option value="2">Tone balance (estimate)</option>
+              </select>
+              <div id="necklacePitchFields" class="bulb-fields">
+                <label>Necklace pitch target low (Hz)<input id="necklaceTargetLoHz" class="bulb-input" type="number" min="50" max="500" step="5" placeholder="Target low (Hz)" aria-label="Necklace pitch target low (Hz)"></label>
+                <label>Necklace pitch target high (Hz)<input id="necklaceTargetHiHz" class="bulb-input" type="number" min="50" max="500" step="5" placeholder="Target high (Hz)" aria-label="Necklace pitch target high (Hz)"></label>
+              </div>
+              <div id="necklaceThrFields" class="bulb-fields" style="display:none">
+                <label>Necklace resonance or tone threshold percent<input id="necklaceHapticThr" class="bulb-input" type="number" min="0" max="100" step="5" placeholder="Threshold (%, don't exceed)" aria-label="Necklace resonance or tone threshold percent"></label>
+              </div>
+            </div>
+            <button id="necklacePushBtn" title="Send the settings above to the necklace" style="margin-top:6px">Send settings to necklace</button>
+            <div id="necklaceLive" class="bulb-status" aria-live="polite"></div>
+            <div id="necklaceStatus" class="bulb-status" aria-live="polite"></div>
+          </div>
+
+          <div class="settings-group" id="settingsData">
+            <h3 class="settings-label">Saved data</h3>
+            <p class="settings-hint" id="settingsDataHint">Your settings file can include a personal calibration, voice goals and alert limits. Keep it private. Audio, private endpoint URLs and bulb credentials are excluded.</p>
+            <p id="settingsReloadHint">Import and reset reload this page. Save any clips you want to keep first.</p>
+            <div class="settings-data-actions">
+              <button id="exportSettingsBtn" type="button">Export</button>
+              <button id="importSettingsBtn" type="button">Import</button>
+              <button class="danger" id="resetSettingsBtn" type="button">Reset all</button>
+            </div>
+            <input id="importSettingsInput" type="file" accept="application/json,.json" hidden>
+            <p class="settings-data-status" id="settingsDataStatus" aria-live="polite"></p>
+          </div>
+
+        </div>
+      </div>
     </div>
 
     <section class="practice-panel" id="practicePanel" aria-label="Guided practice">

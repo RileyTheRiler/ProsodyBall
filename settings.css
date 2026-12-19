@@ -1,0 +1,185 @@
+#settingsPanel {
+  position: fixed;
+  inset: max(10px,var(--safe-t)) max(10px,var(--safe-r)) max(10px,var(--safe-b)) max(10px,var(--safe-l));
+  margin: auto;
+  max-width: 818px;
+  max-height: 670px;
+  z-index: var(--z-settings);
+  display: none;
+  flex-direction: column;
+  background: #161a2c;
+  border: 1px solid #464e6c;
+  box-shadow: 0 28px 90px #03041099;
+  border-radius: 22px;
+  overflow: hidden;
+  color: var(--ink);
+  font: 400 1rem/1.45 Outfit, sans-serif;
+  text-align: left;
+  overflow-wrap: anywhere;
+  touch-action: pan-y;
+}
+#settingsPanel.show { display: flex; opacity: 1; }
+#settingsPanel [hidden], #settingsPanel[hidden] { display: none; }
+.settings-panel-header {
+  display: flex;
+  flex: none;
+  justify-content: space-between;
+  align-items: center;
+  padding: 14px 20px 14px 26px;
+  border-bottom: 1px solid var(--edge);
+  gap: 12px;
+}
+.settings-panel-header h2 { font-size: 1.45rem; margin: 0; font-weight: 580; line-height: 1.1; }
+.settings-location { color: var(--soft); font-size: 0.93rem; margin-left: auto; }
+#settingsPanel :where(button,select,.bulb-input) {
+  display: block;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  min-height: 46px;
+  border-radius: 11px;
+  padding: 10px 14px;
+  color: var(--ink);
+  border: 1px solid #565f80;
+  background-color: #292e49;
+  font: 500 1rem/1.25 Outfit, sans-serif;
+  text-align: left;
+  white-space: normal;
+  touch-action: manipulation;
+}
+#settingsPanel .bulb-input::placeholder { color: #b8c1dd; }
+#settingsPanel :where(button,select,summary,label,input[type=checkbox]) { cursor: pointer; }
+#settingsPanel :is(button,select,input,summary,a):focus-visible { outline: 3px solid var(--focus); outline-offset: -3px; }
+#settingsPanel #settingsCloseTopBtn { width: 46px; font-size: 1.6rem; line-height: 1; padding: 0; flex: none; text-align: center; }
+#settingsPanel button[aria-disabled=true], #settingsPanel button:disabled {
+  color: #b7bed7;
+  background: #21253b;
+  border-color: #434a66;
+  cursor: default;
+}
+#settingsPanel #guidedResonanceBtn[aria-disabled=false] { background: var(--mint); color: #121927; border-color: transparent; }
+#settingsPanel :is(.danger,#clearRangeBtn) { color: #ffb9b7; }
+.settings-body {
+  display: grid;
+  grid-template-columns: clamp(200px,28%,242px) minmax(0,1fr);
+  flex: 1;
+  min-height: 0;
+}
+#settingsNav, #settingsPages {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding: 16px;
+  scrollbar-width: thin;
+}
+#settingsNav { background: #111526; padding: 18px 12px; border-right: 1px solid var(--edge); }
+#settingsNav button {
+  color: var(--soft);
+  border-color: transparent;
+  background: transparent;
+  margin-bottom: 5px;
+  min-height: 52px;
+  padding-inline: 13px;
+}
+#settingsNav button[aria-selected=true] { color: #eee8ff; background: #373253; border-color: #70659a; }
+#settingsNav button[aria-selected=true]::after { content: '›'; color: var(--lilac); float: right; }
+#settingsPages { padding: clamp(20px,3vw,34px); }
+.settings-section-content {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+#settingsPanel h3, #settingsPanel h4 { color: var(--ink); line-height: 1.25; font-weight: 580; margin: 0; }
+#settingsPanel h3 { font-size: 1.4rem; }
+#settingsPanel h4 { font-size: 1.08rem; }
+#settingsPanel p { font-size: 1rem; color: var(--soft); margin: 0; }
+#settingsPanel :is(p,.bulb-status):empty { display: none; }
+#settingsPanel :is(.settings-data-actions,.settings-status-item) { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+#settingsPanel .settings-data-actions button { flex: 1 1 108px; }
+#settingsPanel .settings-status-item { justify-content: space-between; }
+#settingsPanel .settings-status-item strong { font-weight: 600; }
+#settingsPanel .settings-section-content :is(label[for],.bulb-fields label) { font-weight: 550; }
+#settingsPanel .settings-section-content label[for] { margin-bottom: -8px; }
+#settingsPanel .settings-section-content button { text-align: center; }
+#settingsPanel .preference-check, #settingsPanel .bulb-reconnect {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  gap: 12px;
+  line-height: 1.3;
+  font-size: 1rem;
+  color: var(--ink);
+}
+#settingsPanel input[type=checkbox] { width: 22px; height: 22px; flex: none; accent-color: var(--mint); margin: 0; }
+#settingsPanel :is(.settings-block,#phoneMicPanel,#resonanceSpanNotice) {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid var(--edge);
+  border-radius: 16px;
+  background: #111526;
+}
+#settingsPanel #resonanceSpanNotice[hidden] { display: none; }
+#settingsPanel :is(#phoneMicPanel a,#resonanceProfileLearned,#settingsDataStatus,#calibrationReadiness.ready,#clearRangeStatus) { color: var(--mint); }
+#settingsPanel :is(#resonanceSpanNotice,#colorModeChange) { color: #ffd2a7; }
+#settingsPanel #resonanceSpanNotice button { white-space: normal; margin: 0; }
+#settingsPanel summary { min-height: 44px; padding-block: 10px; font-weight: 550; }
+#settingsPanel .bulb-status, #settingsPanel .bulb-sim-label { font: inherit; color: var(--soft); }
+#settingsPanel .bulb-status[data-kind=err] { color: var(--warm); }
+#settingsPanel .bulb-status[data-kind=ok] { color: var(--mint); }
+#settingsPanel .bulb-fields { gap: 10px; }
+#settingsPanel .bulb-fields label input:not([type=checkbox]) { margin-top: 5px; }
+@media (hover:hover) {
+  #settingsPanel :is(select,button):enabled:not([aria-disabled=true]):hover { border-color: var(--lilac); }
+  #settingsPanel .preference-check:hover { color: var(--mint); }
+}
+@media (max-width:699px) {
+  #settingsPanel { inset: max(6px,var(--safe-t)) max(6px,var(--safe-r)) max(6px,var(--safe-b)) max(6px,var(--safe-l)); max-height: none; border-radius: 16px; }
+  .settings-panel-header { padding: 9px 12px 9px 16px; }
+  .settings-panel-header h2 { font-size: 1.24rem; }
+  .settings-location { font-size: 0.875rem; text-align: right; }
+  .settings-body { display: flex; }
+  #settingsPages { width: 100%; padding: 12px; scroll-padding-top: 12px; }
+  .settings-group { border-radius: 14px; border: 1px solid #434969; margin-bottom: 10px; }
+  #settingsPanel .settings-section-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    background: #22273d;
+    border: none;
+    padding: 12px 16px;
+    font-weight: 550;
+    min-height: 52px;
+    border-radius: 13px;
+  }
+  .settings-section-toggle::after {
+    content: '';
+    width: 9px;
+    height: 9px;
+    flex: none;
+    margin: 0 3px 3px;
+    transform: rotate(45deg);
+    border-right: 2px solid var(--soft);
+    border-bottom: 2px solid var(--soft);
+  }
+  #settingsPanel .settings-section-toggle[aria-expanded=true] {
+    color: #e8e0ff;
+    background: #332f50;
+    border-radius: 13px 13px 0 0;
+  }
+  .settings-section-toggle[aria-expanded=true]::after { transform: rotate(225deg); margin-bottom: -3px; }
+  .settings-section-content { padding: clamp(9px,3vw,16px); }
+  #settingsPanel .settings-label { display: none; }
+  #settingsPanel :is(.settings-block,#phoneMicPanel,#resonanceSpanNotice) { padding: 12px; }
+}
+@media (max-height:480px) {
+  .settings-panel-header { padding: 4px 12px 4px 16px; }
+  #settingsNav { padding-block: 8px; }
+  #settingsPages { padding: 12px; }
+}
+@media (forced-colors:active) {
+  #settingsNav button[aria-selected=true] { outline: 2px solid Highlight; outline-offset: -4px; }
+}

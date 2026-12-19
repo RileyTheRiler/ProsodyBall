@@ -37,7 +37,7 @@ import {
   serializeVibrationPreferences,
 } from './vibration-preferences.js';
 import { ModalFocusManager } from './ui-dialog-manager.js';
-import { exportPortableSettings, importPortableSettings, resetPortableSettings } from './settings-transfer.js';
+import { SettingsView, bindDisplaySettings, bindSettingsTransfer } from './settings-view.js';
 import { SessionWakeLock, registerPwa } from './pwa.js';
 import {
   RECORDING_LIMITS,
@@ -3773,6 +3773,12 @@ export class VoxBallGame {
 
     this.stars = [];
 
+    // Restore the active calibration before matching saved alert coordinates.
+    // Otherwise a reload compares personal limits to the default range.
+    const profile = parseResonanceProfile(safeStorage.getItem(RESONANCE_PROFILE_KEY));
+    this.resonanceProfileStatus = profile.reason;
+    if (profile.profile) this.analyzer.applyResonanceProfile(profile.profile);
+
     // ====== VIBRATION ALERT STATE ======
     this.vibration = {
       enabled: false,
@@ -3791,10 +3797,6 @@ export class VoxBallGame {
       // memory in a state where a later code path might read it as current. Every resonance
       // rule that predates the metric split comes back SUSPENDED with its threshold intact;
       // `resonanceRulesNeedingReprompt` is what the settings panel shows the user.
-      // Checked against the span the analyzer is actually on, which at this point is either a
-      // profile restored a few lines below or the population span. Both cases are handled the
-      // same way: a rule that cannot be shown to belong to the live span does not fire until
-      // the user says it should.
       const migration = migrateResonanceRules(savedVibration.rules, { spanId: this.analyzer.resonanceSpanId });
       this.vibration.rules = migration.rules;
       this.vibration.nextId = savedVibration.nextId;
@@ -3807,21 +3809,6 @@ export class VoxBallGame {
       }
     } catch {
       // Storage can be unavailable in private/embedded contexts; defaults remain usable.
-    }
-
-    // ====== THE PERSONAL SPAN (§3.5) ======
-    // The persistence that did not exist before this phase. Grepped on main: no localStorage key
-    // held a resonance profile or a session history, so the "learned personal range" §3.5 lists
-    // as existing user state died with the tab. This is versioned from its first write — a
-    // profile from another metric version is refused by parseResonanceProfile, and the app falls
-    // back to the published population span rather than to a number it cannot interpret.
-    this.resonanceProfileStatus = 'absent';
-    try {
-      const parsed = parseResonanceProfile(safeStorage.getItem(RESONANCE_PROFILE_KEY));
-      this.resonanceProfileStatus = parsed.reason;
-      if (parsed.profile) this.analyzer.applyResonanceProfile(parsed.profile);
-    } catch {
-      // Same as above: an unreadable store is not a reason to fail to start.
     }
 
     // §3.5's re-prompt, for the SPAN. `migrateResonanceRules` above already does this for
@@ -3920,7 +3907,6 @@ export class VoxBallGame {
     this._lowTrustSecs = 0; // sustained red-tier time; gates the calm text nudge
     this.pitchGridStrength = 'strong';
     this.teleprompterMode = 'off';
-    this.voiceProfilePreset = 'auto';
     this.teleprompterCustomText = '';
     this.teleprompterRainbowText = (`When the sunlight strikes raindrops in the air, they act as a prism and form a rainbow. ` +
       `The rainbow is a division of white light into many beautiful colors. These take the shape of a long round arch, ` +
@@ -5242,7 +5228,6 @@ export class VoxBallGame {
     const helpPanels = Array.from(helpTooltip?.querySelectorAll('.help-panel') || []);
 
     const teleprompterModeSelect = document.getElementById('teleprompterModeSelect');
-    const voiceProfileSelect = document.getElementById('voiceProfileSelect');
     const micDeviceSelect = document.getElementById('micDeviceSelect');
     const colorModeSelect = document.getElementById('colorModeSelect');
     const goalModeSelect = document.getElementById('goalModeSelect');
@@ -5250,11 +5235,6 @@ export class VoxBallGame {
     const noiseSuppressToggle = document.getElementById('noiseSuppressToggle');
     const autoGainToggle = document.getElementById('autoGainToggle');
     const speechGateToggle = document.getElementById('speechGateToggle');
-    const pitchProfileLearned = document.getElementById('pitchProfileLearned');
-    const tiltProfileLearned = document.getElementById('tiltProfileLearned');
-    const resonanceProfileLearned = document.getElementById('resonanceProfileLearned');
-    const frameConfidenceLabel = document.getElementById('frameConfidenceLabel');
-    const motionToggle = document.getElementById('motionToggle');
     const cameraBtn = document.getElementById('cameraBtn');
     const cameraModal = document.getElementById('cameraModal');
     const cameraClose = document.getElementById('cameraClose');
@@ -5362,21 +5342,8 @@ export class VoxBallGame {
       this._reviewClip(this.recordings.filter(clip => clip.sessionId === this.session.startTimeId).at(-1)));
 
     const updateAdaptiveProfileStatus = () => {
-      if (pitchProfileLearned) {
-        pitchProfileLearned.textContent = this._formatAdaptiveStatus(this.analyzer.pitchProfile,
-          (p) => `${Math.round(p.min)}–${Math.round(p.max)} Hz learned`);
-      }
-      if (tiltProfileLearned) {
-        tiltProfileLearned.textContent = this._formatAdaptiveStatus(this.analyzer.tiltProfile,
-          (t) => `${t.min.toFixed(1)} to ${t.max.toFixed(1)} dB learned`);
-      }
       this._renderResonanceSpanNotice();
-      if (resonanceProfileLearned) {
-        resonanceProfileLearned.textContent = this._resonanceSpanStatus();
-      }
-      if (frameConfidenceLabel) {
-        frameConfidenceLabel.textContent = `${Math.round(this.analyzer.frameConfidence * 100)}%`;
-      }
+      this._paintInputStatus();
     };
 
     const syncMicSettingsUi = () => {
@@ -5392,38 +5359,27 @@ export class VoxBallGame {
       document.getElementById('colorModeChange').hidden = safeStorage.getItem('vox:colorMode') !== 'gender';
     };
 
+    // Browsers can withhold labels and IDs until permission is granted.
+    // A missing enumeration is not proof that a saved device has gone away.
+    let enumeration = 0;
     const populateMicDevices = async () => {
-      if (!micDeviceSelect || !navigator.mediaDevices?.enumerateDevices) return;
-      try {
-        const devices = await navigator.mediaDevices.enumerateDevices();
-        const mics = devices.filter((d) => d.kind === 'audioinput');
-        micDeviceSelect.textContent = '';
-        const defaultOption = document.createElement('option');
-        defaultOption.value = 'default';
-        defaultOption.textContent = 'Microphone: System Default';
-        micDeviceSelect.appendChild(defaultOption);
-        const phoneOption = document.createElement('option');
-        phoneOption.value = 'phone-mic';
-        phoneOption.textContent = 'Phone Microphone (link via browser)';
-        micDeviceSelect.appendChild(phoneOption);
-        mics.forEach((mic, idx) => {
-          const option = document.createElement('option');
-          option.value = mic.deviceId;
-          option.textContent = `Mic: ${mic.label || `Microphone ${idx + 1}`}`;
-          micDeviceSelect.appendChild(option);
-        });
-        const hasStoredDevice = this.micInputPreferences.deviceId === 'default'
-          || this.micInputPreferences.deviceId === 'phone-mic'
-          || mics.some((mic) => mic.deviceId === this.micInputPreferences.deviceId);
-        if (!hasStoredDevice) {
-          this.micInputPreferences.deviceId = 'default';
-          safeStorage.setItem('vox:micDeviceId', 'default');
-        }
-        syncMicSettingsUi();
-      } catch (err) {
-        console.warn('Could not enumerate microphones:', err);
+      const request = ++enumeration;
+      let devices = [];
+      try { devices = await navigator.mediaDevices?.enumerateDevices?.() || []; }
+      catch { /* privacy settings may block device enumeration */ }
+      if (request !== enumeration || !micDeviceSelect) return;
+      const options = new Map([['default', 'System microphone'], ['phone-mic', 'Phone microphone']]);
+      for (const d of devices) {
+        if (d.kind !== 'audioinput' || !d.deviceId || options.has(d.deviceId)) continue;
+        options.set(d.deviceId, d.label || 'Microphone ' + (options.size - 1));
       }
+      const current = this.micInputPreferences.deviceId;
+      if (!options.has(current)) options.set(current, 'Saved microphone · check at start');
+      micDeviceSelect.replaceChildren(...[...options].map(([id, name]) => new Option(name, id)));
+      micDeviceSelect.value = current;
     };
+    navigator.mediaDevices?.addEventListener?.('devicechange', populateMicDevices);
+    this._disposables.push(() => navigator.mediaDevices?.removeEventListener?.('devicechange', populateMicDevices));
 
     const showCalibrationOutcome = result => {
       this.liveGuidance.note(roomCheckMessage(result, this.analyzer));
@@ -5773,12 +5729,11 @@ export class VoxBallGame {
       } else {
         result = await this.analyzer.start(selectedAudioFile, buildInputOptions());
         if (signal.aborted) return;
-        // Recover automatically if a previously saved device is no longer available.
+        // Fall back only after a real input error. Preserve the saved choice
+        // for the next session if an external microphone was unplugged.
         if (!selectedAudioFile && !result.ok && ['NotFoundError', 'OverconstrainedError'].includes(result.error) && this.micInputPreferences.deviceId !== 'default') {
-          this.micInputPreferences.deviceId = 'default';
-          safeStorage.setItem('vox:micDeviceId', 'default');
-          syncMicSettingsUi();
-          result = await this.analyzer.start(selectedAudioFile, buildInputOptions());
+          result = await this.analyzer.start(null, { ...buildInputOptions(), deviceId: undefined });
+          if (result.ok && !signal.aborted) showError('Saved microphone unavailable. Using the system microphone this session.');
         }
       }
 
@@ -6232,37 +6187,6 @@ export class VoxBallGame {
     if (teleprompterOverlay) teleprompterOverlay.classList.toggle('show', this.teleprompterMode !== 'off');
     this._updateHelpContent();
 
-    const applyVoiceProfilePreset = (preset) => {
-      this.voiceProfilePreset = preset;
-      const profiles = {
-        auto: { min: 80, max: 380, sustainMul: 1, tiltShift: 0 },
-        deeper: { min: 60, max: 260, sustainMul: 0.95, tiltShift: -2 },
-        lighter: { min: 120, max: 520, sustainMul: 1.05, tiltShift: 2 },
-        expressive: { min: 70, max: 460, sustainMul: 1.15, tiltShift: 0 }
-      };
-      const cfg = profiles[preset] || profiles.auto;
-      this.analyzer.pitchProfile.min = cfg.min;
-      this.analyzer.pitchProfile.max = cfg.max;
-      this.analyzer.pitchProfile.isLearned = false;
-      this.analyzer.pitchProfile.samples = [];
-      this.analyzer.pitchProfile.voicedTime = 0;
-      this.analyzer.tiltProfile.isLearned = false;
-      this.analyzer.tiltProfile.samples = [];
-      this.analyzer.tiltProfile.voicedTime = 0;
-      this.analyzer.resonanceProfile.isLearned = false;   // v1's learner: still computed
-      this.analyzer.resonanceProfile.samples = [];
-      this.analyzer.resonanceProfile.voicedTime = 0;
-      // A practice preset only adjusts the initial response. It must
-      // never delete a saved resonance setup or alter alert coordinates.
-      const baseSustain = this.analyzer.defaultSustainedThreshold || this.analyzer.sustainedThreshold || 0.02;
-      this.analyzer.sustainedThreshold = Math.max(0.01, baseSustain * cfg.sustainMul);
-      this.analyzer.spectralTiltSmoothedDb = -14 + cfg.tiltShift;
-    };
-
-    voiceProfileSelect?.addEventListener('change', (e) => {
-      applyVoiceProfilePreset(e.target.value);
-    });
-
     micDeviceSelect?.addEventListener('change', (e) => {
       this.micInputPreferences.deviceId = e.target.value || 'default';
       safeStorage.setItem('vox:micDeviceId', this.micInputPreferences.deviceId);
@@ -6361,29 +6285,7 @@ export class VoxBallGame {
       this.analyzer._prevResF2 = 0;
     });
 
-    const bindReadoutSelect = (id, apply) => {
-      const el = document.getElementById(id);
-      if (el) el.addEventListener('change', (e) => { apply(e.target.value); this._avgLastRefresh = -Infinity; this._avgLastFrameId = -1; });
-    };
-    bindReadoutSelect('pitchDisplaySelect', (v) => { this.pitchDisplayMode = v; this._restorePitchRange = false; });
-    bindReadoutSelect('weightModeSelect', (v) => { this.weightMode = v; });
-    bindReadoutSelect('attackModeSelect', (v) => { this.attackMode = v; });
-    bindReadoutSelect('avgWindowSelect', (v) => {
-      this._avgWindowSecs = parseFloat(v) || 0;
-      document.getElementById('meterWindow').textContent = this._avgWindowSecs ? v + 's avg' : 'Live';
-      // A single measurement has no pitch range. Keep the previous display
-      // choice for the next time a window is selected.
-      const display = document.getElementById('pitchDisplaySelect');
-      const range = display.querySelector('[value="range"]');
-      range.disabled = !this._avgWindowSecs;
-      if (range.disabled && display.value === 'range') {
-        this._restorePitchRange = true;
-        display.value = this.pitchDisplayMode = 'hz';
-      } else if (!range.disabled && this._restorePitchRange) {
-        display.value = this.pitchDisplayMode = 'range';
-        this._restorePitchRange = false;
-      }
-    });
+    bindDisplaySettings(this, safeStorage);
 
     // ---- Voice recorder: always-available Record + Play-last controls in the top bar ----
     // Reuses the analyser-based recorder (startRecording/stopRecording) and the recordings
@@ -6446,18 +6348,6 @@ export class VoxBallGame {
       });
     }
 
-    // Colorblind mode toggle
-    const cbBtn = document.getElementById('cbToggle');
-    if (cbBtn) {
-      cbBtn.addEventListener('click', () => {
-        this.colorblindMode = !this.colorblindMode;
-        document.documentElement.classList.toggle('colorblind', this.colorblindMode);
-        cbBtn.classList.toggle('active', this.colorblindMode);
-        cbBtn.setAttribute('aria-pressed', String(this.colorblindMode));
-      });
-    }
-
-
     // ====== EXPANDABLE METRICS PANEL ======
     const metersPanel = document.getElementById('metersPanel');
     const metersExpandToggle = document.getElementById('metersExpandToggle');
@@ -6508,24 +6398,9 @@ export class VoxBallGame {
     const voiceMapResetBtn = document.getElementById('voiceMapResetBtn');
     voiceMapResetBtn?.addEventListener('click', () => this._clearVoiceMap(voiceMapResetBtn));
 
-    const syncMotionToggleLabel = () => {
-      if (!motionToggle) return;
-      const next = this.userMotionPreference === 'auto' ? 'Auto' : this.userMotionPreference === 'low' ? 'Low' : 'Full';
-      motionToggle.textContent = `Motion: ${next}`;
-      motionToggle.classList.toggle('active', this.userMotionPreference === 'low');
-    };
-    syncMotionToggleLabel();
     syncMicSettingsUi();
     updateAdaptiveProfileStatus();
     populateMicDevices();
-    motionToggle?.addEventListener('click', () => {
-      const order = ['auto', 'low', 'full'];
-      const idx = order.indexOf(this.userMotionPreference);
-      this.userMotionPreference = order[(idx + 1) % order.length];
-      safeStorage.setItem('vox:motionPreference', this.userMotionPreference);
-      this._applyMotionPreferences();
-      syncMotionToggleLabel();
-    });
 
     // ---- Smart Bulb UI ----
     this._setupBulbUI();
@@ -6544,7 +6419,6 @@ export class VoxBallGame {
     const settingsBtn = document.getElementById('settingsBtn');
     const settingsPanel = document.getElementById('settingsPanel');
     const modalBackdrop = document.getElementById('modalBackdrop');
-    const closeSettingsBtn = document.getElementById('closeSettingsBtn');
     const settingsCloseTopBtn = document.getElementById('settingsCloseTopBtn');
     const calibrationReadiness = document.getElementById('calibrationReadiness');
     const guidedResonanceBtn = document.getElementById('guidedResonanceBtn');
@@ -6584,45 +6458,8 @@ export class VoxBallGame {
       }
     };
 
-    // On phones, turn the long settings list into accessible collapsible sections.
-    const mobileSettingsQuery = window.matchMedia('(max-width: 600px)');
-    const settingsSections = Array.from(settingsPanel?.querySelectorAll('.settings-group') || []).map((group, index) => {
-      const label = group.querySelector(':scope > .settings-label');
-      if (!label) return null;
-      const toggle = document.createElement('button');
-      toggle.type = 'button';
-      toggle.className = 'settings-section-toggle';
-      toggle.textContent = label.textContent.trim();
-      const content = document.createElement('div');
-      content.className = 'settings-section-content';
-      content.id = `settingsSection${index + 1}`;
-      toggle.setAttribute('aria-controls', content.id);
-      while (group.firstChild) content.appendChild(group.firstChild);
-      group.append(toggle, content);
-      const startsOpen = toggle.textContent === 'Calibration';
-      toggle.dataset.mobileExpanded = startsOpen ? 'true' : 'false';
-      toggle.setAttribute('aria-expanded', startsOpen ? 'true' : 'false');
-      toggle.addEventListener('click', () => {
-        const expanded = toggle.getAttribute('aria-expanded') !== 'true';
-        toggle.dataset.mobileExpanded = expanded ? 'true' : 'false';
-        toggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
-        content.hidden = !expanded;
-      });
-      return { toggle, content };
-    }).filter(Boolean);
-
-    const syncSettingsSections = () => {
-      const mobile = mobileSettingsQuery.matches;
-      for (const { toggle, content } of settingsSections) {
-        toggle.hidden = !mobile;
-        const expanded = toggle.dataset.mobileExpanded === 'true';
-        toggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
-        content.hidden = mobile && !expanded;
-      }
-    };
-    syncSettingsSections();
-    mobileSettingsQuery.addEventListener('change', syncSettingsSections);
-    this._disposables.push(() => mobileSettingsQuery.removeEventListener('change', syncSettingsSections));
+    const settingsView = new SettingsView();
+    this._disposables.push(() => settingsView.dispose());
 
     const toggleSettings = (show) => {
       const isVisible = show !== undefined ? show : !settingsPanel.classList.contains('show');
@@ -6630,13 +6467,9 @@ export class VoxBallGame {
       settingsBtn?.setAttribute('aria-expanded', isVisible ? 'true' : 'false');
       modalBackdrop.classList.toggle('show', isVisible);
 
-      // Force DOM visibility (bypass any CSS specificity issues)
+      settingsPanel.hidden = !isVisible;
       if (isVisible) {
-        settingsPanel.removeAttribute('hidden');
-        settingsPanel.style.display = 'flex';
-        settingsPanel.style.opacity = '1';
-        settingsPanel.style.pointerEvents = 'auto';
-        settingsPanel.scrollTop = 0;
+        settingsView.open(safeStorage, isGuestSession);
         syncMicSettingsUi();
         updateAdaptiveProfileStatus();
         updateCalibrationReadiness();
@@ -6652,10 +6485,6 @@ export class VoxBallGame {
         });
       } else {
         this.dialogManager.deactivate(settingsPanel);
-        settingsPanel.style.display = 'none';
-        settingsPanel.style.opacity = '0';
-        settingsPanel.style.pointerEvents = 'none';
-        settingsPanel.setAttribute('hidden', '');
       }
     };
 
@@ -6664,48 +6493,30 @@ export class VoxBallGame {
       toggleSettings();
     });
 
-    closeSettingsBtn?.addEventListener('click', () => toggleSettings(false));
     settingsCloseTopBtn?.addEventListener('click', () => {
       toggleSettings(false);
       settingsBtn?.focus({ preventScroll: true });
     });
     modalBackdrop?.addEventListener('click', () => toggleSettings(false));
 
-    const settingsDataStatus = document.getElementById('settingsDataStatus');
-    const setSettingsDataStatus = (message) => {
-      if (settingsDataStatus) settingsDataStatus.textContent = message;
-    };
-    document.getElementById('exportSettingsBtn')?.addEventListener('click', () => {
-      const bundle = exportPortableSettings(safeStorage);
-      const blobUrl = URL.createObjectURL(new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' }));
-      const link = Object.assign(document.createElement('a'), {
-        href: blobUrl,
-        download: `prosodyball-settings-${new Date().toISOString().slice(0, 10)}.json`,
-      });
-      link.click();
-      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 0);
-      setSettingsDataStatus(`Exported ${Object.keys(bundle.settings).length} portable preferences.`);
-    });
-    const importSettingsInput = document.getElementById('importSettingsInput');
-    document.getElementById('importSettingsBtn')?.addEventListener('click', () => importSettingsInput?.click());
-    importSettingsInput?.addEventListener('change', async () => {
-      try {
-        const file = importSettingsInput.files?.[0];
-        if (!file) return;
-        const imported = importPortableSettings(safeStorage, JSON.parse(await file.text()));
-        setSettingsDataStatus(`Imported ${imported} preferences. Reloading…`);
-        window.setTimeout(() => window.location.reload(), 500);
-      } catch (error) {
-        setSettingsDataStatus(error.message || 'Could not import this settings file.');
-      } finally {
-        importSettingsInput.value = '';
+    bindSettingsTransfer(this, safeStorage);
+    const clearRange = document.getElementById('clearRangeBtn');
+    clearRange.addEventListener('click', () => {
+      const feedback = document.getElementById('clearRangeStatus');
+      if (this.isRecording || this._recordingFinalizePromise) {
+        feedback.textContent = 'Finish recording before removing a calibration.';
+        return;
       }
-    });
-    document.getElementById('resetSettingsBtn')?.addEventListener('click', () => {
-      if (!window.confirm('Reset all ProsodyBall preferences and calibrations on this device?')) return;
-      const removed = resetPortableSettings(safeStorage);
-      setSettingsDataStatus(`Reset ${removed} saved values. Reloading…`);
-      window.setTimeout(() => window.location.reload(), 500);
+      if (!window.confirm('Remove your saved resonance calibration? The default range will apply. Resonance limits will pause until you review them.')) return;
+      const removed = safeStorage.removeItem(RESONANCE_PROFILE_KEY);
+      this.analyzer.clearResonanceProfile();
+      this.resonanceProfileStatus = 'absent';
+      this._acknowledgeResonanceSpanNotice();
+      this._suspendResonanceRulesForNewSpan({ spanId: this.analyzer.resonanceSpanId });
+      updateAdaptiveProfileStatus();
+      feedback.textContent = removed ? 'Using the default range.' :
+        'Using the default range for this tab. Browser storage blocked removal of your saved calibration.';
+      guidedResonanceBtn.focus();
     });
 
     // One outside-click path keeps every auxiliary panel and aria state in sync.
@@ -6885,7 +6696,8 @@ export class VoxBallGame {
         onProfile: (profile) => {
           try {
             safeStorage.setItem(RESONANCE_PROFILE_KEY, serializeResonanceProfile(profile));
-            this.resonanceProfileStatus = 'ok';
+            this.resonanceProfileStatus = safeStorage.isStored(RESONANCE_PROFILE_KEY) ? 'ok' : 'unwritable';
+            document.getElementById('clearRangeStatus').textContent = '';
             // They are on their own range now, so the notice has nothing left to say.
             this.resonanceSpanNotice = null;
             this._acknowledgeResonanceSpanNotice();
@@ -6987,6 +6799,8 @@ export class VoxBallGame {
   _suspendResonanceRulesForNewSpan(profile) {
     const newSpanId = profile && profile.spanId;
     if (!newSpanId) return;
+    if (this.isRunning) this._syncSessionSpan();
+    this.targets?.refreshTargets();
     const affected = [];
     for (const rule of this.vibration.rules) {
       if (rule.metric !== 'resonance') continue;
@@ -7022,6 +6836,23 @@ export class VoxBallGame {
     }
   }
 
+  _syncSessionSpan() {
+    const sess = this.session;
+    const a = this.analyzer;
+    if (sess.resonanceSpanId !== a.resonanceSpanId) {
+      // Control values on either side of recalibration use different scales.
+      sess.resonanceSum = sess.resonanceWeight = sess.resonanceCount = 0;
+      sess.spanChanged = true;
+      sess.spacingSum = sess.spacingWeight = sess.resonanceSuppressedCount = 0;
+      sess.resonanceSpanId = a.resonanceSpanId;
+      this._avgBuffers.resonance.length = 0;
+      this._voiceMapPoints.length = 0;
+      this._voiceMapStats = null;
+      if (this._metricHistory) for (const point of this._metricHistory) point.resonance = null;
+      this._avgLastRefresh = -Infinity;
+    }
+  }
+
   // Called once per completed analysis window, independently of paint frequency.
   _accumulateMeasurement(dt, end) {
     const a = this.analyzer;
@@ -7040,18 +6871,7 @@ export class VoxBallGame {
     if (this._metricHistory) sampleHistory(this._metricHistory, a, t);
     if (!a.isSpeechFrame || a.inputClipped) return;
     const sess = this.session;
-    if (sess.resonanceSpanId !== a.resonanceSpanId) {
-      // Control values on either side of recalibration use different scales.
-      sess.resonanceSum = sess.resonanceWeight = sess.resonanceCount = 0;
-      sess.spanChanged = true;
-      sess.spacingSum = sess.spacingWeight = sess.resonanceSuppressedCount = 0;
-      sess.resonanceSpanId = a.resonanceSpanId;
-      this._avgBuffers.resonance.length = 0;
-      this._voiceMapPoints.length = 0;
-      this._voiceMapStats = null;
-      if (this._metricHistory) for (const point of this._metricHistory) point.resonance = null;
-      this._avgLastRefresh = -Infinity;
-    }
+    this._syncSessionSpan();
     const alpha = 1 - Math.pow(1 - 0.12 * a.frameConfidence, dt * 60);
     this.prosodyScore = computeProsodyScore(this.prosodyScore, a.metrics, alpha);
     let resonanceWeight = 0;
@@ -7750,10 +7570,6 @@ export class VoxBallGame {
         resonance: document.getElementById('meterResonance'),
         valResonance: document.getElementById('valResonance'),
         scale: document.getElementById('liveScaleLabel'),
-        pitchStatus: document.getElementById('pitchProfileLearned'),
-        tiltStatus: document.getElementById('tiltProfileLearned'),
-        resonanceStatus: document.getElementById('resonanceProfileLearned'),
-        confidenceStatus: document.getElementById('frameConfidenceLabel'),
       };
     }
     const els = this._meterEls;
@@ -7774,46 +7590,41 @@ export class VoxBallGame {
     if (els.scale) els.scale.textContent = this.analyzer.resonanceProfileV2
       ? 'Resonance uses your calibrated range.' : 'Resonance uses the default range.';
 
-    const pitchStatus = els.pitchStatus;
-    const tiltStatus = els.tiltStatus;
-    const resonanceStatus = els.resonanceStatus;
-    const confidenceStatus = els.confidenceStatus;
-    if (pitchStatus || tiltStatus || resonanceStatus || confidenceStatus) {
-      if (pitchStatus) {
-        pitchStatus.textContent = this._formatAdaptiveStatus(this.analyzer.pitchProfile,
-          (p) => `${Math.round(p.min)}–${Math.round(p.max)} Hz learned`);
-      }
-      if (tiltStatus) {
-        tiltStatus.textContent = this._formatAdaptiveStatus(this.analyzer.tiltProfile,
-          (t) => `${t.min.toFixed(1)} to ${t.max.toFixed(1)} dB learned`);
-      }
-      if (resonanceStatus) {
-        resonanceStatus.textContent = this._resonanceSpanStatus();
-      }
-      if (confidenceStatus) confidenceStatus.textContent = this.analyzer.inputClipped
-        ? 'Clipping — lower input level' : `${Math.round(this.analyzer.frameConfidence * 100)}%`;
-    }
+    if (!document.getElementById('settingsPanel').hidden) this._paintInputStatus();
   }
 
-  // Shared formatter for an adaptive-profile status readout (pitch / tilt / resonance). Returns
-  // the learned label once the profile is trained, otherwise a capped "Learning… X%" from its
-  // voiced-time progress. Single source for the string so the settings panel and the meters
-  // panel can't drift apart.
-  // What the resonance status line says now that the displayed number is normalised against a
-  // SPAN rather than learned passively from ambient speech. Deliberately never shows the
-  // absolute value, the tract length, the vowel or f2Position: §6's risk is that the
-  // decomposition leaks into the interface, and "five internal variables is an implementation
-  // detail" applies to a status string as much as to a second meter.
+  _paintInputStatus() {
+    const a = this.analyzer;
+    const put = (id, text) => {
+      const el = document.getElementById(id);
+      if (el && el.textContent !== text) el.textContent = text;
+    };
+    put('pitchProfileLearned', !this.isRunning ? '—' : this._formatAdaptiveStatus(a.pitchProfile,
+      p => Math.round(p.min) + '–' + Math.round(p.max) + ' Hz'));
+    put('tiltProfileLearned', !this.isRunning ? '—' : this._formatAdaptiveStatus(a.tiltProfile,
+      t => t.min.toFixed(1) + ' to ' + t.max.toFixed(1) + ' dB'));
+    put('resonanceProfileLearned', this._resonanceSpanStatus());
+    put('frameConfidenceLabel', !this.isRunning ? 'Start live practice to check your signal.' :
+      a.feedbackPaused ? 'Feedback paused during playback.' :
+      a.inputClipped ? 'Clipping. Lower the input level or move back.' :
+      measuredResonance(a) != null ? 'Pitch and resonance detected.' :
+      measuredPitch(a) != null ? 'Pitch detected. Try a steady vowel for resonance.' : 'Waiting for a clear voice signal.');
+    document.getElementById('clearRangeBtn').hidden = !a.resonanceProfileV2;
+  }
+
   _resonanceSpanStatus() {
     const p = this.analyzer.resonanceProfileV2;
+    if (this.analyzer.audioElement) return 'File playback uses the default range.';
+    if (p && this.resonanceProfileStatus === 'unwritable') return 'Your range · this tab only';
     if (!p) {
       // A refused profile used to read exactly like never having calibrated. They are different
       // facts and only one of them is the user's fault, so say which happened (§3.5: refusals
       // are re-prompted, not silently absorbed).
       switch (this.resonanceProfileStatus) {
         case 'metric-version-older':
-        case 'metric-version-newer':
           return 'Typical adult range — your saved range was calibrated on an older measurement';
+        case 'metric-version-newer':
+          return 'Typical adult range — your saved range needs a newer version of the app';
         case 'span-unusable':
         case 'unparseable':
         case 'not-an-object':
@@ -7832,8 +7643,8 @@ export class VoxBallGame {
       ? Math.round(p.observedSpread * 100)
       : Math.round((p.span.max - p.span.min) * 100);
     return p.spreadFloored
-      ? `Your range (narrow — ${demonstrated} pts; try wider postures)`
-      : `Your range (${demonstrated} pts wide)`;
+      ? `Your range · ${demonstrated} points between samples, displayed with extra room`
+      : `Your range · ${demonstrated} points between samples`;
   }
 
   // Render (or clear) the one-time span notice. Mirrors the suspended-rule notice in the
@@ -7857,21 +7668,22 @@ export class VoxBallGame {
     act.type = 'button';
     act.className = 'btn btn-help';
     act.textContent = notice.action;
-    act.style.cssText = 'font-size:0.66rem;padding:4px 10px;margin-right:6px';
     act.addEventListener('click', () => {
       this._acknowledgeResonanceSpanNotice();
-      // Hand straight to the guided flow rather than telling them where to find it.
-      document.getElementById('guidedResonanceBtn')?.click();
+      this._renderResonanceSpanNotice();
+      const setup = document.getElementById('guidedResonanceBtn');
+      setup.focus();
+      setup.click();
     });
 
     const later = document.createElement('button');
     later.type = 'button';
     later.className = 'btn btn-help';
     later.textContent = 'Not now';
-    later.style.cssText = 'font-size:0.66rem;padding:4px 10px';
     later.addEventListener('click', () => {
       this._acknowledgeResonanceSpanNotice();
       this._renderResonanceSpanNotice();
+      document.getElementById('guidedResonanceBtn').focus();
     });
 
     host.append(title, body, act, later);

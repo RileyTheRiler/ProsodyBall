@@ -41,12 +41,28 @@ test('working storage persists, and a full store keeps the value for this sessio
   assert.equal(s.persistent, true);
   s.setItem('vox:x', 'one');
   assert.equal(backing.getItem('vox:x'), 'one');
+  assert.equal(s.isStored('vox:x'), true);
+  assert.equal(s.unsaved, false);
 
   backing.setItem = () => { throw new DOMException('quota', 'QuotaExceededError'); };
   s.setItem('vox:y', 'two');
+  assert.equal(s.isStored('vox:y'), false);
+  assert.equal(s.unsaved, true);
   assert.equal(s.getItem('vox:y'), 'two');
   assert.equal(s.getItem('vox:x'), 'one');
   assert.deepEqual([0, 1].map((i) => s.key(i)).sort(), ['vox:x', 'vox:y']);
+});
+
+test('failed removal is reported and a stale value stays hidden until reload', () => {
+  const backing = memoryStore();
+  const s = createSafeStorage(() => backing);
+  s.setItem('vox:goalMode', 'explore');
+  backing.removeItem = () => { throw new Error('blocked'); };
+  assert.equal(s.removeItem('vox:goalMode'), false);
+  assert.equal(s.unsaved, true);
+  assert.equal(s.getItem('vox:goalMode'), null);
+  assert.equal(s.isStored('vox:goalMode'), false);
+  assert.deepEqual(exportPortableSettings(s).settings, {});
 });
 
 test('settings export works on the wrapper, blocked or not', () => {
