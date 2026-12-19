@@ -68,9 +68,13 @@ See [`IMPROVEMENT_SUGGESTIONS.md`](./IMPROVEMENT_SUGGESTIONS.md) for a prioritiz
 ## Technical Details
 
 - Pitch detection via YIN analysis on time-domain audio data
-- High-frequency bandpass filtering (3kHz+) for consonant/articulation detection
+- High-pass filtering at 2 kHz for a high-frequency sound cue
 - Energy envelope zero-crossing detection for syllable segmentation
 - Sustained voicing duration tracking for vowel elongation measurement
+
+For live pitch and optional spectral brightness cues on a Wear OS watch,
+see [the native watch app](wear/README.md). Use the browser for recording
+review and formant spacing.
 
 ## Analyzer architecture notes
 
@@ -82,7 +86,7 @@ See [`IMPROVEMENT_SUGGESTIONS.md`](./IMPROVEMENT_SUGGESTIONS.md) for a prioritiz
 ## Regression harness
 
 - Run `npm run test:audio-fixtures` to validate reference analyzer frame fixtures.
-- Run `npm run test:all` for unit tests + fixture drift checks.
+- Run `npm run test:all` for unit tests, fixtures, pitch, live resonance and the recorded spacing challenge.
 - `npm run test:eval-pipeline` runs the full audio→features pipeline over the Rainbow Passage
   at **two frame rates**: the historical 93 ms chunked walk and the app's real
   60 Hz hop. They are different operating points — every EMA rate and
@@ -137,6 +141,9 @@ table and the cross-port golden-vector status.
 - Choose **Tools → Targets & alerts** to mark your own pitch or resonance range. Alerts are optional.
 
 ## Test and release confidence
+
+Use the [device checklist](docs/ANDROID_TEST_CHECKLIST.md) for a hands-on
+pass with client equipment, audio routing, guest privacy and assistive technology.
 
 - `npm run test:unit` covers utility/reliability/calibration unit tests.
 - `npm run test:audio-fixtures` validates analyzer fixture drift checks.
