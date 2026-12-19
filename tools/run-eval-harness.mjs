@@ -10,6 +10,7 @@ import { fft } from '../audio-spectrum.js';
 // gate) get real data instead of a flat -100 dB spectrum. Size-aware: each analyser asks
 // for fftSize/2 bins, and we FFT the matching number of trailing samples.
 export class MockAudioContext {
+  async close() { this.state = "closed"; }
   constructor() {
     this.sampleRate = 44100;
     this.state = 'running';

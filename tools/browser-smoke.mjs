@@ -1035,7 +1035,9 @@ try {
     const tone = gen.createOscillator();
     const output = gen.createMediaStreamDestination();
     tone.frequency.value = 180;
-    tone.connect(output);
+    const gain = gen.createGain();
+    gain.gain.value = 0.15;
+    tone.connect(gain).connect(output);
     tone.start();
     const a = new VoiceAnalyzer();
     const waitFor = async condition => {
