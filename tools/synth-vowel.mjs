@@ -45,3 +45,31 @@ export function synthVowel({ f0 = 150, formants = [570, 1710, 2850], seconds = 2
   if (peak > 0) for (let i = 0; i < n; i++) sig[i] = (sig[i] / peak) * 0.35;
   return sig;
 }
+
+// Irregular (creaky) phonation: the same pulse and resonators, but each period's length is drawn
+// within ±`jitter` of 1/f0 and its amplitude reduced by up to `shimmer`. Deterministic for a seed.
+// YIN finds only shallow dips on it, as on the creaky stretches of real connected speech.
+export function synthCreakyVowel({ f0 = 110, formants = [570, 1710, 2850], seconds = 2.0, sampleRate = 44100, jitter = 0.15, shimmer = 0.3, seed = 7 }) {
+  let s = seed;
+  const rnd = () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
+  const n = Math.round(seconds * sampleRate);
+  const src = new Float32Array(n);
+  for (let t = 0; t < n;) {
+    const period = (sampleRate / f0) * (1 + jitter * (2 * rnd() - 1));
+    const amp = 1 - shimmer * rnd();
+    for (let i = 0; i < period && t + i < n; i++) {
+      const phase = i / period;
+      src[t + i] = amp * (Math.exp(-phase * 6) * (1 - phase) - 0.12);
+    }
+    t += Math.max(1, Math.round(period));
+  }
+  let sig = src;
+  const bandwidths = [70, 110, 170];
+  for (let k = 0; k < formants.length; k++) {
+    sig = klattResonator(sig, formants[k], bandwidths[Math.min(k, bandwidths.length - 1)], sampleRate);
+  }
+  let peak = 0;
+  for (let i = 0; i < n; i++) peak = Math.max(peak, Math.abs(sig[i]));
+  if (peak > 0) for (let i = 0; i < n; i++) sig[i] = (sig[i] / peak) * 0.35;
+  return sig;
+}
