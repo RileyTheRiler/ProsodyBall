@@ -33,6 +33,29 @@ function squaredDifferences(samples, size, last, diff) {
   }
 }
 
+// Relative power at one frequency for the low-note / hum check. Reuse the
+// same window (twice a periodic Hann) for every harmonic and rotate the
+// phase once per sample. The phase restarts at zero on each short frame.
+export function hannTonePower(workspace, n, hz, rate) {
+  const { samples } = workspace;
+  if (workspace.hann?.length !== n) {
+    workspace.hann = Float64Array.from({ length: n }, (_, i) => 1 - Math.cos(2 * Math.PI * i / n));
+  }
+  const { hann } = workspace;
+  const step = 2 * Math.PI * hz / rate;
+  const cos = Math.cos(step), sin = Math.sin(step);
+  let re = 0, im = 0, wr = 1, wi = 0;
+  for (let i = 0; i < n; i++) {
+    const value = samples[i] * hann[i];
+    re += value * wr;
+    im += value * wi;
+    const next = wr * cos - wi * sin;
+    wi = wi * cos + wr * sin;
+    wr = next;
+  }
+  return re * re + im * im;
+}
+
 // Use a recent, constant-duration integration window. For every candidate
 // lag the right-hand window ends at the newest sample, including at 22.05 kHz.
 export function estimatePitchYin(input, {
@@ -198,25 +221,18 @@ export function estimatePitchYin(input, {
         threshold, confidenceFactor, live, filterHum: true, workspace: workspace.hum ??= {}});
       if (filtered.hz > 1.8 * rate / best) return filtered;
     }
-    const line = hz => {
-      let re = 0, im = 0;
-      for (let i = 0; i < n; i++) {
-        const v = samples[i] * (1 - Math.cos(2 * Math.PI * i / n));
-        const phase = 2 * Math.PI * hz * i / rate;
-        re += v * Math.cos(phase);
-        im += v * Math.sin(phase);
-      }
-      return re*re + im*im;
-    };
+    const line = hz => hannTonePower(workspace, n, hz, rate);
     const base = rate / best;
+    let fundamental;
     for (const divisor of [3, 2]) {
       let k = Math.round(best / divisor);
       if (k < low) continue;
       for (let i = Math.max(low, k - 2), end = k + 2; i <= end; i++) if (cmnd[i] < cmnd[k]) k = i;
       if (cmnd[k] >= 0.18 || cmnd[k] >= cmnd[k-1] || cmnd[k] > cmnd[k+1]) continue;
-      const f = rate / k, fundamental = line(base);
+      const f = rate / k;
+      fundamental ??= line(base);
       const second = line(2*f), third = line(3*f);
-      if (line(f) + second + third > 10*fundamental && Math.min(second, third) > fundamental
+      if (Math.min(second, third) > fundamental && line(f) + second + third > 10*fundamental
           && line(f + base) + line(2*f + base) < 0.1 * (second + third)) {
         best = k;
         break;

@@ -1,10 +1,39 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { estimatePitchYin } from './pitch-estimator.js';
+import { estimatePitchYin, hannTonePower } from './pitch-estimator.js';
 
 function sine(frequency, sampleRate = 48000, length = 4096) {
   return Float32Array.from({ length }, (_, index) => Math.sin(2 * Math.PI * frequency * index / sampleRate));
 }
+
+test('low-note harmonic powers match direct sums as the workspace changes rate and length', () => {
+  const workspace = { samples: new Float32Array(1200) };
+  for (const [rate, n] of [[24000, 1033], [22050, 950], [16000, 689], [24000, 1033]]) {
+    const { samples } = workspace;
+    for (let i = 0; i < samples.length; i++) {
+      const t = 2 * Math.PI * i / rate;
+      samples[i] = i < n ? 0.3 * Math.sin(49.9 * t) + 0.2 * Math.cos(180 * t) + 0.1 * Math.sin(540 * t) : 10;
+    }
+    const before = samples.slice();
+    let window;
+    for (const hz of [49.9, 60, 110, 180, 241.3, 540]) {
+      let re = 0, im = 0;
+      for (let i = 0; i < n; i++) {
+        const value = samples[i] * (1 - Math.cos(2 * Math.PI * i / n));
+        const phase = 2 * Math.PI * hz * i / rate;
+        re += value * Math.cos(phase);
+        im += value * Math.sin(phase);
+      }
+      const expected = re * re + im * im;
+      const actual = hannTonePower(workspace, n, hz, rate);
+      assert.ok(Math.abs(actual - expected) <= 1e-10 * Math.max(1, expected), `${rate} Hz at ${hz} Hz`);
+      window ??= workspace.hann;
+      assert.equal(window.length, n);
+      assert.equal(workspace.hann, window);
+    }
+    assert.deepEqual(samples, before);
+  }
+});
 
 test('batched YIN differences equal the scalar sums through the last fractional-period neighbor', () => {
   const workspace = {};
