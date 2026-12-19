@@ -166,6 +166,20 @@ export async function checkRecordingReview(page, { offline = false } = {}) {
   }, { timeout: 5000 });
   await page.click('#reviewPlay');
   await page.click('#reviewPin');
+  if (!await page.evaluate(() => document.activeElement.id === 'reviewOtherSection')) {
+    throw new Error('Missing the next section action after pinning a section');
+  }
+  await page.click('#reviewOtherSection');
+  if (!await page.evaluate(() => {
+    const r = window.voxGame.review;
+    return r.result === r.whole && !document.getElementById('reviewSectionForm').hidden &&
+      document.getElementById('reviewStart').valueAsNumber === .9 &&
+      document.getElementById('reviewEnd').valueAsNumber === 2 &&
+      document.getElementById('reviewOtherSection').hidden &&
+      document.activeElement.id === 'reviewStart' && !document.getElementById('reviewMark').hidden;
+  })) throw new Error('The suggested section overlapped the reference or changed it without confirmation');
+  await page.click('#reviewApply');
+  await page.waitForFunction(() => window.voxGame.review.result?.fromSec === .9);
   await page.click('#reviewWhole');
   const whole = await page.evaluate(() => {
     const r = window.voxGame.review;

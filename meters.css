@@ -309,9 +309,9 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* When the toolbar alone occupies most of a zoomed screen, let the stage
-   scroll past it. Keep at least one full chart control visible. */
+/* On a shallow screen the app already scrolls. Keep the expanded charts
+   in that flow so enlarged controls don't end up inside a second viewport. */
 @media (max-height: 320px) {
-  #app.playing #metersPanel.expanded { flex: 1 0 210px; }
-  #app.playing #metersExpanded { overscroll-behavior-y: auto; }
+  #app.playing #metersPanel.expanded { flex: none; }
+  #app.playing #metersExpanded { overflow: visible; flex: none; }
 }

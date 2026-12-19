@@ -170,7 +170,7 @@
               <h4>Resonance</h4>
               <p id="resonanceProfileLearned">Typical adult range</p>
               <p>Use five vowels and a repeated phrase to personalize the ring and meter. Changing your range pauses existing resonance limits for review.</p>
-              <label><input type="checkbox" id="extendedVowels"> Extended setup · repeat five vowels three times</label>
+              <label><input type="checkbox" id="extendedVowels"> Three rounds of vowels</label>
               <button id="guidedResonanceBtn" type="button">Guided resonance setup</button>
               <button id="clearRangeBtn" type="button" hidden>Remove my calibration</button>
               <p id="clearRangeStatus" role="status"></p>
@@ -971,6 +971,7 @@
       <section class="review-compare" id="reviewCompare" aria-label="Compare recordings" hidden>
         <h3>Compare takes</h3>
         <p id="reviewReferenceNote"></p>
+        <button id="reviewOtherSection" type="button" aria-controls="reviewSectionForm" hidden>Choose another section</button>
         <label id="reviewRetainLabel" hidden>
           <input type="checkbox" id="reviewRetain"> Keep reference audio for playback until I close Review.
         </label>
@@ -979,8 +980,9 @@
           <button id="reviewListenCurrent" type="button" aria-label="Play this take from the start">This take</button>
         </div>
         <p id="reviewListenMessage" class="review-caption" role="status" hidden></p>
-        <label id="reviewMatchLabel" hidden><input type="checkbox" id="reviewMatch"> I used the same words or vowel and a similar mic setup.</label>
-        <label id="reviewHoldLabel" hidden><input type="checkbox" id="reviewHold"> Both are single holds of the same vowel. Compare their steady centers.</label>
+        <label id="reviewMatchLabel" hidden><input type="checkbox" id="reviewMatch"> Same words or vowel, similar mic setup</label>
+        <label id="reviewHoldLabel" hidden><input type="checkbox" id="reviewHold" aria-describedby="reviewHoldHint"> Compare two holds of one vowel</label>
+        <p id="reviewHoldHint" class="review-caption" hidden>Choose this only for a single steady vowel in each section. We compare the middle of each hold.</p>
         <p id="reviewDifference" role="status" hidden></p>
         <details id="reviewHoldDetails" hidden>
           <summary>See hold measurements</summary>

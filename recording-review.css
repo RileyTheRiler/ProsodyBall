@@ -21,7 +21,8 @@
   color: var(--rv-text);
   color-scheme: dark;
   font: inherit;
-  font-size: 16px;
+  font-size: max(16px, .9rem);
+  overflow-wrap: anywhere;
   text-align: left;
   box-shadow: 0 24px 90px #03040a80;
 }
@@ -37,6 +38,8 @@
   min-height: 44px;
 }
 .recording-review button {
+  max-width: 100%;
+  white-space: normal;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -78,7 +81,12 @@
 }
 #reviewStatus.is-error { font-size: 1em; color: #ffb69d; }
 #reviewProgress { width: 100%; display: block; margin-top: 14px; accent-color: var(--rv-pitch); }
-.review-readings { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); margin: 14px 0; gap: 10px; }
+.review-readings {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(8.6em, 100%), 1fr));
+  margin: 14px 0;
+  gap: 10px;
+}
 .recording-review .review-readings button {
   align-items: flex-start;
   text-align: left;
@@ -99,7 +107,7 @@
 .review-readings strong { color: var(--rv-accent); font-size: 1.65em; line-height: 1.16; font-variant-numeric: tabular-nums; }
 .review-readings small { color: var(--rv-muted); font-size: .94em; font-weight: 400; }
 .recording-review .review-plot { background: #101223; border-radius: 14px; padding: 12px 14px; }
-.review-plot-title { font-size: .9em; display: flex; justify-content: space-between; font-weight: 600; }
+.review-plot-title { font-size: .9em; display: flex; flex-wrap: wrap; gap: .2em .5em; justify-content: space-between; font-weight: 600; }
 .review-graph { width: 100%; position: relative; margin: 8px 0; cursor: crosshair; touch-action: pan-y; }
 #reviewCanvas { display: block; position: static; width: 100%; height: clamp(88px, 15vh, 148px); }
 #reviewMark {
@@ -111,12 +119,12 @@
 }
 #reviewCursor { position: absolute; top: 0; bottom: 0; width: 2px; border-radius: 2px; background: #fff; pointer-events: none; }
 .review-plot .review-caption { font-size: .82em; }
-.review-player { display: flex; align-items: center; gap: 12px; margin-block: 12px; }
+.review-player { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-block: 12px; }
 #reviewPlay { background: var(--rv-pitch); border: none; color: #0f2330; }
 #reviewPlayIcon { fill: currentColor; stroke: none; }
 #reviewPauseIcon { stroke-width: 3.5; }
-#reviewSeek { flex: 1; min-width: 42px; min-height: 44px; margin: 0; accent-color: var(--rv-pitch); cursor: pointer; }
-#reviewTime { white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--rv-muted); font-size: .9em; }
+#reviewSeek { flex: 1; min-width: min(7em, calc(100% - 60px)); min-height: 44px; margin: 0; accent-color: var(--rv-pitch); cursor: pointer; }
+#reviewTime { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--rv-muted); font-size: .9em; }
 #reviewSections { margin: -4px 0 14px; }
 .review-section-row { display: flex; gap: 4px 16px; flex-wrap: wrap; align-items: center; }
 #reviewFocus, #reviewWhole {
@@ -130,7 +138,7 @@
 #reviewLoopLabel { display: flex; align-items: center; gap: 9px; }
 #reviewLoop { flex: none; accent-color: var(--rv-spacing); width: 20px; height: 20px; }
 #reviewSectionForm { background: #101223; padding: 14px; border-radius: 14px; }
-.review-bounds { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 10px; margin: 10px 0; }
+.review-bounds { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(8em, 100%), 1fr)); gap: 10px; margin: 10px 0; }
 .review-bounds > div { display: flex; flex-direction: column; gap: 6px; }
 .review-bounds label { min-height: 0; font-size: .94em; color: var(--rv-muted); }
 .review-bounds input {
@@ -156,6 +164,7 @@
 .recording-review details p { margin-bottom: 10px; color: var(--rv-muted); }
 .review-compare { margin: 8px 0 0; padding-top: 16px; border-top: 1px solid var(--rv-line); }
 .review-compare h3 { font-size: 1.04em; line-height: 1.3; margin: 0 0 5px; }
+#reviewOtherSection { margin-top: 10px; color: var(--rv-pitch); }
 #reviewMatchLabel, #reviewRetainLabel, #reviewHoldLabel { display: flex; align-items: center; line-height: 1.45; color: var(--rv-text); gap: 12px; margin-top: 7px; min-height: 46px; cursor: pointer; }
 #reviewMatch, #reviewRetain, #reviewHold { accent-color: var(--rv-pitch); width: 20px; height: 20px; flex: none; }
 #reviewListen { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(8em, 100%), 1fr)); gap: 8px; margin: 12px 0; }
@@ -198,6 +207,12 @@
   .review-player { gap: 6px; }
   #reviewSectionForm { padding: 10px; }
   #reviewTime { font-size: .82em; }
+}
+@media (max-height: 340px) {
+  .recording-review[open] { display: block; overflow-y: auto; overscroll-behavior: contain; }
+  .review-scroll { overflow: visible; }
+  .recording-review .review-header { padding-block: 4px; }
+  .review-header h2 { font-size: 1em; }
 }
 @media (forced-colors: active) {
   .review-readings [aria-pressed="true"] { outline: 2px solid Highlight; }

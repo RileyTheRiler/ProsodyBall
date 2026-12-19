@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { compareTakes, compareHeldVowels, comparisonScope, recordingGuidance, referenceFor, valueAt } from './recording-review.js';
+import { compareTakes, compareHeldVowels, comparisonScope, otherSection, recordingGuidance, referenceFor, valueAt } from './recording-review.js';
 
 const result = {
   pitch: { medianHz: 190 }, resonance: { spacingHz: 1120, fourFormantSec: 1.5, pairedPitchHz: 182 },
@@ -8,6 +8,18 @@ const result = {
   supportedSec: 2, coverage: 0.7, reason: 'ok', spacingTrack: Float32Array.of(1120, 0, 1040),
 };
 const ref = referenceFor(result, 'take', 'hello');
+
+test('another section is editable and disjoint even at fractional sample times', () => {
+  const next = (fromSec, toSec, duration = 4) => otherSection({ fromSec, toSec }, duration);
+  assert.deepEqual(next(0, 1.001, 4.003), { start: 1.01, end: 4.01 });
+  assert.deepEqual(next(3.009, 4), { start: 0, end: 3 });
+  assert.deepEqual(next(1, 3), { start: 3, end: 4 });
+  assert.deepEqual(next(0, 3.75), { start: 3.75, end: 4 });
+  assert.deepEqual(next(0.25, 4), { start: 0, end: 0.25 });
+  for (const r of [next(0.24, 3.76), next(2, 1), next(-1, 4), next(1, 4.01), otherSection(ref, 4)]) {
+    assert.equal(r, null);
+  }
+});
 
 test('references can compare distinct sections of one take and exclude overlaps in either direction', () => {
   const section = { ...result, fromSec: 1, toSec: 2 };

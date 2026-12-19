@@ -103,6 +103,7 @@ export class SettingsView {
       const current = this.groups[this.current];
       if (!current.content.hidden) current.toggle.scrollIntoView({ block: 'start' });
     }
+    byId('settingsPanel').scrollTop = 0;
   }
 }
 

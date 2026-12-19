@@ -46,6 +46,20 @@ export function comparisonScope(ref, result, id) {
   return 'overlap';
 }
 
+// Suggest the longer unused side of a reference, rounded away from it to
+// the editor's 10 ms grid. The user still chooses and applies both bounds.
+export function otherSection(reference, duration) {
+  if (!reference || !positive(duration) || !Number.isFinite(reference.fromSec) ||
+      !positive(reference.toSec) || reference.fromSec < 0 ||
+      reference.toSec <= reference.fromSec || reference.toSec > duration) return null;
+  const before = Math.floor(100 * reference.fromSec + 1e-9) / 100;
+  const after = Math.ceil(100 * reference.toSec - 1e-9) / 100;
+  if (duration - after >= Math.max(before, 0.25) - 1e-9) {
+    return { start: after, end: Math.ceil(duration * 100) / 100 };
+  }
+  return before >= 0.25 ? { start: 0, end: before } : null;
+}
+
 export function compareTakes(reference, result, phrase) {
   if (reference.phrase && phrase && reference.phrase !== phrase) {
     return 'These prompts differ. Repeat the reference phrase for a closer comparison.';
@@ -253,6 +267,22 @@ export class RecordingReview {
     });
     this.el('Focus').addEventListener('click', () => this.toggleEditor(this.el('SectionForm').hidden));
     this.el('Whole').addEventListener('click', () => this.displaySection(this.whole));
+    this.el('OtherSection').addEventListener('click', () => {
+      if (!this.result || !this.current || this.el('OtherSection').hidden ||
+          comparisonScope(this.reference, this.result, this.current.id) !== 'same') return;
+      const bounds = otherSection(this.reference, this.whole.duration);
+      if (!bounds) return;
+      this.displaySection(this.whole);
+      this.el('Start').value = bounds.start.toFixed(2);
+      this.el('End').value = bounds.end.toFixed(2);
+      this.toggleEditor(true);
+      this.seek(bounds.start);
+      const message = this.el('SectionMessage');
+      message.hidden = false;
+      message.textContent = 'Selected audio ' + (bounds.start ? 'after' : 'before') +
+        ' the reference. Adjust the times to include only the sound you want to compare.';
+      this.el('Start').focus();
+    });
     this.el('Loop').addEventListener('change', e => { this.audio.loop = e.target.checked && !!this.result?.toSec; });
     this.el('SectionForm').addEventListener('submit', e => {
       e.preventDefault();
@@ -311,12 +341,13 @@ export class RecordingReview {
       this.clearReference();
       this.reference = referenceFor(this.result, this.current.id, this.current.phrase, this.whole);
       this.renderComparison();
-      this.el(this.current.imported ? 'Retain' : 'Forget').focus();
+      const next = !this.el('OtherSection').hidden ? 'OtherSection' : this.current.imported ? 'Retain' : 'Forget';
+      this.el(next).focus();
     });
     this.el('Forget').addEventListener('click', () => {
       this.clearReference();
       this.renderComparison();
-      this.el('Pin').focus({ preventScroll: true });
+      this.el(this.result?.pitch ? 'Pin' : 'Close').focus();
     });
     this.el('Match').addEventListener('change', () => this.renderComparison());
     this.el('Hold').addEventListener('change', () => this.renderComparison());
@@ -351,7 +382,7 @@ export class RecordingReview {
       this.onActiveChange(true);
       this.dialog.showModal();
     }
-    this.el('Content').scrollTop = 0;
+    this.dialog.scrollTop = this.el('Content').scrollTop = 0;
     this.el('Close').focus({ preventScroll: true });
     try {
       checkRecordingSize(source.blob, source.duration);
@@ -475,8 +506,8 @@ export class RecordingReview {
     this.el('PlayerMessage').hidden = true;
     this.toggleEditor(false);
     this.render();
-    this.el('Play').focus({ preventScroll: true });
-    this.el('Content').scrollTop = 0;
+    this.dialog.scrollTop = this.el('Content').scrollTop = 0;
+    this.el('Play').focus();
   }
 
   render() {
@@ -520,10 +551,13 @@ export class RecordingReview {
     this.el('Pin').hidden = scope === 'same' || !this.result?.pitch;
     this.el('Pin').textContent = ref ? 'Replace reference' : 'Use as reference';
     this.el('Forget').hidden = !ref;
+    const canSelect = scope === 'same' && !!otherSection(ref, this.whole.duration);
+    this.el('OtherSection').hidden = !canSelect;
     const label = ref?.toSec ? 'Reference ' + interval(ref) : 'Reference';
     this.el('ReferenceNote').textContent = !ref ? 'Keep these measurements in this tab to compare with another take or section.'
       : scope === 'same' ? label + ' set. ' + (ref.toSec
-        ? 'Return to the whole recording and pick a separate section, or try another take.'
+        ? canSelect ? 'Pick a separate section of this recording or try another take.'
+          : 'Try another recording or set a shorter reference.'
         : 'Review another recording to compare with this one.')
         : scope === 'overlap' ? label + ' overlaps this selection. Choose two separate sections or another recording.'
           : label + ' · ' + Hz(ref.pitch) + ' pitch' + (ref.spacing ? ' · ' + Hz(ref.spacing) + ' spacing' : '');
@@ -539,7 +573,7 @@ export class RecordingReview {
     const mismatch = ref?.phrase && current.phrase && ref.phrase !== current.phrase;
     this.el('MatchLabel').hidden = !compare || !!mismatch;
     const show = compare && (mismatch || this.el('Match').checked);
-    this.el('HoldLabel').hidden = !show || !!mismatch;
+    this.el('HoldLabel').hidden = this.el('HoldHint').hidden = !show || !!mismatch;
     if (!show || mismatch) this.el('Hold').checked = false;
     const hold = this.el('Hold').checked ? compareHeldVowels(ref, this.result, current.phrase) : null;
     this.el('Difference').hidden = !show;

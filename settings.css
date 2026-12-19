@@ -14,6 +14,7 @@
   overflow: hidden;
   color: var(--ink);
   font: 400 1rem/1.45 Outfit, sans-serif;
+  container: settings / inline-size;
   text-align: left;
   overflow-wrap: anywhere;
   touch-action: pan-y;
@@ -179,6 +180,24 @@
   .settings-panel-header { padding: 4px 12px 4px 16px; }
   #settingsNav { padding-block: 8px; }
   #settingsPages { padding: 12px; }
+}
+@container settings (max-width: 16em) {
+  .settings-panel-header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 10px;
+  }
+  .settings-location { grid-column: 1; text-align: left; margin-left: 0; }
+  #settingsCloseTopBtn { grid-column: 2; grid-row: 1 / span 2; }
+}
+/* On short phones, let the title scroll offscreen along with the controls.
+   The mobile accordion has one column and needs only one scroll area. */
+@media (max-height: 320px) and (max-width: 699px) {
+  #settingsPanel { overflow-y: auto; overscroll-behavior: contain; }
+  .settings-body { flex: none; display: block; }
+  #settingsPages { overflow: visible; }
+  #settingsPanel .settings-block { padding: 9px; }
+  .settings-section-content { padding: 8px; }
 }
 @media (forced-colors:active) {
   #settingsNav button[aria-selected=true] { outline: 2px solid Highlight; outline-offset: -4px; }
