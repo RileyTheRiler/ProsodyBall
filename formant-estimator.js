@@ -1,4 +1,4 @@
-import { LPC_DEFAULT_CEILING_HZ } from './dsp-utils.js';
+import { LPC_DEFAULT_CEILING_HZ, formantBandSnrDb } from './dsp-utils.js';
 
 // F4 admission bounds for the downsampled-LPC path (RESONANCE_REDESIGN.md §1.6). See the
 // assignment loop in measure() for why they are tighter than the F1-F3 bounds.
@@ -40,6 +40,76 @@ export function hasRhoticBand(canonical) {
     && !(std[2] > 0 && std[2] < RHOTIC_STANDARD_F3_MIN_HZ);
 }
 
+// A periodic signal can have a clear pitch but no measurable upper vocal
+// tract resonance. Look for concentrated harmonic energy near the actual
+// measured pole, even on clips without a separate room-noise calibration.
+export function supportedFormantBand(magnitude, hz, pitch, binHz) {
+  if (!magnitude || !(hz > 0 && pitch > 0 && binHz > 0)) return false;
+  let sum = 0, harmonic = 0;
+  const lo = Math.max(0, Math.round((hz - 170) / binHz));
+  const hi = Math.min(magnitude.length - 1, Math.round((hz + 170) / binHz));
+  const tolerance = Math.min(0.22 * pitch, 25);
+  for (let i = lo; i <= hi; i++) {
+    const value = magnitude[i] ** 2;
+    const f = i * binHz;
+    sum += value;
+    if (Math.abs(f - Math.round(f / pitch) * pitch) <= tolerance) harmonic += value;
+  }
+  // White noise puts roughly (2 * tolerance / pitch) of its power here.
+  const chance = 2 * tolerance / pitch;
+  return sum > 1e-13 && harmonic > sum * (chance + 0.35 * (1 - chance));
+}
+
+// Only for a measured, centered pitch in a calibrated noisy window.
+// Compare the original, unmodified upper-band spectrum with the same
+// room profile used by the per-pole noise gate. Never promote a filtered
+// spectrum to evidence that a formant exists.
+export function periodicEvidence(spectrum, noiseProfile, binHz, { hz, confidence }) {
+  if (!noiseProfile || !spectrum || !(hz > 0 && confidence >= 0.65)) return 0;
+  // Signal-plus-noise power relative to the calibrated room in the upper-formant region (2 to 4.8 kHz).
+  const snr = formantBandSnrDb(spectrum, noiseProfile, 3400, binHz, 1400);
+  return snr < 10 ? hz : 0;
+}
+
+// Keep the original input unmodified until coherence has been checked.
+// Adjacent voiced cycles reinforce each other and reduce uncorrelated
+// noise. A changing vowel or pitch should not be smeared across cycles.
+export function averageVoicedCycles(filtered, length, rate, pitchHz, scratch) {
+  if (!(pitchHz > 0 && pitchHz <= rate / 4)) return false;
+  const period = rate / pitchHz;
+  if (4 * period > length) return false;
+  const lag = Math.floor(2 * period);
+  const mix = 2 * period - lag;
+  let error = 0, power = 0;
+  for (let i = 0; i + lag + 1 < length; i++) {
+    const j = i + lag;
+    const y = filtered[j] + mix * (filtered[j + 1] - filtered[j]);
+    const x = filtered[i];
+    error += (x - y) ** 2;
+    power += x * x + y * y;
+  }
+  if (!(power > 0 && error < 0.15 * power)) return false;
+
+  // Fractional lags matter. Rounding can cancel upper harmonics at 11 kHz.
+  const count = scratch._getBuffer('periodCount', Uint8Array, length);
+  const sum = scratch._getBuffer('periodSum', Float32Array, length);
+  count.fill(0, 0, length);
+  sum.fill(0, 0, length);
+  for (let cycle = -2; cycle <= 2; cycle++) {
+    const shift = cycle * period;
+    const offset = Math.floor(shift), frac = shift - offset;
+    const from = Math.max(0, -offset);
+    const to = Math.min(length, length - Math.ceil(shift));
+    for (let i = from; i < to; i++) {
+      const j = i + offset;
+      sum[i] += frac ? filtered[j] + frac * (filtered[j + 1] - filtered[j]) : filtered[j];
+      count[i]++;
+    }
+  }
+  for (let i = 0; i < length; i++) filtered[i] = sum[i] / count[i];
+  return true;
+}
+
 // The live analyzer and the recording worker use the same autocorrelation
 // LPC solver. One workspace per stream. The measured arrays have zeros for
 // missing poles and remain independent of display defaults and prior frames.
@@ -55,7 +125,7 @@ export class LpcEstimator {
     return this._buffers[name];
   }
 
-  measure(td, sampleRate, ceilingHz = LPC_DEFAULT_CEILING_HZ) {
+  measure(td, sampleRate, ceilingHz = LPC_DEFAULT_CEILING_HZ, periodicHz = 0) {
     const N = td.length;
     // --- Resample to 2·ceiling for proper formant resolution ---
     // The model is asked to describe exactly the band up to the ceiling and nothing above it.
@@ -103,11 +173,15 @@ export class LpcEstimator {
       yPrev = y0;
     }
 
-    // Pre-emphasis on filtered/downsampled signal
+    // Keep ordinary LPC unchanged. In a calibrated noisy band, average only
+    // when the waveform repeats, then temper pre-emphasis so the residual
+    // high-frequency noise does not dominate the fit.
+    const averaged = periodicHz > 0 && averageVoicedCycles(filtered, dsN, dsRate, periodicHz, this);
+    const preEmphasis = averaged ? 0.90 : 0.97;
     const preEmph = this._getBuffer('preEmph', Float32Array, dsN);
     preEmph[0] = filtered[0];
     for (let i = 1; i < dsN; i++) {
-      preEmph[i] = filtered[i] - 0.97 * filtered[i - 1];
+      preEmph[i] = filtered[i] - preEmphasis * filtered[i - 1];
     }
 
     // Hamming window

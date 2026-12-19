@@ -1,4 +1,4 @@
-import { F3_FLOOR_HZ, hasRhoticBand, LpcEstimator } from './formant-estimator.js';
+import { F3_FLOOR_HZ, hasRhoticBand, LpcEstimator, periodicEvidence, supportedFormantBand } from './formant-estimator.js';
 import { attachCapture, clippedWindow, captureSuffix } from './audio-capture.js';
 import { safeStorage } from './safe-storage.js';
 import { computeProsodyScore, computeRawProsody, pitchHzToPosition, getMicDiagnostics, ensureAudioContextRunning, clamp01, computeFrameReliability, normalizeAgainstPercentiles, normalizeAgainstRange, computeWeightTarget, computeAttackHardness, computeGenderScore, genderScoreToHue, computeSpectralCentroid, fitFormantDispersion, formantEstimateConfidence, computeCepstrum, computeCPP, computeGenderScoreMulti, computeModalF0Femininity, computeSibilantFemininity, dispersionToFemininity, cppToFemininity, aPosterioriSnrDb, snrToConfidence, snrTier, adaptiveOverSubtraction, NOISE_PROFILE_UPDATE_RATE, steadyStateWeight, selectResonanceMethod, FEMINIZATION_CUE_WEIGHTS, MASCULINIZATION_CUE_WEIGHTS, pitchHzToLogPosition, semitoneSpread, noiseCalibrationKeepMask, roomCheckLooksLikeSpeech, summarizeVoiceCloud, voiceMapZoneFromRules, fitPersonalRange, rangeFromExtremeSamples, summarizeClipMetrics, summarizePhraseTake, fitFormantScale, formantPatternResiduals, resonanceAbsoluteV2, poolFormantScale, resonanceScoreV1, classifyVowel, f2PositionFromResidual, normalizeResidualScale, VOWEL_TEMPLATE_FORMANTS, VOWEL_TEMPLATES, adaptVowelTemplates, ResonanceAggregator, frameValidity, formantMeasurementNoise, crossEstimatorAgreement, resonanceConfidence, RESONANCE_CONFIDENCE_FLOOR, spectralBrightness, windowHomogeneity, rhoticFromRho, residualScaleFactor, selectLpcCeiling, LPC_DEFAULT_CEILING_HZ, LPC_CEILING_CANDIDATES_HZ, LPC_CEILING_MIN_FRAMES, FORMANT_NOISE_F0_REF_HZ, formantMaskedByNoise, FORMANT_MASK_MIN_SNR_DB } from './dsp-utils.js';
@@ -1893,7 +1893,9 @@ export class VoiceAnalyzer {
       // must stay byte-identical while it is still the displayed number; Phase 4 retires v1 and
       // the second solve goes with it.
       this._resFrameSeq++;
-      const canonical = this._lpcAtCeiling(this.lpcCeilingHz || LPC_DEFAULT_CEILING_HZ);
+      const periodicHz = this.isCalibrated && this._rawSpectrumFrame === this._resFrameSeq
+        ? periodicEvidence(this._rawSpectrumMag, this.noiseSpectralProfile, binHz, resVoicing) : 0;
+      const canonical = this._lpcAtCeiling(this.lpcCeilingHz || LPC_DEFAULT_CEILING_HZ, periodicHz);
 
       // Shared by v1's steadiness weight and v2's scale pool; reads only the pitch history.
       let pitchDevSt = 0;
@@ -2670,14 +2672,15 @@ export class VoiceAnalyzer {
   // Still instrumented only. v1's smoothResonance remains the sole displayed number, and §6's
   // "the user should still see one ring" is not relaxed by any of this.
 
-  // Memoised LPC solve, keyed on (frame, ceiling). The canonical path and v1's `lpc` case share
+  // Memoised LPC solve, keyed on (frame, ceiling, periodicHz). The canonical path and v1's `lpc` case share
   // one solve whenever they want the same ceiling, which is the uncalibrated default — so the
   // common case costs exactly what it cost before Phase 3.
-  _lpcAtCeiling(ceilingHz) {
-    if (this._lpcCacheFrame === this._resFrameSeq && this._lpcCacheCeiling === ceilingHz) {
+  _lpcAtCeiling(ceilingHz, periodicHz = 0) {
+    if (this._lpcCacheFrame === this._resFrameSeq && this._lpcCacheCeiling === ceilingHz
+        && this._lpcCache?.periodicHz === periodicHz) {
       return this._lpcCache;
     }
-    const r = this._resonanceLPC({ ceilingHz });
+    const r = this._resonanceLPC({ ceilingHz, periodicHz });
     this._lpcCacheFrame = this._resFrameSeq;
     this._lpcCacheCeiling = ceilingHz;
     this._lpcCache = r;
@@ -2702,14 +2705,15 @@ export class VoiceAnalyzer {
   // Which of this frame's F3/F4 sit in a band the calibrated room noise already fills. All false
   // when there is no calibrated noise profile or no unsubtracted spectrum for THIS frame: the
   // absence of a noise measurement is never read as noise.
-  _noiseMaskedFormants(formants) {
+  _noiseMaskedFormants(formants, periodicHz = 0) {
     const none = [false, false, false, false];
     if (!this.isCalibrated || !this.noiseSpectralProfile || !this._rawSpectrumMag) return none;
     if (this._rawSpectrumFrame !== this._resFrameSeq || !Array.isArray(formants)) return none;
     const binHz = this.audioCtx.sampleRate / this.analyser.fftSize;
     return [0, 1, 2, 3].map((i) => i >= 2 && formants[i] > 0
-      && formantMaskedByNoise(this._rawSpectrumMag, this.noiseSpectralProfile, formants[i], binHz,
-        this.formantMaskMinSnrDb));
+      && (formantMaskedByNoise(this._rawSpectrumMag, this.noiseSpectralProfile, formants[i], binHz,
+        this.formantMaskMinSnrDb)
+        || (periodicHz > 0 && !supportedFormantBand(this._rawSpectrumMag, formants[i], periodicHz, binHz))));
   }
 
   _selectCanonicalAssignment(canonical) {
@@ -2726,7 +2730,7 @@ export class VoiceAnalyzer {
   // RHOTIC_STANDARD_F3_MIN_HZ for where each condition comes from. A noise-masked rhotic F3 is
   // never one: the noise mask exists so a noise pole is not read as a formant.
   _rhoticBandFrame(canonical) {
-    return hasRhoticBand(canonical) && !this._noiseMaskedFormants(canonical.measuredRhotic)[2];
+    return hasRhoticBand(canonical) && !this._noiseMaskedFormants(canonical.measuredRhotic, canonical?.periodicHz)[2];
   }
 
   _updateResonanceV2(canonical, pitchHz, pitchDevSt, frameSec) {
@@ -2748,7 +2752,7 @@ export class VoiceAnalyzer {
     // They are withheld here, as a per-formant gate, so the Kalman filters, the scale fit and
     // the vowel never see a noise pole as a formant. F1 and F2 are not tested: they are the
     // strongest part of a vowel and the voice-band SNR already covers their band.
-    const masked = this._noiseMaskedFormants(measured);
+    const masked = this._noiseMaskedFormants(measured, canonical?.periodicHz);
     if (masked[2] || masked[3]) this._noiseMaskedAge = 0;
     else if (this._noiseMaskedAge < Infinity) this._noiseMaskedAge++;
 
@@ -2883,7 +2887,9 @@ export class VoiceAnalyzer {
     // mask feed the pool for the next twelve (measured: /u/ at 20 dB, 34 of 67 frames wrong). A
     // held value is not fresh evidence there (PROGRAM_REVIEW §8). Clean audio never masks, so
     // this changes nothing without a calibrated noise profile.
-    const noiseMaskingNow = this._noiseMaskedAge <= FORMANT_STALE_FRAMES;
+    // A successful cycle average can also remove the noise poles. Do not
+    // treat a missing pole in that frame as a fresh measurement.
+    const noiseMaskingNow = canonical.periodicHz > 0 || this._noiseMaskedAge <= FORMANT_STALE_FRAMES;
     const freshUpperFormant = accepted[2] > 0 || accepted[3] > 0;
     this.resonanceHeld = !this.frameValid || !freshUpperFormant || this.rhoticFrame;
     if (scaleFit.deltaF > 0 && this.frameValid && !this.rhoticFrame
@@ -3022,9 +3028,10 @@ export class VoiceAnalyzer {
       this.resonanceSuppressed = true;
       // When the pool is empty because the room noise has been masking F3/F4, say so: "too noisy
       // for resonance" calls for different advice than "no formant structure".
-      this.resonanceSuppressReason = !(pooled.deltaF > 0)
-        ? (this._noiseMaskedAge <= FORMANT_STALE_FRAMES ? 'formants-masked-by-noise' : 'no-pooled-scale')
-        : this._weakestConfidenceTerm(pitchHz);
+      const maskedUpperBand = this._noiseMaskedAge <= FORMANT_STALE_FRAMES
+        && (!(pooled.deltaF > 0) || !hasUpperFormant);
+      this.resonanceSuppressReason = maskedUpperBand ? 'formants-masked-by-noise'
+        : !(pooled.deltaF > 0) ? 'no-pooled-scale' : this._weakestConfidenceTerm(pitchHz);
       this.resonanceAbsolute = null;
       this.resonanceControl = null;
       this.resonancePresent = false;
@@ -3126,7 +3133,7 @@ export class VoiceAnalyzer {
     let rh = rhoticFromRho(pattern.scaleFactor, rhoOpts);
     if (!rh.rhotic) {
       const rhoticMeasured = (canonical && canonical.measuredRhotic) || [0, 0, 0, 0];
-      const rhoticMasked = this._noiseMaskedFormants(rhoticMeasured);
+      const rhoticMasked = this._noiseMaskedFormants(rhoticMeasured, canonical?.periodicHz);
       const rhoticRaw = rhoticMeasured.map((f, i) => (rhoticMasked[i] ? 0 : f));
       // Only when the widened slot actually found something the standard pass did not: a pole
       // below the standard F3 floor. Otherwise the two assignments are the same vector and
@@ -3452,7 +3459,7 @@ export class VoiceAnalyzer {
     }
     const track = this._ceilingTracks[this._ceilingRecheckIdx % this._ceilingTracks.length];
     this._ceilingRecheckIdx++;
-    const r = track.ceilingHz === current ? canonical : this._lpcAtCeiling(track.ceilingHz);
+    const r = track.ceilingHz === current ? canonical : this._lpcAtCeiling(track.ceilingHz, canonical?.periodicHz);
     const m = (r && r.measured) || [0, 0, 0, 0];
     const v = frameValidity(m, { bandwidths: r.bandwidths, residual: r.modelResidual });
     track.frames.push({ formants: v.accepted, bandwidths: r.bandwidths, valid: v.valid });
@@ -3468,9 +3475,9 @@ export class VoiceAnalyzer {
     this._ceilingTracks = null;
   }
 
-  _resonanceLPC({ ceilingHz = LPC_DEFAULT_CEILING_HZ } = {}) {
-    const r = this.lpc.measure(this.timeDomainData, this.audioCtx.sampleRate, ceilingHz);
-    if (!r) return { f1: 0, f2: 0, f3: 0, confidence: 0, ceilingHz };
+  _resonanceLPC({ ceilingHz = LPC_DEFAULT_CEILING_HZ, periodicHz = 0 } = {}) {
+    const r = this.lpc.measure(this.timeDomainData, this.audioCtx.sampleRate, ceilingHz, periodicHz);
+    if (!r) return { f1: 0, f2: 0, f3: 0, confidence: 0, ceilingHz, periodicHz };
     const confidence = formantEstimateConfidence({
       structure: r.structure,
       gain: FORMANT_CONF_GAIN.lpc,
@@ -3480,7 +3487,7 @@ export class VoiceAnalyzer {
     // Only the legacy display stream substitutes F1 and F2. The canonical
     // estimator and clip review always use the measured array.
     const [f1, f2, f3, f4] = r.measured;
-    return { ...r, f1: f1 || 500, f2: f2 || 1500, f3, f4, confidence };
+    return { ...r, f1: f1 || 500, f2: f2 || 1500, f3, f4, confidence, periodicHz };
   }
 
   // ============================================

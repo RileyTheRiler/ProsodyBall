@@ -31,13 +31,6 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run test:resonance-corpus
-      # This strict check stays visible and red until the documented 12 dB noise quarantine
-      # clears. `test:resonance-corpus` runs its explicit quarantine mode so unrelated
-      # regressions still block CI. (The live-rhotic check left quarantine in December 2026 and
-      # runs strictly inside `test:resonance-corpus`.)
-      - name: Strict noisy-frame acceptance (quarantined)
-        continue-on-error: true
-        run: npm run test:resonance-validity
 
   browser-smoke-matrix:
     runs-on: ubuntu-latest
