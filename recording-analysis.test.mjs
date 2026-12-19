@@ -6,7 +6,7 @@ import { synthVowel } from './tools/synth-vowel.mjs';
 import { fitFormantScale, LPC_DEFAULT_CEILING_HZ } from './dsp-utils.js';
 import { analyzeRecording, analyzeSection, REVIEW_SAMPLE_RATE as sr } from './recording-analysis.js';
 import { readMono, checkRecordingSize, reviewAudio, playbackWav } from './recording-review-client.js';
-import { gaussianNoise } from './tools/frame-validity.mjs';
+import { addNoise, gaussianNoise } from './tools/frame-validity.mjs';
 
 const poles = k => [570, 1710, 2850, 3990].map(hz => hz * k);
 const vowel = (f0, k = 1, seconds = 1.2) =>
@@ -214,6 +214,27 @@ test('clean periodic sounds with missing formants cannot get spacing from a few 
       const r = await analyzeRecording(x);
       assert.equal(r.resonance, null, 'unsupported fit at ' + f0);
       assert.ok(r.spacingTrack.every(value => value === 0));
+    }
+  }
+});
+
+test('a room profile cannot turn separated harmonics into vowels', async () => {
+  for (const f0 of [185, 227]) {
+    const sparse = new Float32Array(2 * sr);
+    const held = new Float32Array(2 * sr);
+    held.set(vowel(f0, 1, 1), sr / 2);
+    for (let i = 0; i < sr; i++) {
+      const phase = 2 * Math.PI * i * f0 / sr;
+      sparse[sr / 2 + i] = .23 * Math.sin(phase) + .1 * Math.cos(3 * phase)
+        + .055 * Math.sin(7 * phase) + .04 * Math.cos(11 * phase);
+    }
+    for (const color of ['pink', 'white']) {
+      const noisy = x => addNoise(x, 12, 2341 + f0, color).signal;
+      const r = await analyzeRecording(noisy(sparse));
+      assert.ok(Math.abs(r.pitch.medianHz - f0) < 1);
+      assert.equal(r.resonance, null);
+      const v = await analyzeRecording(noisy(held));
+      assert.ok(Math.abs(v.resonance.spacingHz / 1140 - 1) < .05);
     }
   }
 });

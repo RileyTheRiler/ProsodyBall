@@ -1,4 +1,5 @@
 import { LPC_DEFAULT_CEILING_HZ, formantBandSnrDb } from './dsp-utils.js';
+import { PulseWeighting } from './pulse-weighting.js';
 
 // F4 admission bounds for the downsampled-LPC path (RESONANCE_REDESIGN.md §1.6). See the
 // assignment loop in measure() for why they are tighter than the F1-F3 bounds.
@@ -142,6 +143,25 @@ export class LpcEstimator {
   }
 
   measure(td, sampleRate, ceilingHz = LPC_DEFAULT_CEILING_HZ, periodicHz = 0) {
+    this._recording = null;
+    const frame = this._prepare(td, sampleRate, ceilingHz, periodicHz);
+    return frame && this._fit(frame, this.reducedOrder, 0);
+  }
+
+  // One recording workspace per ceiling. Both orders and both weighting
+  // methods can reuse the windowed signal and autocorrelations. A new
+  // frame invalidates the old function before overwriting its buffers.
+  prepareRecording(td, sampleRate, ceilingHz) {
+    if (!this.multiCeiling) return null;
+    const frame = this._recording = this._prepare(td, sampleRate, ceilingHz, 0);
+    if (!frame) return null;
+    return ({ reducedOrder = false, weightHz = 0 } = {}) => {
+      if (frame !== this._recording || !Number.isFinite(weightHz) || weightHz < 0) return null;
+      return this._fit(frame, reducedOrder, weightHz);
+    };
+  }
+
+  _prepare(td, sampleRate, ceilingHz, periodicHz) {
     const N = td.length;
     // --- Resample to 2·ceiling for proper formant resolution ---
     // The model is asked to describe exactly the band up to the ceiling and nothing above it.
@@ -216,8 +236,7 @@ export class LpcEstimator {
 
     // Adaptive LPC order: 2 + dsRate/1000 ≈ 13 for 11kHz
     // The optional recorded retry allows one fewer conjugate pole pair.
-    const extra = this.reducedOrder ? 0 : 2;
-    const order = Math.min(20, Math.max(8, Math.round(extra + dsRate / 1000)));
+    const order = Math.min(20, Math.max(8, Math.round(2 + dsRate / 1000)));
 
     // Autocorrelation
     // A 60 Hz Gaussian lag window discourages narrow noise peaks after
@@ -230,7 +249,12 @@ export class LpcEstimator {
       R[k] = averaged ? sum * Math.exp(-lagFactor * k * k) : sum;
     }
     if (R[0] < 1e-10) return null;
+    return { windowed, dsN, dsRate, cutoffHz, ceilingHz, R, averaged, order };
+  }
 
+  _fit(frame, reducedOrder, weightHz) {
+    const { windowed, dsN, dsRate, cutoffHz, ceilingHz, R, averaged } = frame;
+    const order = reducedOrder ? Math.min(20, Math.max(8, Math.round(dsRate / 1000))) : frame.order;
     // Levinson-Durbin
     const a = this._getBuffer('a', Float64Array, order + 1);
     const aTemp = this._getBuffer('aTemp', Float64Array, order + 1);
@@ -243,7 +267,12 @@ export class LpcEstimator {
       aTemp[i] = lambda;
       for (let j = 1; j <= i; j++) a[j] = aTemp[j];
       E *= (1 - lambda * lambda);
-      if (E < 1e-20) break;
+      if (!(E >= 1e-20)) return null;
+    }
+    if (weightHz) {
+      this.weighting ??= new PulseWeighting();
+      E = this.weighting.refit(windowed, dsN, order, dsRate / weightHz, R, a);
+      if (E === null) return null;
     }
     // Normalised LPC residual: the fraction of the frame's energy the all-pole model failed to
     // predict. Phase 3's model-fit validity gate reads it. Near 0 on a clean voiced vowel at
@@ -255,6 +284,14 @@ export class LpcEstimator {
     // Find roots of A(z) = 1 - a[1]z^-1 - a[2]z^-2 - ...
     // Equivalent polynomial: z^order - a[1]z^(order-1) - ... - a[order] = 0
     const { rootsRe, rootsIm, converged } = this._findLPCRoots(a, order);
+    // Unlike ordinary autocorrelation LPC, weighted prediction need
+    // not be stable. Reject the whole model if a pole is on or outside
+    // the unit circle. Removing one could shift the formant slots.
+    if (weightHz) {
+      for (let i = 0; i < order; i++) {
+        if (!(rootsRe[i] ** 2 + rootsIm[i] ** 2 < 1)) return null;
+      }
+    }
 
     // Extract formants from roots: each complex conjugate pair with positive
     // imaginary part gives a formant frequency and bandwidth

@@ -99,11 +99,20 @@ export function playbackWav(pcm, from, to) {
 }
 
 async function analyzeLocally(samples, settings, signal, progress) {
+  let last = -Infinity, percent = 0;
   return analyzeRecording(samples, settings, async ratio => {
     ensureActive(signal);
-    progress(Math.floor(ratio * 100));
+    // Full model retries cost more than silence. Use a time budget to
+    // keep input and Cancel responsive on slower devices, without a
+    // timer for every few frames of an otherwise quick recording.
+    if (performance.now() - last < 8) return;
+    const next = Math.floor(ratio * 100);
+    if (next > percent) progress(percent = next);
+    // A prioritized continuation can run ahead of input-independent
+    // timers for the entire review. Give ordinary page tasks a turn.
     await new Promise(resolve => setTimeout(resolve, 0));
     ensureActive(signal);
+    last = performance.now();
   });
 }
 
@@ -157,6 +166,7 @@ export async function reviewAudio(blob, {
   const { samples, channel, channels } = await decode(blob, signal);
   ensureActive(signal);
   onProgress(0);
+  ensureActive(signal);
   let result;
   if (typeof Worker === 'function') {
     result = await analyzeInWorker(samples, settings, signal, onProgress);

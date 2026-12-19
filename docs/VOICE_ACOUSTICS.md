@@ -166,6 +166,12 @@ needs a timed window. A single pitch has no range to report.
   three upper frequency limits for LPC. At least two estimates must agree,
   with support from a neighboring frame. If four corroborated formants
   are unavailable, the analyzer tries a model with one fewer pole pair.
+  If neither order confirms four formants, a [weighted prediction](../pulse-weighting.js)
+  retry gives less influence to likely excitation peaks, adapting a
+  [method by Alku and colleagues](https://www.isca-archive.org/interspeech_2012/alku12_interspeech.pdf).
+  When quiet, unpitched audio provides a background estimate, the analyzer
+  can attenuate noisy frequencies before fitting. It always checks the
+  original spectrum for evidence of the formants it reports.
   Each model needs its own agreement. It checks spectral energy around
   candidate formants and rejects certain broad peaks split into adjacent
   harmonics. [Vallabha and Tuller](https://www.sciencedirect.com/science/article/abs/pii/S0167639301000498)

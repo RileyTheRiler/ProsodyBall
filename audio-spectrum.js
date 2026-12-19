@@ -48,6 +48,33 @@ export class Spectrum {
     }
   }
 
+  // Use only immediately after transform(). Recover a windowed signal
+  // for a recording's LPC fit, keeping the measured magnitudes intact
+  // for all evidence checks. The next transform reuses this workspace.
+  attenuateBackground(noise) {
+    const { re, im, magnitude } = this;
+    const mid = re.length / 2;
+    for (let i = 0; i < mid; i++) {
+      const power = magnitude[i] ** 2;
+      // The estimated signal share of bin power is an amplitude gain.
+      // Limit attenuation to 20 dB to avoid carving hard spectral holes.
+      const gain = power > 0 ? Math.max(0.1, 1 - noise[i] ** 2 / power) : 0;
+      re[i] *= gain;
+      im[i] *= -gain;
+      if (i > 0) {
+        re[re.length - i] = re[i];
+        im[re.length - i] = -im[i];
+      }
+    }
+    // The Nyquist bin is outside this analysis band and has no room
+    // estimate. A forward transform of the conjugate implements the
+    // inverse for our real signal after dividing by the transform size.
+    re[mid] = im[mid] = 0;
+    fft(re, im);
+    for (let i = 0; i < re.length; i++) re[i] /= re.length;
+    return re;
+  }
+
   view(smoothing, output) {
     const history = new Float64Array(this.magnitude.length);
     const bytes = output instanceof Uint8Array;

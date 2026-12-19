@@ -40,6 +40,36 @@ export async function checkRecordingReview(page, { offline = false } = {}) {
       || check.progress || check.overflow > 1) {
     throw new Error('Recorded measurements failed ' + JSON.stringify(check));
   }
+  if (!offline) await page.evaluate(async () => {
+    // Browsers without module workers still need working cancellation
+    // and the same pitch, spacing and missing frames.
+    const { reviewAudio } = await import('/recording-review-client.js');
+    const { sourceBlob, result } = window.voxGame.review;
+    const Worker = window.Worker;
+    try {
+      window.Worker = undefined;
+      const controller = new AbortController();
+      let cancelled = false;
+      try {
+        await reviewAudio(sourceBlob, {
+          signal: controller.signal,
+          onProgress: p => { if (!p) setTimeout(() => controller.abort(), 0); },
+        });
+      } catch (error) {
+        if (error.name !== 'AbortError') throw error;
+        cancelled = true;
+      }
+      if (!cancelled) throw new Error('Local review blocked cancellation');
+      const local = await reviewAudio(sourceBlob);
+      for (const key of ['pitchTrack', 'spacingTrack']) {
+        if (local[key].length !== result[key].length || local[key].some((v, i) => v !== result[key][i])) {
+          throw new Error('Local review changed ' + key);
+        }
+      }
+    } finally {
+      window.Worker = Worker;
+    }
+  });
   await page.click('#reviewSpacingTab');
   await page.click('#reviewGraph');
   await page.click('#reviewPlay');

@@ -191,3 +191,62 @@ three or four formants used here. The analyzer still returned a result on
 15 of 180 clean two-resonator clips, 3 of 180 at 20 dB and zero at 12 dB.
 Repeated agreement can occur even when the resonance assignment is wrong.
 Use playback and repeated, matched recordings to interpret the result.
+
+### Weighted prediction and background noise
+
+Ordinary LPC at either order still takes priority when at least two
+ceilings agree on a four-formant fit. Otherwise the analyzer retries both
+orders with [weighted prediction](../pulse-weighting.js), adapting
+[Alku and colleagues’ main excitation method](https://www.isca-archive.org/interspeech_2012/alku12_interspeech.pdf).
+It locates a large local prediction error near each expected pitch cycle.
+The timing is an estimate. The app has no direct measurement of glottal
+closure. It uses the paper’s 0.01 minimum weight, 40% duration and 80%
+position, with two-sample ramps at the analysis rate.
+
+Each fit must predict at least half the energy of the model input, counting
+the entire window at full weight. Unstable models are rejected. When the
+weighted retry relies on three formants, with no background estimate and
+F3 below −50 dB relative to the frame, it needs a fit quality of at least
+0.5. If neither weighted order works, an ordinary three-formant fit needs
+both a background check and agreement across orders within 2.5%.
+
+For a measured background, the analyzer checks for two adjacent low
+harmonics at least 6 dB above the background in narrow bands. If the
+total power in 2–4.8 kHz is less than 15 dB above background power in
+that band, it also adjusts the model input. The approach draws on
+[spectral subtraction](https://course.ece.cmu.edu/~ece491/homework/Boll79.pdf).
+The amplitude gain in each frequency bin is the estimated fraction of
+power due to signal, with a floor of 0.1. This uses the original phase
+and affects only the fit. Pitch, band checks, playback and downloads
+use the original signal. These thresholds are engineering choices.
+
+The following results reuse the same 100 speakers. The previous runs
+informed development. These are descriptive results on familiar data.
+
+| Condition | Pitch within 5% of 1,200 targets | Spacing emitted of 913 targets | Spacing within 5% of emitted | Within 5% of all 913 | Whole takes within 5% of emitted |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Original recordings | 1,175 | 898 | 839 (93.4%) | 91.9% | 94 / 100 |
+| 20 dB white noise | 1,174 | 816 | 753 (92.3%) | 82.5% | 92 / 100 |
+| 20 dB pink noise | 1,175 | 855 | 798 (93.3%) | 87.4% | 91 / 100 |
+| 12 dB white noise | 1,175 | 623 | 559 (89.7%) | 61.2% | 85 / 95 |
+| 12 dB pink noise | 1,172 | 733 | 683 (93.2%) | 74.8% | 92 / 100 |
+
+For clean recordings the median absolute relative error of the emitted
+spacing estimates was 0.73%. At pitches of at least 260 Hz, 59 of the 67
+emitted estimates were within 5%, with one withheld and a 90th percentile
+error of 7.75%. This remains a harder group. Even when more individual
+vowels meet the criterion, the whole-take median can change as different
+parts of the recording become eligible. At 20 dB pink noise, three fewer
+whole takes met the criterion than with the previous version.
+
+On the same synthetic challenge, 141 of 155 emitted clean four- or
+five-resonator estimates met the criterion, including 85 of 92 above
+250 Hz. Six errors exceeded 10%. Among clean three-resonator clips,
+104 of 118 estimates were within 5%. Two-resonator false readings fell
+to 3 of 180 clean clips, 2 of 180 at 20 dB and zero of 180 at 12 dB.
+Noise can lead to very little usable evidence. At 12 dB just 30 of
+180 four- or five-resonator clips produced a reading.
+
+Run `npm run test:recording-challenge` to check the fixed-seed engineering
+bounds for useful estimates, large errors and false readings. Explore
+a different seed with `npm run report:recording-challenge -- --seed=5142`.

@@ -34,9 +34,10 @@ const close = (a, b, tolerance) => a > 0 && b > 0 && Math.abs(a - b) <= toleranc
 // A clip may include a pause, or it may be one continuous vowel. Use
 // quiet, non-silent windows only when there is a clear level difference.
 // A steady hold must never be treated as its own ambient noise profile.
-function quietSpectrum(samples, frames, spectrum) {
+async function quietSpectrum(samples, frames, spectrum, checkpoint) {
   const powers = [];
   for (let i = 0; i < frames; i += 3) {
+    if (checkpoint && i % 384 === 0) await checkpoint(0.02 * i / frames);
     const start = i * HOP;
     // An overloaded passage must not raise the reference level and
     // reclassify the rest of the recording as room sound.
@@ -52,9 +53,13 @@ function quietSpectrum(samples, frames, spectrum) {
   // part of a recording. Reject a pitched candidate before averaging,
   // using the same time alignment and voice floor as the track below.
   const yin = {};
-  const quiet = powers.slice(0, Math.min(40, Math.ceil(0.15 * powers.length)))
-    .filter(({ power, start }) => power < floor &&
-      !framePitch(samples.subarray(start, start + FRAME), yin).hz);
+  const candidates = Math.min(40, Math.ceil(0.15 * powers.length));
+  const quiet = [];
+  for (let i = 0; i < candidates && powers[i].power < floor; i++) {
+    if (checkpoint && i % 4 === 0) await checkpoint(0.02 + 0.01 * i / candidates);
+    const { start } = powers[i];
+    if (!framePitch(samples.subarray(start, start + FRAME), yin).hz) quiet.push(powers[i]);
+  }
   if (quiet.length < 3) return null;
   const noise = new Float64Array(FRAME / 2);
   for (const { start } of quiet) {
@@ -94,10 +99,16 @@ function power(magnitude, frequency, radius = 170) {
 
 // A few widely spaced lines can have an excellent F0 and generate several
 // convincing poles. Ask for a neighboring pair of lower harmonics too.
-function adjacentHarmonics(magnitude, pitch) {
+function adjacentHarmonics(magnitude, pitch, noise) {
   let previous = false;
   for (let k = 1; k <= 6; k++) {
-    const current = supportedFormantBand(magnitude, k * pitch, pitch, BIN_HZ);
+    // With a background profile, check the actual line. A strong
+    // harmonic one pitch away can spill into a wide formant band.
+    const snr = noise
+      ? formantBandSnrDb(magnitude, noise, k * pitch, BIN_HZ, Math.min(0.22 * pitch, 25))
+      : Infinity;
+    const current = snr === Infinity
+      ? supportedFormantBand(magnitude, k * pitch, pitch, BIN_HZ) : snr >= 6;
     if (current && previous) return true;
     previous = current;
   }
@@ -121,10 +132,11 @@ function unresolved(gap, a, b, pitch) {
   return gap < 1.25 * pitch && Math.max(a, b) >= 0.75 * pitch;
 }
 
-function fitCeilings(solver, samples, pitch, magnitudes, ceilings, noise, totalPower) {
+function fitCeilings(models, pitch, magnitudes, noise, totalPower, reducedOrder, weighted = false) {
   const fits = [], full = [];
-  for (const ceiling of ceilings) {
-    const r = solver.measure(samples, REVIEW_SAMPLE_RATE, ceiling);
+  const options = { reducedOrder, weightHz: weighted ? pitch : 0 };
+  for (const model of models) {
+    const r = model?.(options);
     if (!r?.converged || hasRhoticBand(r)) continue;
     const { valid, accepted } = frameValidity(r.measured, {
       bandwidths: r.bandwidths, residual: r.modelResidual,
@@ -151,6 +163,9 @@ function fitCeilings(solver, samples, pitch, magnitudes, ceilings, noise, totalP
     if (!accepted[3] && f2 > 5 * f1) continue;
     const fit = fitFormantScale(accepted);
     if (!(fit.fitQuality > 0)) continue;
+    // Without a room sample or F4, a weighted retry that depends on
+    // a very weak F3 (below -50 dB) also needs a good spacing fit.
+    if (weighted && !noise && !accepted[3] && p3 < totalPower * 1e-5 && fit.fitQuality < 0.5) continue;
     fits.push(fit.deltaF);
     if (accepted[3]) full.push(fit.deltaF);
   }
@@ -164,16 +179,28 @@ function fitCeilings(solver, samples, pitch, magnitudes, ceilings, noise, totalP
   return agrees.length < 2 ? null : { hz: quantile(agrees, 0.5), hasF4: values === full };
 }
 
-function estimateScale(primary, reduced, samples, pitch, magnitudes, ceilings, noise) {
-  if (!noise && !adjacentHarmonics(magnitudes, pitch)) return null;
+function estimateScale(solvers, samples, pitch, magnitudes, noise) {
+  if (!adjacentHarmonics(magnitudes, pitch, noise)) return null;
   let totalPower = 0;
   for (let i = 1; i < magnitudes.length; i++) totalPower += magnitudes[i] ** 2;
-  const first = fitCeilings(primary, samples, pitch, magnitudes, ceilings, noise, totalPower);
+  const models = solvers.map(({ lpc, ceiling }) => lpc.prepareRecording(samples, REVIEW_SAMPLE_RATE, ceiling));
+  const first = fitCeilings(models, pitch, magnitudes, noise, totalPower, false);
   if (first?.hasF4) return first;
   // Retry with one fewer pole pair. Each order must independently agree
   // across ceilings. Never pool votes or borrow poles between orders.
-  const second = fitCeilings(reduced, samples, pitch, magnitudes, ceilings, noise, totalPower);
-  return second?.hasF4 ? second : first ?? second;
+  const second = fitCeilings(models, pitch, magnitudes, noise, totalPower, true);
+  if (second?.hasF4) return second;
+  // With no corroborated fourth formant, a source harmonic can easily
+  // take the place of a formant. Retry with less weight on likely
+  // excitation peaks. Each new model needs its own ceiling consensus.
+  const retry = fitCeilings(models, pitch, magnitudes, noise, totalPower, false, true);
+  if (retry?.hasF4) return retry;
+  const lower = fitCeilings(models, pitch, magnitudes, noise, totalPower, true, true);
+  if (retry || lower) return lower?.hasF4 ? lower : retry ?? lower;
+  // Excitation timing can be unreliable in noise. Keep an ordinary
+  // three-formant result only with measured background support in the
+  // F2 and F3 bands AND agreement across both orders.
+  return noise && first && second && close(first.hz, second.hz, 0.025) ? first : null;
 }
 
 function supportedNeighbor(series, i, tolerance) {
@@ -264,15 +291,14 @@ export async function analyzeRecording(samples, {
   const scales = new Float32Array(frames);
   const spectrum = new Spectrum(FRAME);
   const hasF4 = new Uint8Array(frames);
-  const lpc = new LpcEstimator({ multiCeiling: true });
-  const reduced = new LpcEstimator({ multiCeiling: true, reducedOrder: true });
   const yin = {};
-  const ceilings = [...LPC_CEILING_CANDIDATES_HZ]
-    .sort((a, b) => Math.abs(a - ceilingHz) - Math.abs(b - ceilingHz)).slice(0, 3);
-  const noise = quietSpectrum(samples, frames, spectrum);
+  const solvers = [...LPC_CEILING_CANDIDATES_HZ]
+    .sort((a, b) => Math.abs(a - ceilingHz) - Math.abs(b - ceilingHz)).slice(0, 3)
+    .map(ceiling => ({ ceiling, lpc: new LpcEstimator({ multiCeiling: true }) }));
+  const noise = await quietSpectrum(samples, frames, spectrum, checkpoint);
   const overloaded = new Uint8Array(frames);
   for (let i = 0; i < frames; i++) {
-    if (checkpoint && i % 32 === 0) await checkpoint(i / frames);
+    if (checkpoint && i % 4 === 0) await checkpoint(0.03 + 0.97 * i / frames);
     const pos = i * HOP;
     const frame = samples.subarray(pos, pos + FRAME);
     if (clippedWindow(frame)) { overloaded[i] = 1; continue; }
@@ -281,7 +307,12 @@ export async function analyzeRecording(samples, {
     pitches[i] = hz;
     if (confidence < 0.5) continue;
     spectrum.transform(frame);
-    const estimate = estimateScale(lpc, reduced, frame, hz, spectrum.magnitude, ceilings, noise);
+    // Only condition the model input when background energy could
+    // influence the upper formants. Preserve raw pitch and use the
+    // original spectrum for every band and harmonic check.
+    const noisy = noise && formantBandSnrDb(spectrum.magnitude, noise, 3400, BIN_HZ, 1400) < 15;
+    const input = noisy ? spectrum.attenuateBackground(noise) : frame;
+    const estimate = estimateScale(solvers, input, hz, spectrum.magnitude, noise);
     if (estimate) {
       scales[i] = estimate.hz;
       hasF4[i] = Number(estimate.hasF4);

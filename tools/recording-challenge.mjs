@@ -87,9 +87,12 @@ function* challenge(mode, snr, seed) {
   }
 }
 
-const { values } = parseArgs({ options: { seed: { type: 'string', default: '1963441' } } });
+const { values } = parseArgs({ options: {
+  seed: { type: 'string', default: '1963441' }, check: { type: 'boolean' },
+} });
 const seed = Number(values.seed);
 if (!Number.isSafeInteger(seed) || seed < 0 || seed > 0xffffffff) throw new Error('Expected a 32-bit unsigned integer seed');
+if (values.check && seed !== 1963441) throw new Error('Use the default seed for regression checks');
 console.log('Synthetic recording challenge, seed', seed);
 console.log('Two resonators have no valid spacing target. Each emitted reading in this group is a false positive.');
 const rows = [];
@@ -113,3 +116,24 @@ for (const snr of [Infinity, 20, 12]) for (const mode of [4, 3, 2]) {
   }
 }
 console.table(rows);
+if (values.check) {
+  // Engineering bounds for this fixed challenge. Check useful yield
+  // and gross error counts together, so withholding everything fails.
+  const failures = [];
+  for (const r of rows) {
+    const label = [r.snr, r.resonators, r.pitch].join(' / ');
+    if (r.resonators === 2) {
+      const limit = { clean: 5, 20: 3, 12: 1 }[r.snr];
+      if (r.emitted > limit) failures.push(label + ' false readings > ' + limit);
+      continue;
+    }
+    const group = r.resonators === 3 ? 1 : 0;
+    const limits = r.pitch === 'all'
+      ? { clean: [[135, 8], [100, 10]], 20: [[65, 4], [30, 2]], 12: [[24, 2], [5, 1]] }
+      : { clean: [[80, 5], [58, 5]], 20: [[40, 3], [20, 2]], 12: [[15, 2], [3, 1]] };
+    const [minAccurate, maxGross] = limits[r.snr][group];
+    if (r.within5pct < minAccurate) failures.push(label + ' accurate readings < ' + minAccurate);
+    if (r.above10pct > maxGross) failures.push(label + ' gross errors > ' + maxGross);
+  }
+  if (failures.length) throw new Error('Recording challenge failed\n' + failures.join('\n'));
+}
