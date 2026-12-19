@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import './tools/run-eval-harness.mjs';
+import { createCaptureReplay } from './tools/capture-replay.mjs';
 import { synthVowel } from './tools/synth-vowel.mjs';
+import { measuredResonance } from './live-feedback.js';
+import { addScaleFit, fitFormantScale, poolFormantScale } from './dsp-utils.js';
 
 const { VoiceAnalyzer } = await import('./app.js');
 const sampleRate = 44100;
@@ -57,6 +60,73 @@ test('short consonant gaps bridge the display without creating new evidence', as
   assert.ok(speak(a, 1, 0.16).length > 0, 'no wait to refill after a short gap');
   assert.equal(a.resonanceHeld, false);
 });
+
+test('a single strong outlier cannot move the live median after a gap', () => {
+  const pool = Array.from({ length: 7 }, () => ({ deltaF: 1050, weight: 1, recentWeight: 0.01 }));
+  const read = () => poolFormantScale(pool, { includeRecent: true });
+  assert.equal(read().recentDeltaF, 0);
+  pool.push({ deltaF: 1400, weight: 1, recentWeight: 1 });
+  assert.equal(read().recentDeltaF, 1050);
+  pool.push({ deltaF: 1400, weight: 1, recentWeight: 1 });
+  assert.equal(read().recentDeltaF, 1400);
+  assert.equal(read().deltaF, 1050, 'vowel comparisons keep their longer reference');
+  assert.equal(pool[7].recentWeight, 1, 'capping never modifies the next vote');
+});
+
+test('new evidence needs a pause or multiple consistent shifts to take priority', () => {
+  const initial = [500, 1500, 2500, 3500];
+  const originalHz = fitFormantScale(initial).deltaF;
+  const shifted = initial.map(x => x * 1.1);
+  const update = (pattern, gap) => {
+    const pool = [];
+    const add = (accepted, afterGap = false) => addScaleFit(pool, {
+      deltaF: fitFormantScale(accepted).deltaF, weight: .7, accepted,
+    }, afterGap);
+    for (let i = 0; i < 60; i++) add(initial);
+    const result = () => poolFormantScale(pool, { includeRecent: true });
+    for (let i = 0; i < 4; i++) {
+      add(pattern, gap && i === 0);
+      if (!gap && i < 3) assert.equal(result().recentDeltaF, originalHz);
+    }
+    assert.equal(result().deltaF, originalHz, 'the context for the vowel classifier stays intact');
+    return result().recentDeltaF;
+  };
+  assert.equal(update(shifted, false), fitFormantScale(shifted).deltaF);
+  assert.equal(update([500, 1500, 2500, 4200], false), originalHz, 'one pole moved');
+  const otherVowel = [260, 2190, 3050, 3800];
+  assert.equal(update(otherVowel, false), originalHz, 'the vowel shape changed');
+  assert.equal(update(otherVowel, true), fitFormantScale(otherVowel).deltaF);
+});
+
+for (const [f0, fps] of [[130, 60], [180, 60], [260, 60], [260, 30]]) {
+  test(`live spacing follows a change in either direction at ${f0} Hz and ${fps} fps`, async () => {
+    const a = await makeAnalyzer();
+    const advance = createCaptureReplay(a);
+    const seconds = 1.6;
+    const length = sampleRate * seconds;
+    const reference = [570, 1710, 2850, 3990];
+    const baseHz = fitFormantScale(reference).deltaF;
+    const scales = [1, 0.92, 1.08, 0.92];
+    const signal = new Float32Array(length * scales.length);
+    for (const [index, scale] of scales.entries()) {
+      const formants = reference.map(f => f * scale);
+      signal.set(synthVowel({ f0, formants, seconds, sampleRate }), index * length);
+    }
+    const count = Array(scales.length).fill(0);
+    for (let i = 0; i + frame <= signal.length; i += sampleRate / fps) {
+      advance(signal, i, 1 / fps);
+      const latest = i + frame - 1;
+      const index = Math.floor(latest / length);
+      if (!index || (latest % length) / sampleRate < (fps === 60 ? .30 : .40)) continue;
+      if (measuredResonance(a, a.lastAnalysisAt) == null) continue;
+      const target = baseHz * scales[index];
+      assert.ok(Math.abs(a.formantScaleHz / target - 1) < .03,
+        `still at ${a.formantScaleHz} Hz when the new spacing is ${target} Hz`);
+      count[index]++;
+    }
+    for (const n of count.slice(1)) assert.ok(n >= fps, 'at least one full second of fresh estimates');
+  });
+}
 
 test('interruptions expire measurement history immediately and retain the profile', async () => {
   const a = await makeAnalyzer();

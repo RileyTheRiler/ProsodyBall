@@ -169,8 +169,13 @@ needs a timed window. A single pitch has no range to report.
   each accepted upper formant.
 - **Live display.** The [weighted fit](../dsp-utils.js) estimates ΔF from
   `Fᵢ ≈ (i − 0.5) × ΔF`. The [analyzer](../app.js) pools 8–100 fresh fits
-  using a weighted median. Brief holds bridge gaps without adding evidence.
-  The pool expires after 0.6 seconds without a fresh fit.
+  using a weighted median. A gap longer than 0.2 seconds, or four fits
+  showing a consistent shift in F2, F3 and spacing relative to an earlier
+  stretch, reduces the influence of older fits on the meter. The vowel
+  classifier keeps the longer context. One isolated estimate cannot
+  dominate the new median. Brief holds bridge gaps without adding evidence.
+  The pool expires after 0.6 seconds without a fresh fit. The meter still
+  responds to vowel shape, so repeat the same sounds when comparing takes.
 - **Recorded review.** The [clip analyzer](../recording-analysis.js) checks
   three upper frequency limits for LPC. At least two estimates must agree,
   with support from a neighboring frame. If four corroborated formants

@@ -9,7 +9,7 @@ import { attachCapture, clippedWindow, captureSuffix } from './audio-capture.js'
 import { RecordingReview } from './recording-review.js';
 import { isGuestSession, safeStorage } from './safe-storage.js';
 import { setupGuestSession } from './guest-session.js';
-import { computeProsodyScore, computeRawProsody, getMicDiagnostics, ensureAudioContextRunning, clamp01, computeFrameReliability, normalizeAgainstPercentiles, normalizeAgainstRange, computeWeightTarget, computeAttackHardness, computeSpectralCentroid, fitFormantDispersion, formantEstimateConfidence, computeCepstrum, computeCPP, aPosterioriSnrDb, snrToConfidence, snrTier, adaptiveOverSubtraction, NOISE_PROFILE_UPDATE_RATE, steadyStateWeight, selectResonanceMethod, pitchHzToLogPosition, semitoneSpread, noiseCalibrationKeepMask, roomCheckLooksLikeSpeech, summarizeVoiceCloud, voiceMapZoneFromRules, fitPersonalRange, rangeFromExtremeSamples, summarizeClipMetrics, fitFormantScale, formantPatternResiduals, resonanceAbsoluteV2, poolFormantScale, resonanceScoreV1, classifyVowel, f2PositionFromResidual, normalizeResidualScale, VOWEL_TEMPLATE_FORMANTS, VOWEL_TEMPLATES, adaptVowelTemplates, ResonanceAggregator, frameValidity, formantMeasurementNoise, crossEstimatorAgreement, resonanceConfidence, RESONANCE_CONFIDENCE_FLOOR, spectralBrightness, windowHomogeneity, rhoticFromRho, residualScaleFactor, selectLpcCeiling, LPC_DEFAULT_CEILING_HZ, LPC_CEILING_CANDIDATES_HZ, LPC_CEILING_MIN_FRAMES, FORMANT_NOISE_F0_REF_HZ, formantMaskedByNoise, FORMANT_MASK_MIN_SNR_DB } from './dsp-utils.js';
+import { computeProsodyScore, computeRawProsody, getMicDiagnostics, ensureAudioContextRunning, clamp01, computeFrameReliability, normalizeAgainstPercentiles, normalizeAgainstRange, computeWeightTarget, computeAttackHardness, computeSpectralCentroid, fitFormantDispersion, formantEstimateConfidence, computeCepstrum, computeCPP, aPosterioriSnrDb, snrToConfidence, snrTier, adaptiveOverSubtraction, NOISE_PROFILE_UPDATE_RATE, steadyStateWeight, selectResonanceMethod, pitchHzToLogPosition, semitoneSpread, noiseCalibrationKeepMask, roomCheckLooksLikeSpeech, summarizeVoiceCloud, voiceMapZoneFromRules, fitPersonalRange, rangeFromExtremeSamples, summarizeClipMetrics, fitFormantScale, formantPatternResiduals, resonanceAbsoluteV2, addScaleFit, poolFormantScale, resonanceScoreV1, classifyVowel, f2PositionFromResidual, normalizeResidualScale, VOWEL_TEMPLATE_FORMANTS, VOWEL_TEMPLATES, adaptVowelTemplates, ResonanceAggregator, frameValidity, formantMeasurementNoise, crossEstimatorAgreement, resonanceConfidence, RESONANCE_CONFIDENCE_FLOOR, spectralBrightness, windowHomogeneity, rhoticFromRho, residualScaleFactor, selectLpcCeiling, LPC_DEFAULT_CEILING_HZ, LPC_CEILING_CANDIDATES_HZ, LPC_CEILING_MIN_FRAMES, FORMANT_NOISE_F0_REF_HZ, formantMaskedByNoise, FORMANT_MASK_MIN_SNR_DB } from './dsp-utils.js';
 import {
   RESONANCE_METRIC_VERSION, RESONANCE_SCALE_ABSOLUTE, RESONANCE_SCALE_CONTROL,
   RESONANCE_POPULATION_SPAN, RESONANCE_PROFILE_KEY,
@@ -119,9 +119,9 @@ const FORMANT_REACQUIRE_FRAMES = 4;
 // comes back is not held behind an animation.
 const RESONANCE_FADE_OUT_SEC = 0.09;
 const RESONANCE_FADE_IN_SEC = 0.06;
-// Rolling window the v2 formant scale is pooled over (RESONANCE_REDESIGN.md §5). 100 frames
-// is ~1.7 s at the app's 60 fps update rate: several vowel nuclei of connected speech, so the
-// shape excursion averages out, but short enough that a deliberate posture change still moves it.
+// The reference used to recognize vowel patterns spans several vowel
+// nuclei. The meter gives the most recent sounds more weight. Otherwise
+// even a full vowel can end before the previous sound stops dominating.
 const FORMANT_SCALE_POOL_FRAMES = 100;
 // Per-estimator calibration onto the shared confidence scale (see formantEstimateConfidence).
 // Calibrated so all four report a comparable median confidence on clean read speech, measured
@@ -2864,11 +2864,10 @@ export class VoiceAnalyzer {
         return;
       }
     } else {
+      const afterGap = this._sinceScaleSec > FORMANT_STALE_FRAMES / 60;
       this._sinceScaleSec = 0;
-      this._scalePool.push({
-        deltaF: scaleFit.deltaF,
-        weight: Math.max(1e-3, this.canonicalConfidence * this.canonicalSteadiness * scaleFit.fitQuality),
-      });
+      const weight = Math.max(1e-3, this.canonicalConfidence * this.canonicalSteadiness * scaleFit.fitQuality);
+      addScaleFit(this._scalePool, { deltaF: scaleFit.deltaF, weight, accepted }, afterGap);
       if (this._scalePool.length > FORMANT_SCALE_POOL_FRAMES) this._scalePool.shift();
     }
 
@@ -2906,7 +2905,7 @@ export class VoiceAnalyzer {
       this.crossCheckDeltaFHz[which] = checkFit.deltaF;
       // AGREEMENT IS POOLED, NOT PER FRAME, and that is a correction to how this was first
       // built rather than a convenience. The canonical value the app reports is pooled over the
-      // ~1.7 s window; the question a cross-check answers is "do the other methods put ΔF in
+      // reference window; the question a cross-check answers is "do the other methods put ΔF in
       // the same place over that window", not "do a root solve and a harmonic envelope agree on
       // one 16.7 ms hop". Measured per frame on the Rainbow Passage, median agreement is 0.38 —
       // a residual 7.4% of ΔF that is genuine single-frame scatter between two very different
@@ -2988,10 +2987,11 @@ export class VoiceAnalyzer {
     this.resonanceConfidenceV2 = resonanceConfidence({ ...terms, agreement: this.crossEstimatorAgreement });
     this.resonanceSuppressionConfidence = resonanceConfidence(terms);
 
-    const pooled = poolFormantScale(this._scalePool);
+    const pooled = poolFormantScale(this._scalePool, { includeRecent: true });
+    const currentDeltaF = pooled.recentDeltaF;
     const belowFloor = this.resonanceSuppressionConfidence < RESONANCE_CONFIDENCE_FLOOR;
     const expired = this._sinceScaleSec > FORMANT_STALE_FRAMES / 60;
-    if (belowFloor || !(pooled.deltaF > 0) || expired) {
+    if (belowFloor || !(currentDeltaF > 0) || expired) {
       // §5: "below the SNR floor the app shows NO resonance rather than a substitute." Every
       // v2 output is cleared, not frozen and not defaulted — a stale reading presented as a
       // live one is the same lie as a fabricated one, and D1 is explicit that the low-SNR case
@@ -3001,10 +3001,10 @@ export class VoiceAnalyzer {
       // When the pool is empty because the room noise has been masking F3/F4, say so: "too noisy
       // for resonance" calls for different advice than "no formant structure".
       const maskedUpperBand = this._noiseMaskedAge <= FORMANT_STALE_FRAMES
-        && (!(pooled.deltaF > 0) || !hasUpperFormant);
+        && (!(currentDeltaF > 0) || !hasUpperFormant);
       this.resonanceSuppressReason = maskedUpperBand ? 'formants-masked-by-noise'
         : this.rhoticFrame ? 'rhotic'
-        : expired || !(pooled.deltaF > 0) ? 'no-pooled-scale' : this._weakestConfidenceTerm(pitchHz);
+        : expired || !(currentDeltaF > 0) ? 'no-pooled-scale' : this._weakestConfidenceTerm(pitchHz);
       this.resonanceAbsolute = null;
       this.resonanceControl = null;
       this.resonancePresent = false;
@@ -3044,15 +3044,16 @@ export class VoiceAnalyzer {
 
     this.resonanceSuppressed = false;
     this.resonanceSuppressReason = 'ok';
-    this.formantScaleHz = pooled.deltaF;
-    this.apparentVtlV2Cm = 35000 / (2 * pooled.deltaF);
+    this.formantScaleHz = currentDeltaF;
+    this.apparentVtlV2Cm = 35000 / (2 * currentDeltaF);
+    // Pattern and rhotic comparisons need context from other vowels.
     this.formantPattern = formantPatternResiduals(scaleInputs, pooled.deltaF);
     // ---- THE TWO SCALES, computed once, here (§4) ----------------------------------
     // `resonanceAbsolute` is what the perception model and every cross-speaker or cross-device
     // comparison read. `resonanceControl` is that same reading expressed inside a span, and it
     // is what the ball, the HUD and the haptics read. They are one measurement viewed twice —
     // there is no second estimator, no second smoother and no second suppression decision.
-    this.resonanceAbsolute = resonanceAbsoluteV2(pooled.deltaF);
+    this.resonanceAbsolute = resonanceAbsoluteV2(currentDeltaF);
     this.resonanceControl = resonanceControl(this.resonanceAbsolute, this.resonanceSpan);
     this.resonancePresent = this.resonanceControl != null;
 
