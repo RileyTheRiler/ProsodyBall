@@ -1,33 +1,19 @@
 import { readFileSync } from 'node:fs';
-import { spawn } from 'node:child_process';
+import { startLocalApp } from './local-app.mjs';
 import { once } from 'node:events';
-import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer';
 import { checkRecordingReview } from './review-browser-check.mjs';
 import { checkSettings } from './settings-browser-check.mjs';
 import { checkPhone } from './phone-browser-check.mjs';
 
 const browserName = process.env.BROWSER || 'chrome'; // chrome | firefox
-const port = Number(process.env.PORT || 4173);
-const baseUrl = `http://127.0.0.1:${port}/index.html`;
-const projectRoot = fileURLToPath(new URL('..', import.meta.url));
-const serveCli = fileURLToPath(new URL('../node_modules/serve/build/main.js', import.meta.url));
-
 if (!['chrome', 'firefox'].includes(browserName)) {
   console.error(`Unknown BROWSER=${browserName} (expected chrome|firefox)`);
   process.exit(2);
 }
 
-const server = spawn(process.execPath, [serveCli, '.', '-l', String(port)], {
-  cwd: projectRoot,
-  stdio: 'ignore',
-  detached: process.platform !== 'win32',
-});
-
-function killServer() {
-  if (server.exitCode !== null || server.signalCode !== null) return;
-  try { process.kill(-server.pid, 'SIGTERM'); } catch { try { server.kill('SIGTERM'); } catch { /* gone */ } }
-}
+const server = await startLocalApp(Number(process.env.PORT || 0));
+const baseUrl = 'http://127.0.0.1:' + server.address().port + '/index.html';
 
 function assertRectInsideViewport(name, rect, width, height) {
   if (rect.top < -0.5 || rect.left < -0.5 || rect.right > width + 0.5 || rect.bottom > height + 0.5) {
@@ -873,8 +859,8 @@ async function checkOfflinePractice(browser) {
   try {
     await p.goto(baseUrl, { waitUntil: 'domcontentloaded' });
     await p.waitForFunction(() => !!navigator.serviceWorker?.controller, { timeout: 10000 });
-    const stopped = once(server, 'exit');
-    killServer();
+    const stopped = once(server, 'close');
+    server.close();
     await stopped;
     if (await fetch(baseUrl).then(() => true, () => false)) throw new Error('Smoke origin still online');
     await p.reload({ waitUntil: 'domcontentloaded' });
@@ -1004,23 +990,6 @@ async function checkOfflinePractice(browser) {
   } finally {
     await p.close();
   }
-}
-
-// Wait until the server actually accepts requests instead of a fixed sleep —
-// a cold `npx serve` regularly takes longer than 2s in CI.
-const deadline = Date.now() + 30000;
-let serverReady = false;
-while (Date.now() < deadline) {
-  try {
-    const res = await fetch(baseUrl, { method: 'HEAD' });
-    if (res.ok) { serverReady = true; break; }
-  } catch { /* not listening yet */ }
-  await new Promise((r) => setTimeout(r, 250));
-}
-if (!serverReady) {
-  console.error(`Static server did not become ready on port ${port} within 30s`);
-  killServer();
-  process.exit(2);
 }
 
 let browser;
@@ -1647,5 +1616,5 @@ try {
   process.exitCode = 1;
 } finally {
   if (browser) await browser.close();
-  killServer();
+  if (server.listening) server.close();
 }

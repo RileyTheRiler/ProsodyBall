@@ -1,3 +1,5 @@
 #!/bin/bash
-python3 -m http.server 8000 &
+set -eu
+cd "$(dirname "$0")"
+PORT="${PORT:-8000}" node tools/local-app.mjs &
 echo $! > server.pid
