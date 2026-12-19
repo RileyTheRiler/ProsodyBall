@@ -1,20 +1,12 @@
-# Cross-Platform DSP Feature Contract (DRAFT)
+# Vox Ball acoustic measurements across devices
 
-**Status: proposal / not implemented.** Nothing here changes runtime behavior. This is
-the design contract that must be ratified *before* anyone writes `dsp-constants.json`,
-adds per-frame SNR, or touches DSP code. It exists so the **canonical-vs-presentation
-boundary** is settled first — otherwise the "shared" packet ends up with a platform-
-divergent score baked in, and the golden tests can't assert on it.
+## Current implementation
 
-Decisions **D1–D4 are resolved** (see [Decisions](#decisions-resolved-2026-06-22)) on the
-product's goals/users/hardware; they remain open to override.
+The web version uses [VoiceAnalyzer](../voice-analyzer.js), [SessionController](../session-controller.js) and [recording analysis](../recording-analysis.js). Each browser analyzes locally, including when a paired phone sends audio. The ring and alerts use version 2 formant spacing mapped to a display range. Fresh evidence is required for cues. A temporary matched-vowel comparison reports frequency changes separately.
 
-Platforms in scope:
+The native Wear OS app labels its spectral cue as **brightness**. It uses a 300–3500 Hz band for the room comparison, shares spectral constants with the browser and expires old feedback. The C++ necklace starts with cues disabled and requires a new settings write after boot. The T-Watch transmits its formant estimate. Different devices, microphone paths, gates and calibrations can give different results.
 
-- **Web** — `app.js` / `dsp-utils.js` (desktop **and** mobile; `phone.html` is just a
-  PeerJS mic relay, same engine).
-- **Wear OS** — `wear/app/.../*.kt` (Kotlin).
-- **Hardware** — `hardware/prosody_necklace/` and `hardware/twatch_voxball/` (C++).
+[Generated constants](../dsp-constants.json) are checked by `npm run check:constants`. Shared constants do not establish numerical equivalence across platforms. See the [review results](REVIEW_FOLLOWUP.md) for measured limits. The sections below preserve design history. Earlier web line references predate the module split.
 
 ## Why this exists
 
@@ -444,10 +436,9 @@ displayed nowhere. See
 one on what `resonanceScore` should mean; this one remains the cross-port contract for how it
 is computed and kept in step.
 
-## Known drift to clean up (tracked here, not fixed yet)
+## Historical differences before the module split
 
-- `docs/ANALYZER_API.md` references `voice-analyzer-core.js` (does not exist);
-  `computeFrameReliability()` actually lives in `dsp-utils.js:101`.
+- `computeFrameReliability()` now lives in `dsp-utils.js`.
 - `0.45` confidence gate duplicated (`MainActivity.kt:155, 182, 192`).
 - Oversubtraction `1.5` hardcoded (`app.js:869, 1024`).
 - `start()` capture fallback defaults browser processing **on**

@@ -30,11 +30,31 @@ setup changes the scale of the ring and meter and can pause older
 resonance alerts. Changing a scale does not itself establish a change
 in how a voice sounds.
 
+## Compare a vowel in your language
+
+Open **Charts → Compare a held vowel**. Choose any comfortable vowel and
+select **Set baseline**. Hold it steadily for two seconds, pause and repeat
+the same sound. Keep your microphone position and pitch similar. A positive
+change in F2 means that the second formant moved higher. The shift in cents
+combines the available formants. Neither direction is a goal.
+
+The app cannot verify that you repeated the vowel. If the display stays
+blank, use **Record** and review the middle of a steady vowel. Compare
+repeated takes by ear when a spacing measurement is missing or unstable.
+Clear the reference before changing speakers. It clears on exit and setup.
+
+Guided resonance setup can also remember vowel summaries with the calibration.
+**Extended setup** repeats five vowels three times. The label in Charts is an
+estimate and may be wrong, especially across accents and languages. Use the
+manual comparison if the suggested vowel does not fit.
+
 ## Listen through headphones
 
 With a live microphone, open **Tools → Audio delay**. Connect headphones,
 start at low volume and confirm the output before enabling monitoring.
-The slider sets the delay added by the app. Where available the panel also
+Playback starts at 30% of the app’s gain range. A sustained narrow tone can
+mute monitoring. This safeguard can miss feedback or respond to a held note.
+The delay slider sets the delay added by the app. Where available the panel also
 shows the browser’s [estimate of output latency](https://developer.mozilla.org/en-US/docs/Web/API/AudioContext/outputLatency).
 Input and processing time add to that number. A setting of zero still
 leaves some delay.
@@ -72,7 +92,7 @@ establish anatomical vocal tract length.
 At higher pitches the harmonics lie farther apart. A strong harmonic can
 pull the estimated formant away from the actual resonance, a bias seen in
 [physical vocal tract models](https://pmc.ncbi.nlm.nih.gov/articles/PMC10858790/).
-The tone balance display is also an indirect cue. [Vowel shape affects harmonic
+The optional experimental tone balance display is also an indirect cue. [Vowel shape affects harmonic
 levels](https://pubmed.ncbi.nlm.nih.gov/17471742/) and [nasalization affects
 cepstral prominence](https://pmc.ncbi.nlm.nih.gov/articles/PMC6767134/).
 Neither establishes vocal effort or strain.
@@ -173,7 +193,7 @@ needs a timed window. A single pitch has no range to report.
   After averaging, the original spectrum must also support harmonics near
   each accepted upper formant.
 - **Live display.** The [weighted fit](../dsp-utils.js) estimates ΔF from
-  `Fᵢ ≈ (i − 0.5) × ΔF`. The [analyzer](../app.js) pools 8–100 fresh fits
+  `Fᵢ ≈ (i − 0.5) × ΔF`. The [analyzer](../voice-analyzer.js) pools 8–100 fresh fits
   using a weighted median. A gap longer than 0.2 seconds, or four fits
   showing a consistent shift in F2, F3 and spacing relative to an earlier
   stretch, reduces the influence of older fits on the meter. The vowel
@@ -228,7 +248,14 @@ to count toward eligible recall, all on /ɛ/. It gave an accurate reading on
 supports the feasibility of visual feedback. Clinical accuracy and benefits
 for this app remain unestablished.
 
-### Live replay of labeled speech
+### Current replay
+
+The [review report](REVIEW_FOLLOWUP.md) compares the updated and previous
+builds on the same 100 speakers. The updated live system returned spacing
+at 813 of 913 eligible centers. Of these, 720 were within 5% of reference.
+Recorded analysis returned 898 estimates, of which 839 met that criterion.
+
+### Live replay of labeled speech in earlier builds
 
 Follow the [data and scoring instructions](RECORDING_REVIEW.md#how-to-reproduce-the-measurement-check)
 and run `node tools/recording-benchmark.mjs --live --split=holdout`.

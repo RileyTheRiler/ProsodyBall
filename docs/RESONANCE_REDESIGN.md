@@ -1,15 +1,12 @@
-# Resonance: measurement redesign
+# Resonance measurement in Vox Ball
 
-**Status: Phases 0-4 landed; Phase 5's Tier 1 landed; Phase 6's C++ leg landed; Phase 5's Tier 2 and Phase 6's Kotlin leg are plan.** `resonanceControl` (v2) is the displayed
-metric; `resonanceScoreV1` remains computable and is displayed nowhere. Extends `DSP_CONTRACT.md`, which stays the cross-port
-contract. This document covers one question: what `smoothResonance` should *be*.
+## Current behavior
 
-The short version: the acoustic model is right and the arithmetic is right, but the construct
-is wrong. One frame's F1–F3 collapsed into a single 0–1 number fuses three separable things —
-how large the tract is, what shape it's currently in, and how badly the estimator is doing.
-The redesign separates them.
+The [live analyzer](../voice-analyzer.js) fits a scale to accepted formants and maps that scale to the range shown by the ring. A different vowel can change the reading with the same speaker and pitch. Recorded review uses a separate, slower analysis and can also withhold a result.
 
----
+[Guided setup](../calibration-wizard.js) can store per-vowel log-frequency medians and counts inside the existing profile. The optional three-round setup repeats five vowels. In Charts, an automatic comparison requires a stable match to a stored vowel. The manual two-second drill works without naming the vowel. It compares the same available formant slots and pauses when the pitch differs by over two semitones. It relies on the speaker to repeat the sound.
+
+The main ring retains its original scale throughout. Silently switching from range position to relative cents would change the meaning of existing targets. The population arithmetic is available for research with an independent speaker scale. It is excluded from the personal comparison. See [measured outcomes](REVIEW_FOLLOWUP.md). The sections below record the design history and previous experiments.
 
 ## 1. The evidence
 

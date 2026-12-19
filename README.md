@@ -8,6 +8,9 @@ that fit your own goals. Start with [Voice acoustics for practice and review](do
 
 - **Start live practice** uses the microphone. Do the room check in quiet.
   Try changing pitch, holding a vowel, or making a crisp consonant.
+- **Charts → Compare a held vowel** sets a temporary two-second reference.
+  Repeat the same vowel at a similar pitch to see changes in spacing and F2.
+  See [the follow-up review](docs/REVIEW_FOLLOWUP.md) for limitations.
 - **Record** and **Done** save a take in this tab. **Clips** lets you listen,
   review, download or delete.
 - **Practice** opens guided exercises. Pick **Explore freely** or a resonance
@@ -103,8 +106,8 @@ frozen previous output to be checked against. It pins:
 
 - **Validity** — resonance rises monotonically with vocal-tract shortening; measured ΔF
   recovers the synthesized tract length within 15%; each estimator lands within its recorded
-  bias of the hand-computed true score; under controlled F0 manipulation on these synthetic
-  vowels, changing F0 does not move the score.
+  bias of the hand-computed true score; a wider [pitch sweep](docs/REVIEW_FOLLOWUP.md) also found
+  cases where pitch changes shifted the estimate or prevented a reading.
 - **Reliability** — the four estimators agree within 0.20 of the 0–1 scale (0.12 for the three
   the SNR ladder can auto-select); every estimator clears the confidence gates that admit a
   frame to the readout; identical input gives byte-identical output; a held vowel reads steady.

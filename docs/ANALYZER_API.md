@@ -75,15 +75,12 @@ estimate). See `docs/DSP_CONTRACT.md` for the canonical feature-packet definitio
   Blobs, playback elements, object URLs, recorder timers, and playback listeners. See
   [`RECORDING_LIFECYCLE.md`](./RECORDING_LIFECYCLE.md) for limits and release events.
 
-## Module boundary (phase 1)
+## Module boundary
 
-`voice-analyzer-core.js` now owns shared normalization/reliability math.
-Future extractions should continue this split:
-
-1. `voice-analyzer-core.js`: pure math + gating helpers.
-2. `voice-analyzer-engine.js`: WebAudio capture + frame extraction.
-3. `voice-analyzer-state.js`: profile learning and state transitions.
-4. UI/game modes consume only the stable contract above.
+- [VoiceAnalyzer](../voice-analyzer.js) owns capture, pitch, canonical formant tracking and profile state. The export from `app.js` is retained for compatibility.
+- [SessionController](../session-controller.js) owns frame sampling, session totals and windowed readouts. `VoxBallGame` extends it and owns presentation and resource disposal.
+- [DSP utilities](../dsp-utils.js) implement numeric and reliability helpers. [VowelDrill](../vowel-drill.js) keeps temporary practice data separate from stored calibration.
+- `resonanceVowelId` requires 300 ms of stable identity. `resonanceVowelCents` additionally needs a personal baseline for that vowel. Neither field feeds the live ring, scored history or cue thresholds.
 
 ## Sample clock and input health
 

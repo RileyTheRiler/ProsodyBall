@@ -4,7 +4,10 @@ Use **Review a recording** to open an existing file without starting the microph
 For a new take, start live practice, press **Record**, then **Done**. In **Clips**,
 choose **Review**. The last take is also available from the session summary.
 
-Listen back first. Move through the graph with a pointer or the arrow keys. A gap
+Listen when ready. Tap the graph to seek or drag across the whole recording
+to select a section. Adjust the start and end before applying it. The position
+slider supports fine steps with the arrow keys and one-second jumps with Shift
+and an arrow key. A gap
 means there was too little evidence for a reading at that moment. The app leaves
 gaps in place when you play or scrub through the audio.
 
@@ -118,6 +121,9 @@ keep the microphone open while you listen back. End the session to release it.
 Clips stay in the tab. Download any audio you want to keep before deleting it,
 reloading or closing. A reference keeps a small set of measurements and prompt
 information in memory. Use **Clear reference** before switching clients.
+
+The [follow-up review](REVIEW_FOLLOWUP.md) gives current coverage and
+failure counts. The tables below record earlier versions of the estimator.
 
 ## How to reproduce the measurement check
 
