@@ -11,14 +11,15 @@ export function quantile(values, q = 0.5) {
   return numbers[lo] + (numbers[Math.ceil(x)] - numbers[lo]) * (x - lo);
 }
 
-// Keep word boundaries invisible to the analyzer. Feed the exact same
-// signals as in recorded mode, upsampled to the live capture rate.
-export async function replayLive({ signal, calibrationNoise }) {
+// Keep word boundaries invisible to the analyzer. A source already at
+// the capture rate can be replayed without converting it twice.
+export async function replayLive({ signal, calibrationNoise, inputRate = RATE }) {
   const rate = 44100;
-  const room = calibrationNoise && resample(calibrationNoise, RATE, rate);
+  const atRate = samples => inputRate === rate ? samples : resample(samples, inputRate, rate);
+  const room = calibrationNoise && atRate(calibrationNoise);
   const { a, advance, sampleRate, window, hop } = await analyzerFor(room, { capture: true });
   if (sampleRate !== rate) throw new Error('Unexpected capture replay rate');
-  const audio = resample(signal, RATE, rate);
+  const audio = atRate(signal);
   const pitchTrack = [], spacingTrack = [];
   const stepSec = hop / rate;
   for (let i = 0; i + window <= audio.length; i += hop) {
@@ -28,6 +29,7 @@ export async function replayLive({ signal, calibrationNoise }) {
     pitchTrack.push(measuredPitch(a, a.lastAnalysisAt));
     spacingTrack.push(measuredResonance(a, a.lastAnalysisAt) == null ? null : a.formantScaleHz);
   }
+  a.stop();
   const voiced = pitchTrack.filter(hz => hz > 0).length;
   const spacing = spacingTrack.filter(hz => hz > 0);
   return {
