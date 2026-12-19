@@ -105,14 +105,24 @@ export function estimatePitchYin(input, {
     }
     return 2 * (re * re + im * im) > 0.004 * length * length * variance;
   }
-  // Only move to a longer period with substantial extra evidence. Near-ties
-  // occur routinely between a pure tone and its integer multiples.
-  for (let lag = best * 2 - 2; lag <= Math.min(high, best * 2 + 2); lag++) {
-    if (cmnd[lag] <= cmnd[lag - 1] && cmnd[lag] < cmnd[lag + 1] &&
-        trough(lag) < trough(best) * 0.5 && trough(best) - trough(lag) > 0.012 &&
-        (trough(best) - trough(lag) > 0.05 || fundamentalPresent(lag))) {
-      best = lag;
-      break;
+  // A low vowel resonance can make H3 or H4 dominate a lower-pitched
+  // voice. Check up to H5 as well as the octave. Predict each lag from
+  // the fractional period to avoid compounding sample-rounding errors.
+  // Require substantially stronger evidence and take the first match.
+  // A pure tone has near-ties at every integer multiple of its period.
+  const original = trough(best);
+  const period = refinePeriod(diff, best, high + 1);
+  check: for (let multiple = 2; multiple <= 5 && original > 0.012; multiple++) {
+    const target = Math.round(multiple * period);
+    const margin = Math.max(2, Math.round(0.02 * target));
+    for (let lag = target - margin; lag <= Math.min(high, target + margin); lag++) {
+      if (cmnd[lag] > cmnd[lag - 1] || cmnd[lag] >= cmnd[lag + 1]) continue;
+      const next = trough(lag);
+      if (next < original * 0.5 && original - next > 0.012 &&
+          (original - next > 0.05 || fundamentalPresent(lag))) {
+        best = lag;
+        break check;
+      }
     }
   }
   const hz = rate / refinePeriod(diff, best, high + 1);
