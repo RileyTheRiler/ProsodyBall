@@ -15,7 +15,7 @@ import {
   RESONANCE_POPULATION_SPAN, RESONANCE_PROFILE_KEY,
   resonanceControl, spanFromPostures, makeResonanceProfile, serializeResonanceProfile,
   parseResonanceProfile, spanIdFor, makeReading, aggregateReadings,
-  migrateResonanceRules, ruleMayFire, confirmResonanceRule,
+  migrateResonanceRules,
   resonanceSpanNotice, isReturningUser, RESONANCE_NOTICE_KEY,
 } from './resonance-metric.js';
 import { SNR_VOICE_BAND_LO_HZ, SNR_VOICE_BAND_HI_HZ } from './dsp-constants.generated.js';
@@ -30,8 +30,8 @@ import { estimatePitchYin } from './pitch-estimator.js';
 import { runCalibrationWithTimeout } from './calibration-runner.js';
 import { BulbController } from './bulb-controller.js';
 import { NecklaceController, HapticSrc } from './necklace-controller.js';
+import { onCurrentScale, resetAlert, sustainedAlert, PracticeTargets } from './practice-targets.js';
 import {
-  VIBRATION_METRIC_SPECS,
   VIBRATION_STORAGE_KEY,
   parseVibrationPreferences,
   serializeVibrationPreferences,
@@ -117,19 +117,6 @@ const FORMANT_REACQUIRE_FRAMES = 4;
 // measured suppression run on the Rainbow Passage (3 frames = 100 ms at the live rate), so
 // every real decline completes the transition; the fade-in is faster still, so a reading that
 // comes back is not held behind an animation.
-// A rule the user is creating or re-pointing RIGHT NOW is set against the metric that is
-// running right now, so it carries the current version and no suspension. Only rules that came
-// out of storage having been set against an older metric are suspended (§3.5) — which is why
-// this is a separate function from the migrator and is never called on load.
-function stampCurrentMetricVersion(rule, spanId = null) {
-  if (rule && rule.metric === 'resonance') {
-    rule.metricVersion = RESONANCE_METRIC_VERSION;
-    rule.spanId = spanId;
-    rule.suspended = false;
-    delete rule.suspendedReason;
-  }
-  return rule;
-}
 const RESONANCE_FADE_OUT_SEC = 0.09;
 const RESONANCE_FADE_IN_SEC = 0.06;
 // Rolling window the v2 formant scale is pooled over (RESONANCE_REDESIGN.md §5). 100 frames
@@ -5932,7 +5919,8 @@ export class VoxBallGame {
       this.ball.y = this.getGroundHeight(this.scrollX + this.ball.x) - this.ball.radius;
 
       // Clear vibration alert tripped highlights
-      for (const rule of this.vibration.rules) { rule.tripped = false; }
+      this.vibration.rules.forEach(resetAlert);
+      this.vibration.globalCooldown = 0;
       this.vibration.flashAlpha = 0;
       if (this._renderVibRules) this._renderVibRules();
 
@@ -6055,7 +6043,8 @@ export class VoxBallGame {
       document.getElementById('sessionTimer').classList.remove('active');
 
       // Clear vibration alert tripped highlights on stop
-      for (const rule of this.vibration.rules) { rule.tripped = false; }
+      this.vibration.rules.forEach(resetAlert);
+      this.vibration.globalCooldown = 0;
       this.vibration.flashAlpha = 0;
       if (this._renderVibRules) this._renderVibRules();
       if (this._gameArea) this._gameArea.classList.remove('vib-shake');
@@ -6168,6 +6157,11 @@ export class VoxBallGame {
     // Keyboard shortcuts
     document.addEventListener('keydown', (e) => {
       if (e.defaultPrevented || document.querySelector('dialog[open]') || this.review?.active || this.metricPopupOpen || e.altKey || e.ctrlKey || e.metaKey) return;
+      if (e.key === 'Escape' && vibPanel.classList.contains('show')) {
+        e.preventDefault();
+        vibCloseBtn.click();
+        return;
+      }
       if (e.key === 'Escape' && recordingsDrawer.classList.contains('show')) {
         e.preventDefault();
         this.clips.close();
@@ -6541,9 +6535,6 @@ export class VoxBallGame {
     // ---- Vibration alert UI ----
     const vibBtn = document.getElementById('vibToggle');
     const vibPanel = document.getElementById('vibPanel');
-    const vibMaster = document.getElementById('vibMasterToggle');
-    const vibRulesList = document.getElementById('vibRulesList');
-    const vibAddBtn = document.getElementById('vibAddRule');
     const vibCloseBtn = document.getElementById('vibCloseBtn');
     const gameArea = document.querySelector('.game-area');
     const dafBtn = document.getElementById('dafBtn');
@@ -6729,7 +6720,7 @@ export class VoxBallGame {
         [recordingsDrawer, recordingsBtn],
       ];
       for (const [panel, button] of dismissiblePanels) {
-        if (panel && !panel.contains(e.target) && !button?.contains(e.target)) {
+        if (panel && !e.composedPath().includes(panel) && !button?.contains(e.target)) {
           setSimplePanelVisibility(panel, button, false);
         }
       }
@@ -6744,7 +6735,8 @@ export class VoxBallGame {
           vibBtn.setAttribute('aria-expanded', isVisible ? 'true' : 'false');
           if (isVisible) {
             vibPanel.scrollTop = 0;
-            vibPanel.focus({ preventScroll: true });
+            this.targets.update();
+            vibCloseBtn.focus({ preventScroll: true });
           }
         }
         setSimplePanelVisibility(helpTooltip, helpBtn, false);
@@ -6767,253 +6759,10 @@ export class VoxBallGame {
       }
     };
 
-    if (vibMaster) {
-      vibMaster.addEventListener('change', () => {
-        this.vibration.enabled = vibMaster.checked;
-        if (vibBtn) vibBtn.classList.toggle('active', vibMaster.checked);
-        persistVibrationPreferences();
-      });
-    }
-
-    const vibMetrics = VIBRATION_METRIC_SPECS;
-
-    const getMetricInfo = (val) => vibMetrics.find(m => m.value === val) || vibMetrics[0];
-
-    const renderVibRules = () => {
-      vibRulesList.textContent = '';
-      const hintEl = document.getElementById('vibEmptyHint');
-      if (hintEl) hintEl.style.display = this.vibration.rules.length === 0 ? 'block' : 'none';
-      for (const rule of this.vibration.rules) {
-        const info = getMetricInfo(rule.metric);
-        const el = document.createElement('div');
-        el.className = 'vib-rule' + (rule.tripped ? ' tripped' : '');
-        el.dataset.ruleId = rule.id;
-
-        const frag = document.createDocumentFragment();
-
-        const configDiv = document.createElement('div');
-        configDiv.className = 'vib-rule-config';
-
-        const topDiv1 = document.createElement('div');
-        topDiv1.className = 'vib-rule-top';
-
-        const metricSelect = document.createElement('select');
-        metricSelect.className = 'vib-metric';
-        metricSelect.setAttribute('aria-label', 'Metric');
-        for (const m of vibMetrics) {
-          const opt = document.createElement('option');
-          opt.value = m.value;
-          // Old tempo rules are retained for editing. No tempo estimator
-          // supplies evidence for an alert on the current analysis path.
-          if (m.value === 'tempo') {
-            if (rule.metric !== m.value) continue;
-            opt.disabled = true;
-            opt.textContent = 'Tempo (unavailable)';
-          } else opt.textContent = m.label;
-          if (m.value === rule.metric) opt.selected = true;
-          metricSelect.append(opt);
-        }
-
-        const dirSelect = document.createElement('select');
-        dirSelect.className = 'vib-dir';
-        dirSelect.setAttribute('aria-label', 'Direction');
-        const optBelow = document.createElement('option');
-        optBelow.value = 'below';
-        optBelow.textContent = 'drops below';
-        if (rule.direction === 'below') optBelow.selected = true;
-        const optAbove = document.createElement('option');
-        optAbove.value = 'above';
-        optAbove.textContent = 'goes above';
-        if (rule.direction === 'above') optAbove.selected = true;
-        dirSelect.append(optBelow, optAbove);
-
-        topDiv1.append(metricSelect, dirSelect);
-
-        const topDiv2 = document.createElement('div');
-        topDiv2.className = 'vib-rule-top';
-
-        const thresholdInput = document.createElement('input');
-        thresholdInput.type = 'number';
-        thresholdInput.className = 'vib-threshold';
-        thresholdInput.value = rule.threshold;
-        thresholdInput.min = info.min;
-        thresholdInput.max = info.max;
-        thresholdInput.step = info.step;
-        thresholdInput.setAttribute('aria-label', 'Threshold');
-
-        const unitSpan = document.createElement('span');
-        unitSpan.className = 'vib-rule-unit';
-        unitSpan.textContent = info.unit;
-
-        const liveValSpan = document.createElement('span');
-        liveValSpan.className = 'vib-live-val';
-        liveValSpan.dataset.ruleId = rule.id;
-        liveValSpan.style.cssText = 'font-size:0.62rem;color:rgba(255,255,255,0.35);margin-left:4px;min-width:32px;text-align:right';
-        liveValSpan.textContent = '—';
-
-        const toggleLabel = document.createElement('label');
-        toggleLabel.className = 'toggle-switch';
-        toggleLabel.style.marginLeft = '4px';
-
-        const toggleInput = document.createElement('input');
-        toggleInput.type = 'checkbox';
-        toggleInput.className = 'vib-rule-toggle';
-        toggleInput.setAttribute('aria-label', 'Enable alert rule');
-        if (rule.enabled) toggleInput.checked = true;
-
-        const toggleSlider = document.createElement('span');
-        toggleSlider.className = 'toggle-slider';
-
-        toggleLabel.append(toggleInput, toggleSlider);
-        topDiv2.append(thresholdInput, unitSpan, liveValSpan, toggleLabel);
-
-        configDiv.append(topDiv1, topDiv2);
-
-        // §3.5's "re-prompted, never silently reinterpreted", made visible. A resonance rule
-        // set against v1 is shown with its threshold intact, marked as not firing, and given
-        // one button. Nothing here rescales the number: the user reads the live value on the
-        // new scale (the readout beside the threshold is already live) and decides.
-        if (rule.suspended === true) {
-          const notice = document.createElement('div');
-          notice.className = 'vib-rule-notice';
-          notice.style.cssText = 'font-size:0.62rem;line-height:1.35;color:#ffb86b;margin-top:4px';
-          notice.textContent = 'Resonance is measured differently now — this alert is paused so it '
-            + 'can\u2019t buzz at the wrong moment. Watch the live number, then keep or change it.';
-          const confirmBtn = document.createElement('button');
-          confirmBtn.type = 'button';
-          confirmBtn.className = 'vib-confirm-btn';
-          confirmBtn.textContent = 'Use this threshold';
-          confirmBtn.style.cssText = 'margin-top:4px;font-size:0.62rem;padding:3px 8px';
-          confirmBtn.addEventListener('click', () => {
-            const confirmed = confirmResonanceRule(rule, { threshold: Number(thresholdInput.value) });
-            Object.assign(rule, confirmed);
-            // The user confirmed this threshold while looking at the CURRENT span, so that is
-            // the span it now belongs to.
-            rule.spanId = this.analyzer.resonanceSpanId;
-            this.resonanceRulesNeedingReprompt =
-              (this.resonanceRulesNeedingReprompt || []).filter((r) => r.id !== rule.id);
-            persistVibrationPreferences();
-            renderVibRules();
-          });
-          configDiv.append(notice, confirmBtn);
-        }
-
-        const delBtn = document.createElement('button');
-        delBtn.className = 'vib-rule-del';
-        delBtn.title = 'Delete rule';
-        delBtn.setAttribute('aria-label', 'Delete rule');
-        delBtn.textContent = '✕';
-
-        frag.append(configDiv, delBtn);
-        el.append(frag);
-
-        // Wire events
-        el.querySelector('.vib-metric').addEventListener('change', (e) => {
-          rule.metric = e.target.value;
-          const newInfo = getMetricInfo(rule.metric);
-          rule.threshold = rule.direction === 'below' ? newInfo.defaultBelow : newInfo.defaultAbove;
-          // The user is choosing this metric and this threshold NOW, looking at the current
-          // scale, so the rule is current and any inherited suspension is spent.
-          stampCurrentMetricVersion(rule, this.analyzer.resonanceSpanId);
-          persistVibrationPreferences();
-          renderVibRules();
-        });
-        el.querySelector('.vib-dir').addEventListener('change', (e) => {
-          rule.direction = e.target.value;
-          persistVibrationPreferences();
-        });
-        el.querySelector('.vib-threshold').addEventListener('input', (e) => {
-          rule.threshold = parseFloat(e.target.value) || 0;
-          persistVibrationPreferences();
-        });
-        el.querySelector('.vib-rule-toggle').addEventListener('change', (e) => {
-          rule.enabled = e.target.checked;
-          persistVibrationPreferences();
-        });
-        el.querySelector('.vib-rule-del').addEventListener('click', () => {
-          this.vibration.rules = this.vibration.rules.filter(r => r.id !== rule.id);
-          persistVibrationPreferences();
-          renderVibRules();
-        });
-
-        vibRulesList.appendChild(el);
-      }
-    };
-
-    vibAddBtn.addEventListener('click', () => {
-      this.vibration.rules.push(stampCurrentMetricVersion({
-        id: this.vibration.nextId++,
-        metric: 'pitch',
-        direction: 'below',
-        threshold: 150,
-        enabled: true,
-        cooldownTimer: 0,
-        tripped: false,
-      }, this.analyzer.resonanceSpanId));
-      persistVibrationPreferences();
-      renderVibRules();
-    });
-
-    // Store render function for external updates
-    this._renderVibRules = renderVibRules;
     this._gameArea = gameArea;
-    this._vibRulesList = vibRulesList;
-    vibMaster.checked = this.vibration.enabled;
-    vibBtn?.classList.toggle('active', this.vibration.enabled);
-    renderVibRules();
-
-    // Lightweight live-value updater (called from game loop, no DOM rebuild)
-    this._updateVibLiveUI = () => {
-      for (const rule of this.vibration.rules) {
-        // Update live value readout
-        const valEl = vibRulesList.querySelector(`.vib-live-val[data-rule-id="${rule.id}"]`);
-        if (valEl) {
-          const val = this.calibrationWizard?.isWizardLoopActive ? null : alertValue(this.analyzer, rule.metric);
-          valEl.textContent = val == null ? '—' : String(Math.round(val));
-          valEl.style.color = rule.tripped ? '#ffc28a' : 'var(--soft)';
-        }
-        // Update tripped highlight on row (lightweight class toggle)
-        const rowEl = vibRulesList.querySelector(`[data-rule-id="${rule.id}"]`);
-        if (rowEl && rowEl.classList.contains('vib-rule')) {
-          rowEl.classList.toggle('tripped', rule.tripped);
-        }
-      }
-    };
-
-    document.getElementById('vibTestBtn').addEventListener('click', () => {
-      this._triggerVibration('Test');
-    });
-
-    // Preset configurations
-    const addPresetRules = (rules) => {
-      // Clear existing rules
-      this.vibration.rules = [];
-      for (const r of rules) {
-        this.vibration.rules.push(stampCurrentMetricVersion({
-          id: this.vibration.nextId++,
-          metric: r.metric,
-          direction: r.direction,
-          threshold: r.threshold,
-          enabled: true,
-          cooldownTimer: 0,
-          tripped: false,
-        }, this.analyzer.resonanceSpanId));
-      }
-      // Enable master toggle
-      this.vibration.enabled = true;
-      vibMaster.checked = true;
-      vibBtn.classList.add('active');
-      persistVibrationPreferences();
-      renderVibRules();
-    };
-
-    document.getElementById('vibPresetFem').addEventListener('click', () => {
-      addPresetRules([
-        { metric: 'pitch', direction: 'below', threshold: 155 },
-        { metric: 'pitch', direction: 'above', threshold: 280 },
-        { metric: 'resonance', direction: 'below', threshold: 40 },
-      ]);
-    });
+    this.targets = new PracticeTargets(this, persistVibrationPreferences);
+    this._renderVibRules = () => this.targets.render();
+    this._updateVibLiveUI = () => this.targets.update();
 
     // ── DAF (Delayed Auditory Feedback) panel handlers ──
     dafBtn?.addEventListener('click', (e) => {
@@ -7095,14 +6844,6 @@ export class VoxBallGame {
 
     if (this.dafEnabled) dafBtn?.classList.add('active');
     // ── end DAF handlers ──
-
-    document.getElementById('vibPresetMasc').addEventListener('click', () => {
-      addPresetRules([
-        { metric: 'pitch', direction: 'above', threshold: 140 },
-        { metric: 'pitch', direction: 'below', threshold: 80 },
-        { metric: 'resonance', direction: 'above', threshold: 60 },
-      ]);
-    });
 
     recalibrateBtn?.addEventListener('click', async () => {
       if (calibrationIssue()) {
@@ -7827,36 +7568,10 @@ export class VoxBallGame {
   // ============================================================
   // VIBRATION ALERT ENGINE
   // ============================================================
-  // ===== §7 QUESTION 3, DECIDED: the haptic threshold lives on CONTROL =====
-  //
-  // "Absolute is cross-device consistent; control is what the user is training against." Both
-  // halves are true, and the tie is broken by what a haptic IS: an instruction to move, fired
-  // while the user is speaking and cannot look at a screen. Three reasons, in order of weight:
-  //
-  //   1. On absolute, the shipped defaults are unreachable for most speakers. `resonanceAbsolute`
-  //      puts a whole adult population inside about 22 points (P&B's two pooled means are 46.1
-  //      and 54.8), and one speaker's entire across-vowel excursion is 14.5 of them. A rule that
-  //      says "buzz below 30" would never fire for a great many people and would fire
-  //      permanently for the rest. A threshold that cannot be crossed is not a coaching signal.
-  //   2. D1's cross-surface argument is satisfied by the SPAN, not by the axis. D1 objects to
-  //      "resonance 50%" meaning VTL on the desktop and brightness on the watch — a different
-  //      QUANTITY per device. Control is the same quantity everywhere; what it needs to travel
-  //      is the same span everywhere, which is why the calibrated profile is persisted and
-  //      whitelisted for export alongside the rules that depend on it. A rule and the span it
-  //      was set against travel together or neither does.
-  //   3. Control is defined on frame one. Until the user calibrates it is the PUBLISHED
-  //      POPULATION SPAN, so a fresh install has working haptics with defensible ends rather
-  //      than an inert feature and a nag screen.
-  //
-  // The cost is stated rather than hidden: a control threshold means something different after
-  // a recalibration than before it. That is exactly what §3.5's machinery is for — the span has
-  // an id, a stored reading records which span it was taken on, and a rule set against one span
-  // is re-prompted rather than silently reinterpreted when the span moves.
-  //
-  // `resonanceAbsolute` remains what the perception model, the session summary and any
-  // cross-device or cross-session comparison read. Nothing here changes that.
+  // Targets follow the meter's personal scale. When a span changes,
+  // old resonance limits stay paused until explicitly confirmed.
   _ruleOnCurrentScale(rule) {
-    return ruleMayFire(rule) && !(rule.metric === 'resonance' && rule.spanId && rule.spanId !== this.analyzer.resonanceSpanId);
+    return onCurrentScale(rule, this.analyzer.resonanceSpanId) && !this._targetConflicts?.has(rule.metric);
   }
 
   checkVibrationAlerts(dt) {
@@ -7865,8 +7580,7 @@ export class VoxBallGame {
     // Decay flash alpha always (even when disabled, to fade out)
     vib.flashAlpha = Math.max(0, vib.flashAlpha - dt * 3);
 
-    if (vib.rules.length === 0) return;
-
+    if (this.targets && this.targets.lastSpanId !== this.analyzer.resonanceSpanId) this.targets.render();
     vib.globalCooldown = Math.max(0, vib.globalCooldown - dt);
 
     if (vib.shakeTimer > 0) {
@@ -7876,36 +7590,16 @@ export class VoxBallGame {
       }
     }
 
-    let needsRender = false;
     const now = performance.now();
-
     for (const rule of vib.rules) {
-      // §3.5: "no hardware threshold fires against a value from a different version." One
-      // question, one definition, asked here and on the watch overlay both (ruleMayFire). A
-      // resonance rule stored before the split carries no metric version, is read as v1, and
-      // CANNOT FIRE until the user has looked at the number on the new scale and confirmed it.
-      // Its threshold is preserved exactly as they typed it; nothing is rescaled or guessed.
       if (!vib.enabled || !this._ruleOnCurrentScale(rule)) {
-        if (rule.tripped) { rule.tripped = false; needsRender = true; }
+        resetAlert(rule);
         continue;
       }
 
-      rule.cooldownTimer = Math.max(0, rule.cooldownTimer - dt);
-
-      const currentVal = this.calibrationWizard?.isWizardLoopActive
+      const value = this.calibrationWizard?.isWizardLoopActive
         ? null : alertValue(this.analyzer, rule.metric, now);
-      let conditionMet = false;
-      if (currentVal != null) {
-        conditionMet = rule.direction === 'below'
-          ? currentVal < rule.threshold
-          : currentVal > rule.threshold;
-      }
-
-      const wasTripped = rule.tripped;
-      rule.tripped = conditionMet;
-      if (wasTripped !== conditionMet) needsRender = true;
-
-      if (conditionMet) {
+      if (sustainedAlert(rule, value, dt)) {
         const metricLabels = {
           pitch: 'Pitch', resonance: 'Resonance', energy: 'Energy',
           bounce: 'Pitch Var.', tempo: 'Tempo', vowel: 'Vowels', articulation: 'Articulation'
@@ -7914,8 +7608,8 @@ export class VoxBallGame {
 
         if (rule.cooldownTimer <= 0 && vib.globalCooldown <= 0) {
           this._triggerVibration(trippedLabel);
-          rule.cooldownTimer = 0.5;
-          vib.globalCooldown = 0.25;
+          rule.cooldownTimer = 1.5;
+          vib.globalCooldown = 0.75;
         }
       }
     }
@@ -7925,13 +7619,7 @@ export class VoxBallGame {
       vib._liveUpdateTimer = (vib._liveUpdateTimer || 0) + dt;
       if (vib._liveUpdateTimer > 0.1) {
         vib._liveUpdateTimer = 0;
-        const vibPanelEl = document.getElementById('vibPanel');
-        if (vibPanelEl && vibPanelEl.classList.contains('show')) {
-          this._updateVibLiveUI();
-        } else if (needsRender) {
-          // Even if panel closed, update tripped state for next open
-          this._updateVibLiveUI();
-        }
+        this._updateVibLiveUI();
       }
     }
   }
@@ -7939,8 +7627,9 @@ export class VoxBallGame {
   _triggerVibration(metricLabel) {
     const vib = this.vibration;
 
+    let vibrated = false;
     if (vib.hasHaptic) {
-      try { navigator.vibrate([40, 30, 40]); } catch (e) { }
+      try { vibrated = navigator.vibrate([40, 30, 40]); } catch (e) { }
     }
 
     // Screen shake (skip if reduced motion)
@@ -7954,6 +7643,7 @@ export class VoxBallGame {
     // On-canvas flash (always show — it's a brief opacity change, not motion)
     vib.flashAlpha = 1;
     vib.flashMetric = metricLabel || '';
+    return vibrated;
   }
 
   // ============================================================

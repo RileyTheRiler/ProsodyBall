@@ -62,6 +62,21 @@ readings contributed or they cover less than 12% of pitched frames. Use
 **Review last take** to look at an individual clip with the separate
 recording analyzer.
 
+## Set a practice target
+
+Open **Tools → Targets & alerts** during practice. Enter limits in Hz for
+pitch or percent of the current resonance scale. **Use recent voice** fills
+in the middle 80% of clear readings from the last ten seconds. Review those
+numbers, adjust them if you like and select **Add range**. You can also add
+one limit and switch it on when ready. There is no universal target.
+
+Brackets mark active limits on the meters. Alerts are optional. They use
+current measurements even when the numbers on the meters show an average.
+An excursion must last about 160 ms for a pitch or resonance alert. Gaps
+reset that timer. A phone may vibrate if the device and browser allow it.
+Conflicting limits pause alerts for that measurement. Check your resonance
+limits again after changing your calibrated range.
+
 ## Explore the live charts
 
 Select a meter to enlarge it. **Charts** opens the other views and the

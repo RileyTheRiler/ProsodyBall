@@ -1,7 +1,8 @@
 export const VIBRATION_STORAGE_KEY = 'vox:vibration:v1';
+export const MAX_VIBRATION_RULES = 20;
 
 export const VIBRATION_METRIC_SPECS = Object.freeze([
-  { value: 'pitch', label: 'Pitch (Hz)', unit: 'Hz', min: 50, max: 500, step: 5, defaultBelow: 150, defaultAbove: 250 },
+  { value: 'pitch', label: 'Pitch', unit: 'Hz', min: 50, max: 600, step: 5, defaultBelow: 150, defaultAbove: 250 },
   { value: 'resonance', label: 'Resonance', unit: '%', min: 0, max: 100, step: 5, defaultBelow: 30, defaultAbove: 70 },
   { value: 'energy', label: 'Energy', unit: '%', min: 0, max: 100, step: 5, defaultBelow: 10, defaultAbove: 80 },
   { value: 'bounce', label: 'Pitch Variation', unit: '%', min: 0, max: 100, step: 5, defaultBelow: 10, defaultAbove: 80 },
@@ -27,19 +28,23 @@ export function parseVibrationPreferences(raw) {
   }
 
   const rules = [];
-  for (const candidate of Array.isArray(value.rules) ? value.rules.slice(0, 20) : []) {
+  const ids = new Set();
+  for (const candidate of Array.isArray(value.rules) ? value.rules.slice(0, MAX_VIBRATION_RULES) : []) {
     if (!candidate || typeof candidate !== 'object') continue;
     const spec = METRIC_SPECS_BY_VALUE.get(candidate.metric);
     if (!spec) continue;
     const direction = candidate.direction === 'above' ? 'above' : 'below';
-    const numericThreshold = Number(candidate.threshold);
-    const fallbackThreshold = direction === 'above' ? spec.defaultAbove : spec.defaultBelow;
-    const threshold = Number.isFinite(numericThreshold)
-      ? Math.min(spec.max, Math.max(spec.min, numericThreshold))
-      : fallbackThreshold;
-    const id = Number.isSafeInteger(candidate.id) && candidate.id > 0
-      ? candidate.id
-      : rules.length + 1;
+    const rawThreshold = candidate.threshold;
+    const numericThreshold = typeof rawThreshold === 'string' && rawThreshold.trim() !== ''
+      ? Number(rawThreshold) : rawThreshold;
+    if (!Number.isFinite(numericThreshold)) continue;
+    const threshold = Math.min(spec.max, Math.max(spec.min, numericThreshold));
+    let id = candidate.id;
+    if (!Number.isSafeInteger(id) || id < 1 || id > 0x7fffffff || ids.has(id)) {
+      id = 1;
+      while (ids.has(id)) id++;
+    }
+    ids.add(id);
     // The metric version and the suspension flag round-trip verbatim. They are NOT defaulted
     // to "current" here: an unversioned stored rule predates the resonance metric split and
     // must stay unversioned so migrateResonanceRules can see it and suspend it

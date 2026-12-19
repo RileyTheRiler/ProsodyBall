@@ -324,13 +324,16 @@ async function checkMobileLayout(page, width, height) {
       rect: { top: rect.top, right: rect.right, bottom: rect.bottom, left: rect.left },
       closeRect: { top: closeRect.top, right: closeRect.right, bottom: closeRect.bottom, left: closeRect.left },
       clientHeight: panel.clientHeight,
+      overflow: panel.scrollWidth > panel.clientWidth + 1,
+      cramped: [...panel.querySelectorAll('button,select,input[type="number"]')].some(control =>
+        control.getClientRects().length && control.getBoundingClientRect().height < 43),
       scrollHeight: panel.scrollHeight,
       scrollTop: panel.scrollTop,
     };
   });
   assertRectInsideViewport('Alerts panel', alerts.rect, width, height);
   assertRectInsideViewport('Alerts close button', alerts.closeRect, width, height);
-  if (alerts.scrollHeight <= alerts.clientHeight || alerts.scrollTop <= 0) {
+  if (alerts.overflow || alerts.cramped || alerts.scrollHeight <= alerts.clientHeight || alerts.scrollTop <= 0) {
     throw new Error(`Alerts panel is not scrollable at ${width}x${height}: ${JSON.stringify(alerts)}`);
   }
   await page.click('#vibCloseBtn');
@@ -1053,17 +1056,64 @@ try {
   if (browserName === 'chrome') {
     await page.evaluate(() => localStorage.clear());
     await page.reload({ waitUntil: 'domcontentloaded' });
-    const savedAlerts = await page.evaluate(() => {
-      document.getElementById('vibPresetFem').click();
-      return localStorage.getItem('vox:vibration:v1');
+    await page.evaluate(() => {
+      const game = window.voxGame;
+      const el = id => document.getElementById(id);
+      const change = (input, value) => {
+        input.value = value;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+      };
+      el('welcomeOverlay').classList.add('hidden');
+      el('app').classList.add('playing');
+      el('vibToggle').hidden = false;
+      el('toolsBtn').click();
+      el('vibToggle').click();
+      if (document.activeElement !== el('vibCloseBtn')) throw new Error('Target focus was lost');
+      el('vibAddRule').click();
+      change(document.querySelector('.vib-metric'), 'resonance');
+      const threshold = document.querySelector('.vib-threshold');
+      change(threshold, '57');
+      change(threshold, '');
+      if (threshold.value !== '57' || !el('targetResonance').hidden) throw new Error('Invalid or disabled target applied');
+      document.querySelector('.vib-rule-toggle').click();
+      if (el('targetResonance').hidden) throw new Error('Missing target on matching scale');
+      const span = game.analyzer.resonanceSpanId;
+      game.analyzer.resonanceSpanId = 'other-span';
+      game.checkVibrationAlerts(1);
+      if (!el('targetResonance').hidden || document.querySelector('.vib-confirm-btn').hidden) {
+        throw new Error('Target was transferred to a different scale');
+      }
+      game.analyzer.resonanceSpanId = span;
+      game.checkVibrationAlerts(1);
+      const now = performance.now() / 1000;
+      game._avgBuffers.pitch = Array.from({ length: 101 }, (_, i) => ({ t: now - 2 + i / 60, v: 100 + i }));
+      el('vibRecent').click();
+      if (el('vibLow').value !== '110' || el('vibHigh').value !== '190') throw new Error('Recent pitch sample failed');
+      el('vibHigh').value = '80';
+      el('vibAddRange').click();
+      if (game.vibration.rules.length !== 1 || !el('vibStatus').textContent) throw new Error('Reversed limits accepted');
+      el('vibHigh').value = '250';
+      el('vibAddRange').click();
+      el('vibRecent').click();
+      el('vibAddRange').click();
+      const stored = JSON.parse(localStorage.getItem('vox:vibration:v1'));
+      if (stored.enabled || stored.rules.length !== 3 || stored.rules[0].threshold !== 57 ||
+        el('targetPitch').hidden || !el('targetPitchText').textContent.includes('110–250 Hz')) {
+        throw new Error('Target creation changed existing limits, enabled vibration or lost the meter band');
+      }
+      el('vibMasterToggle').click();
+      el('vibLow').focus();
     });
-    if (!savedAlerts) throw new Error('vibration preset was not persisted');
+    await page.keyboard.press('Escape');
+    if (!await page.evaluate(() => document.activeElement.id === 'toolsBtn' &&
+      !document.getElementById('vibPanel').classList.contains('show'))) throw new Error('Cannot leave target editor by keyboard');
     await page.reload({ waitUntil: 'domcontentloaded' });
     const restoredAlerts = await page.evaluate(() => ({
       enabled: window.voxGame.vibration.enabled,
       rules: window.voxGame.vibration.rules.length,
+      targets: !document.getElementById('targetPitch').hidden && !document.getElementById('targetResonance').hidden,
     }));
-    if (!restoredAlerts.enabled || restoredAlerts.rules !== 3) {
+    if (!restoredAlerts.enabled || restoredAlerts.rules !== 3 || !restoredAlerts.targets) {
       throw new Error(`vibration rules did not restore: ${JSON.stringify(restoredAlerts)}`);
     }
 
