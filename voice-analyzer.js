@@ -141,6 +141,18 @@ const ATTACK_RISE_WINDOW_SECS = 0.06;    // Capture peak energy-rise within 60ms
 const ATTACK_IMPULSE_DECAY = 0.90;       // Per-frame decay of the vocal-attack impulse
 const ATTACK_RISE_LEARN_RATE = 0.02;     // EMA rate for the adaptive rise-rate ceiling
 const ATTACK_ABRUPT_BLEND = 0.30;        // Blend weight for onset-abruptness vs amplitude-rise hardness
+
+// The start and end of a session have no resonance reading. Zero is a
+// legitimate position on the meter. Keep the diagnostic fields typed too.
+const INITIAL_METRICS = Object.freeze({
+  bounce: 0, vowel: 0, articulation: 0,
+  pitch: 0, pitchEffort: 0,
+  energy: 0, resonance: null,
+  attack: 0, weight: 0,
+  snrDb: 20, snrTier: 'green', snrConfidence: 1, speechLikelihood: 1,
+  resSteadiness: 1, resMethod: 'harmonic',
+});
+
 // ============================================================
 // VOICE ANALYZER
 // ============================================================
@@ -520,18 +532,7 @@ export class VoiceAnalyzer {
     // SNR over the same 300-3500 Hz band the calibrated path does. 0 = not yet learned.
     this.voiceBandNoisePow = 0;
 
-    this.metrics = {
-      bounce: 0, vowel: 0,
-      articulation: 0,
-      pitch: 0, pitchEffort: 0,
-      energy: 0, resonance: 0,
-      attack: 0, weight: 0,
-      // Noise-trust surfaced to renderers/haptics (read-only, see docs/DSP_CONTRACT.md)
-      snrDb: 20, snrTier: 'green', snrConfidence: 1,
-      // Resonance diagnostics: steady-state weight applied this frame + active estimator
-      // (resolves 'auto'). Read-only; surfaced for the eval harness / UI debugging.
-      resSteadiness: 1, resMethod: 'harmonic'
-    };
+    this.metrics = { ...INITIAL_METRICS };
     this.frameConfidence = 0; // overall frame confidence for game-level gating
 
     // Optional speech-only gate (see speech-gate.js). Off by default: it is a
@@ -726,13 +727,26 @@ export class VoiceAnalyzer {
     this.analyserFormant = null;
     this.analyserHF = null;
     this.source = null;
+    // Release the last captured waveform and derived sample buffers. A
+    // recording, if requested, owns its own audio. Never mutate a buffer
+    // that might instead be a view into a file or a replay fixture.
+    this.timeDomainData = this.frequencyData = this.formantFreqData = this.hfFrequencyData = null;
+    this._rawSpectrumMag = this._roomFft = this._cppWorkspace = null;
+    this._rawSpectrumFrame = -1;
+    this._buffers = {};
+    this.lpc = new LpcEstimator();
+    this._pitchWorkspace = {};
+    this._resonanceVoicingWorkspace = {};
+    this.inputRms = this.frameConfidence = 0;
+    this.pitchBeforeSpeechGate = this.confidenceBeforeSpeechGate = 0;
+    this.speechGate.reset();
+    this.isSpeechFrame = !this.speechGateEnabled;
+    this.speechLikelihood = this.speechGateEnabled ? 0 : 1;
     this.pitchHistory = [];
     this.energyHistory = [];
     this.energyBaselineWindow = [];
     this.energyPercentiles = { p50: 0.002, p75: 0.004, p90: 0.008 };
     this.smoothPitchHz = 160;
-    this._roomFft = null;
-    this._pitchWorkspace = {};
     this.pitchConfidence = 0;
     this.lastPitch = this.lastVoicedHz = 0;
 
@@ -879,8 +893,8 @@ export class VoiceAnalyzer {
     this.pitchProfile = { samples: [], min: 80, max: 380, isLearned: false, voicedTime: 0, learningDuration: 5.0 };
     this.tiltProfile = { samples: [], min: -34, max: -4, isLearned: false, voicedTime: 0, learningDuration: 5.0 };
     this.resonanceProfile = { samples: [], f1Min: 300, f1Max: 900, f2Min: 1000, f2Max: 2400, dispMin: 1029, dispMax: 1250, isLearned: false, voicedTime: 0, learningDuration: 6.0 };
-    for (const k in this.metrics) this.metrics[k] = 0;
-    this.metrics.resonance = null;
+    Object.assign(this.metrics, INITIAL_METRICS);
+    this.metrics.speechLikelihood = this.speechLikelihood;
     this.wasLastFrameReliable = false;
     this.noiseSpectralProfile = null;
     if (this._profileBeforeFile) {
