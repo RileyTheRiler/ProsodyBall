@@ -458,6 +458,33 @@ test('calibration treats a vowel SET as separate productions, not one utterance'
   // Every candidate must have been scored on the same amount of audio.
   const counts = new Set(chosen.scored.map((s) => s.n));
   assert.equal(counts.size, 1, `candidates scored on different frame counts: ${[...counts].join(',')}`);
+
+  // The interactive version yields to audio delivery and UI events, but
+  // the underlying frame decisions must match the synchronous benchmark.
+  const other = await newAnalyzer('lpc');
+  const liveBuffer = other.timeDomainData;
+  let last = 0;
+  const result = await other.calibrateVowelsInSteps(segments, async fraction => {
+    assert.equal(other.timeDomainData, liveBuffer);
+    assert.ok(fraction > last && fraction <= 1);
+    last = fraction;
+    liveBuffer.fill(.5);
+    return true;
+  });
+  assert.equal(last, 1);
+  assert.deepEqual(result.ceiling, chosen);
+  assert.ok(result.evidence.size === segments.length);
+  const vowels = ['i', 'ɑ', 'u'];
+  const expectedExcursion = a.measureVowelSetExcursion(segments);
+  const expectedPatterns = a.measureVowelSetPatterns(segments, vowels);
+  other.lpc.measure = () => { throw new Error('Replayed an accepted window twice'); };
+  assert.deepEqual(other.measureVowelSetExcursion(segments, result), expectedExcursion);
+  assert.deepEqual(other.measureVowelSetPatterns(segments, vowels, result), expectedPatterns);
+
+  const cancelled = await newAnalyzer('lpc');
+  const original = cancelled.lpcCeilingHz;
+  assert.equal(await cancelled.calibrateVowelsInSteps(segments, async () => false), null);
+  assert.equal(cancelled.lpcCeilingHz, original);
 });
 
 test('PHASE 4: one LPC solve per frame at every ceiling, and v1 rides the canonical one', async () => {

@@ -444,6 +444,35 @@ async function checkSessionTransitions(browser) {
       { timeout: 8000 });
     await click('calSkipBtn');
     await running();
+    // Cancel *after* a second room measurement has already changed the
+    // floor. The warning screen must not commit the voice as room sound.
+    const before = await p.evaluate(() => {
+      window.testGain.gain.value = .16;
+      return window.voxGame.analyzer.pitchRoomFloor;
+    });
+    await click('settingsBtn');
+    await click('recalibrateBtn');
+    await p.waitForSelector('#calibrationOverlay.show');
+    await click('calNextBtn');
+    await p.waitForFunction(() => window.voxGame.analyzer.isCalibrated &&
+      window.voxGame.analyzer.pitchRoomFloor > .06 &&
+      document.getElementById('calSkipBtn').style.display !== 'none', { timeout: 9000 });
+    await p.evaluate(() => { window.testGain.gain.value = 0; });
+    await p.keyboard.press('Escape');
+    await p.waitForFunction(prior => {
+      const g = window.voxGame;
+      return !g.calibrationWizard.isWizardLoopActive && g.analyzer.isCalibrated &&
+        g.analyzer.pitchRoomFloor === prior && document.activeElement.id === 'settingsBtn';
+    }, { timeout: 4000 }, before);
+    // Readiness screens are untimed. Cancel before the first vowel.
+    await click('settingsBtn');
+    await click('guidedResonanceBtn');
+    await p.waitForSelector('#calibrationOverlay.show');
+    await click('calNextBtn');
+    await p.waitForFunction(() => document.getElementById('calNextBtn').textContent === 'Start vowel');
+    await click('calCloseBtn');
+    await p.waitForFunction(() => document.activeElement.id === 'settingsBtn' &&
+      !window.voxGame.calibrationWizard.isWizardLoopActive);
     // Exercise both a camera in use and permission arriving after leaving.
     // Never request real camera access, even in a headed smoke test.
     await p.evaluate(() => {

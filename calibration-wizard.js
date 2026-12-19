@@ -5,11 +5,11 @@ import { AnalysisClock, ANALYSIS_STEP_SEC } from './analysis-clock.js';
 // formants across the vowel space, and a boundary run through a continuity tracker is a
 // measurement of the boundary (see VoiceAnalyzer.calibrateLpcCeiling).
 export const VOWEL_SET_PROMPTS = Object.freeze([
-  { vowel: 'ə', say: '"uh"', hint: 'relaxed, like the middle of "sofa"' },
-  { vowel: 'i', say: '"eee"', hint: 'as in "see"' },
-  { vowel: 'u', say: '"ooo"', hint: 'as in "who"' },
-  { vowel: 'æ', say: '"aaa"', hint: 'as in "cat"' },
-  { vowel: 'ɑ', say: '"ahh"', hint: 'as in "father"' },
+  { vowel: 'ə', say: 'uh', hint: 'the last sound in “sofa”' },
+  { vowel: 'i', say: 'ee', hint: 'the vowel in “see”' },
+  { vowel: 'u', say: 'oo', hint: 'the vowel in “who”' },
+  { vowel: 'æ', say: 'a', hint: 'the vowel in “cat”' },
+  { vowel: 'ɑ', say: 'ah', hint: 'the first vowel in “father”' },
 ]);
 
 // The standard phrase: the Rainbow Passage's opening sentence, which is already the fixture
@@ -18,9 +18,10 @@ export const CALIBRATION_PHRASE =
   'When the sunlight strikes raindrops in the air, they act like a prism and form a rainbow.';
 
 export const VOWEL_HOLD_SECS = 2.0;
-export const PHRASE_SECS = 6.0;
+export const PHRASE_SECS = 16;
 // Below this a production has not produced enough evidence to be worth scoring a ceiling on.
 export const VOWEL_MIN_WINDOWS = 12;
+const MIN_POSTURE_READINGS = 8;
 // How many times the quick room check listens again after hearing someone talk.
 // What a hold step needs to know: is a voice being heard right now, and how loud is the input?
 // `metrics.energy` answers neither. It is normalized against the speaker's own recent loudness, so
@@ -33,7 +34,9 @@ export const VOWEL_MIN_WINDOWS = 12;
 export const HEARD_MIN_PITCH_CONFIDENCE = 0.5;
 export function voiceHeard(analyzer) {
   const rms = analyzer?.inputRms;
-  return analyzer?.lastPitch > 0
+  return !analyzer?.inputClipped && !analyzer?.feedbackPaused && analyzer?.isSpeechFrame !== false
+    && (!analyzer?.audioCtx?.state || analyzer.audioCtx.state === 'running')
+    && analyzer?.lastPitch > 0
     && analyzer.pitchConfidence >= HEARD_MIN_PITCH_CONFIDENCE
     && Number.isFinite(rms) && rms > (analyzer.noiseFloor || 0);
 }
@@ -54,18 +57,15 @@ export const ROOM_CHECK_MAX_RETRIES = 2;
 export const POSTURE_PROMPTS = Object.freeze([
   {
     key: 'habitual',
-    instruction: (w) => ['Read this ', w._strong('the way you normally talk'),
-      ' — no effort, no target: ', w._strong(CALIBRATION_PHRASE)],
+    instruction: 'Read this in your usual speaking voice.',
   },
   {
     key: 'brighter',
-    instruction: (w) => ['Now read it again, ', w._strong('comfortably brighter and more forward'),
-      ' — as bright as you can hold without straining: ', w._strong(CALIBRATION_PHRASE)],
+    instruction: 'Try a slightly brighter sound. Keep your pitch and volume comfortable.',
   },
   {
     key: 'darker',
-    instruction: (w) => ['And once more, ', w._strong('comfortably darker and more open'),
-      ' — like a relaxed yawn, again without pushing: ', w._strong(CALIBRATION_PHRASE)],
+    instruction: 'Try a slightly darker sound. Keep your pitch and volume comfortable.',
   },
 ]);
 
@@ -78,13 +78,18 @@ export class CalibrationWizard {
     this.nextBtn = document.getElementById(nextBtnId);
     this.skipBtn = document.getElementById(skipBtnId);
     this.visualEl = document.getElementById(visualId);
+    this.statusEl = document.getElementById('calStatus');
+    this.closeBtn = document.getElementById('calCloseBtn');
+    this.closeBtn?.addEventListener('click', () => this.cancel());
     this.dialog = this.overlay?.querySelector?.('[role="dialog"]') || this.overlay;
     this.focusManager = focusManager;
     this.isWizardLoopActive = false;
     this._analysisClock = new AnalysisClock();
   }
 
-  _show() {
+  _show(guided = false) {
+    if (this.closeBtn) this.closeBtn.hidden = !guided;
+    this._status('');
     this.overlay?.classList.add('show');
     this.focusManager?.activate(this.dialog, {
       initialFocus: this.nextBtn,
@@ -95,6 +100,10 @@ export class CalibrationWizard {
     this.overlay?.classList.remove('show');
     this.focusManager?.deactivate(this.dialog);
     this.isWizardLoopActive = false;
+  }
+
+  _status(message) {
+    if (this.statusEl && this.statusEl.textContent !== message) this.statusEl.textContent = message;
   }
 
   // Drive the analyzer at its fixed 60 Hz operating point (see analysis-clock.js). These loops
@@ -116,8 +125,8 @@ export class CalibrationWizard {
     if (this.visualEl) this.visualEl.innerHTML = '';
   }
 
-  _strong(text) {
-    return Object.assign(document.createElement('strong'), { textContent: text });
+  _strong(text, className = '') {
+    return Object.assign(document.createElement('strong'), { textContent: text, className });
   }
 
   // ===== PHASE 4: GUIDED VOWEL-SET CALIBRATION =====
@@ -163,12 +172,12 @@ export class CalibrationWizard {
     let committed = false;
     try {
       this.isWizardLoopActive = true;
-      this._show();
+      this._show(true);
       this._clearVisual();
       this._setStep(
-        '🎚 Resonance Setup',
-        'Two parts, about a minute. First five short vowels so I can tune the analysis to your '
-        + 'voice, then one sentence read three ways so the ring matches your own range. Ready?',
+        'Find your resonance range',
+        'Try five vowels and read one sentence three ways. Start each sound when you’re ready. '
+        + 'Use a comfortable voice and stop if anything feels strained. You can keep practicing without this setup.',
         0,
       );
       this._showBtn(this.nextBtn, 'Start');
@@ -180,9 +189,9 @@ export class CalibrationWizard {
       const segmentVowels = [];   // which prompt each kept segment answered
       for (let i = 0; i < VOWEL_SET_PROMPTS.length; i++) {
         const v = VOWEL_SET_PROMPTS[i];
-        const seg = await this._captureAudioSegment(analyzer, {
+        const seg = await this._guidedStep(analyzer, {
           title: `Vowels · ${i + 1} of ${VOWEL_SET_PROMPTS.length}`,
-          instruction: ['Hold ', this._strong(v.say), ' — ', v.hint, ' — steadily, at your normal voice…'],
+          instruction: [this._strong(v.say, 'cal-vowel'), 'Hold ', v.hint, ' for about two seconds.'],
           progressBase: 4 + i * 7,
           progressSpan: 7,
           holdSecs: VOWEL_HOLD_SECS,
@@ -194,15 +203,30 @@ export class CalibrationWizard {
         if (seg.length >= VOWEL_MIN_WINDOWS) { segments.push(seg); segmentVowels.push(v.vowel); }
       }
       if (segments.length < 3) {
-        return this._calibrationFailed('I couldn\u2019t hear enough of those vowels',
-          'Find a quieter spot and try again from Settings whenever you like.',
+        return await this._calibrationFailed('Too few clear vowels',
+          'The previous range is unchanged. Try again in a quiet spot with the mic nearby.',
           { outcome: 'incomplete', reason: 'insufficient-vowels', vowels: segments.length });
       }
 
-      this._setStep('Tuning to your voice…', 'One moment.', 40);
+      this._setStep('Checking the vowels', 'Choosing a frequency range for analysis…', 40);
       this._clearVisual();
+      this._status('');
+      this._hideBtn(this.nextBtn);
+      this._hideBtn(this.skipBtn);
+      // Give the browser time to paint the analysis message before the
+      // ceiling sweep and check for cancellation before touching a profile.
+      await new Promise(resolve => setTimeout(resolve, 40));
+      if (!this.isWizardLoopActive) return { outcome: 'cancelled', reason: 'closed' };
       // Not real time: this is the multi-solve §3.4 forbids per frame and permits here.
-      const ceiling = analyzer.calibrateLpcCeiling(segments);
+      const sweep = analyzer.calibrateVowelsInSteps
+        ? await analyzer.calibrateVowelsInSteps(segments, async ratio => {
+          if (this.progressEl) this.progressEl.style.width = (40 + 2 * ratio) + '%';
+          await this._tick(0);
+          return this.isWizardLoopActive && analyzer.isActive;
+        })
+        : { ceiling: analyzer.calibrateLpcCeiling(segments) };
+      if (!sweep || !this.isWizardLoopActive) return { outcome: 'cancelled', reason: 'closed' };
+      const { ceiling, evidence } = sweep;
       // Re-read the same holds at the chosen ceiling to learn how far this speaker's vowels
       // move the axis. The span needs that number or it rails on ordinary speech.
       //
@@ -213,7 +237,7 @@ export class CalibrationWizard {
       let vowelExcursionResult = null;
       try {
         if (typeof analyzer.measureVowelSetExcursion === 'function') {
-          vowelExcursionResult = analyzer.measureVowelSetExcursion(segments);
+          vowelExcursionResult = analyzer.measureVowelSetExcursion(segments, { evidence });
         }
       } catch {
         vowelExcursionResult = null;
@@ -225,22 +249,27 @@ export class CalibrationWizard {
       let vowelPatterns = null;
       try {
         if (typeof analyzer.measureVowelSetPatterns === 'function') {
-          vowelPatterns = analyzer.measureVowelSetPatterns(segments, segmentVowels);
+          vowelPatterns = analyzer.measureVowelSetPatterns(segments, segmentVowels, { evidence });
         }
       } catch {
         vowelPatterns = null;
       }
+      // Release the raw vowel samples now, even if the user pauses for a
+      // long time to read or prepare the next prompt.
+      evidence?.clear();
+      segments.length = 0;
 
       // ---- Part 2: three postures on the standard phrase -> the personal span --------------
       const postures = { habitual: [], brighter: [], darker: [] };
       for (let i = 0; i < POSTURE_PROMPTS.length; i++) {
         const posture = POSTURE_PROMPTS[i];
-        const readings = await this._capturePostureReadings(analyzer, {
+        const readings = await this._guidedStep(analyzer, {
           title: `Your range · ${i + 1} of ${POSTURE_PROMPTS.length}`,
-          instruction: posture.instruction(this),
+          instruction: [posture.instruction, this._strong(CALIBRATION_PHRASE, 'cal-phrase')],
           progressBase: 42 + i * 18,
           progressSpan: 18,
           holdSecs: PHRASE_SECS,
+          phrase: true,
         });
         if (!this.isWizardLoopActive) { this._hide(); return { outcome: 'cancelled', reason: 'closed' }; }
         postures[posture.key] = readings;
@@ -262,30 +291,27 @@ export class CalibrationWizard {
           : null,
       });
       this._clearVisual();
+      this._status('');
       this._hideBtn(this.skipBtn);
       if (!applied.ok) {
-        return this._calibrationFailed('Couldn\u2019t map your range',
+        return await this._calibrationFailed('Couldn’t map your range',
           applied.reason === 'insufficient-samples'
-            ? 'I didn\u2019t get a clear reading on every pass — a quieter room usually fixes it.'
-            : 'Something looked off in the readings — please try again from Settings.',
+            ? 'Too little clear vowel sound. Keep your current range and try again in a quieter room.'
+            : 'Your previous range is unchanged. You can retry from Settings.',
           { outcome: 'incomplete', reason: applied.reason, counts: applied.counts });
       }
 
       if (typeof onProfile === 'function') onProfile(applied.profile);
       committed = true;
 
-      const widthPts = Math.round((applied.span.max - applied.span.min) * 100);
+      if (this.closeBtn) this.closeBtn.hidden = true;
       this._setStep(
-        '🎉 Resonance calibrated!',
+        'Your range is ready',
         applied.span.spreadFloored
-          // Said plainly rather than dressed up. A floored span means the two postures barely
-          // differed, so the ring is normalised against the minimum defensible range and the
-          // honest advice is to try again with more contrast.
-          ? `Your two postures came out close together, so the ring is using a ${widthPts}-point `
-            + 'range for now. Re-run this any time — pushing the bright and dark passes further '
-            + 'apart will make the ring more responsive.'
-          : `The ring now spans your own range (${widthPts} points wide) — your darkest at the `
-            + 'left, your brightest at the right.',
+          ? 'The readings were close together. The meter uses a wider range to leave room for different vowels. There’s no need to force a bigger change.'
+          : applied.span.postureOrderSwapped
+            ? 'The spacing readings came out in the opposite order from the prompts. The meter follows measured spacing. Listen back to decide what you like.'
+            : 'The resonance meter now uses your personal range. Higher values mean wider estimated formant spacing. Any position is fine.',
         100,
       );
       this._showBtn(this.nextBtn, 'Done');
@@ -310,6 +336,7 @@ export class CalibrationWizard {
 
   async _calibrationFailed(title, body, result) {
     this._clearVisual();
+    this._status('');
     this._setStep(title, body, 100);
     this._hideBtn(this.skipBtn);
     this._showBtn(this.nextBtn, 'Done');
@@ -318,65 +345,144 @@ export class CalibrationWizard {
     return result;
   }
 
-  // Capture the RAW analysis windows of one production, as one segment. The analyzer is driven
-  // exactly as every other step here drives it, so the windows are the same ones the live path
-  // saw; they are copied because `timeDomainData` is a reused buffer.
-  async _captureAudioSegment(analyzer, { title, instruction, progressBase, progressSpan, holdSecs }) {
+  // The timer starts after the user sees the prompt and chooses to begin.
+  // A retry always gets a new array, and a cancelled step never applies it.
+  async _guidedStep(analyzer, opts) {
+    const { title, instruction, progressBase, phrase } = opts;
+    this._clearVisual();
+    this._setStep(title, instruction, progressBase);
+    let retry = false;
+    while (this.isWizardLoopActive) {
+      this._status(retry
+        ? (phrase ? 'Too little clear vowel sound. Try reading more slowly in a quiet space.'
+          : 'Too little clear voice. Try again at your usual volume or skip this vowel.')
+        : (phrase ? 'Press Finish reading at the end of the sentence.' : 'Start when you’re ready.'));
+      this._showBtn(this.nextBtn, retry ? 'Try again' : phrase ? 'Start reading' : 'Start vowel');
+      const canSkip = retry && !phrase;
+      this._showBtn(this.skipBtn, canSkip ? 'Skip vowel' : 'Cancel');
+      const choice = await this._waitForClick();
+      if (!this.isWizardLoopActive) break;
+      if (choice === 'skip') {
+        if (!canSkip) this.cancel();
+        return [];
+      }
+      const result = phrase
+        ? await this._capturePostureReadings(analyzer, opts)
+        : await this._captureAudioSegment(analyzer, opts);
+      if (!this.isWizardLoopActive) break;
+      if (result.length >= (phrase ? MIN_POSTURE_READINGS : VOWEL_MIN_WINDOWS)) return result;
+      retry = true;
+      this._clearVisual();
+      if (this.progressEl) this.progressEl.style.width = progressBase + '%';
+    }
+    return [];
+  }
+
+  async _captureAudioSegment(analyzer, opts) {
     const windows = [];
-    await this._runHold(analyzer, { title, instruction, progressBase, progressSpan, holdSecs }, () => {
+    await this._runHold(analyzer, opts, () => {
       const td = analyzer.timeDomainData;
-      if (td && td.length) windows.push(Float32Array.from(td));
+      // timeDomainData is reused by the capture pipeline.
+      if (td?.length) windows.push(Float32Array.from(td));
+      return windows.length;
     });
     return windows;
   }
 
-  // Collect the live ABSOLUTE readings of one posture. Suppressed frames contribute nothing —
-  // they are not readings, and pushing a 0 for one would drag a posture's median toward the
-  // dark end every time the room got noisy.
   async _capturePostureReadings(analyzer, opts) {
     const readings = [];
     analyzer.resetResonanceEvidence?.();
     await this._runHold(analyzer, opts, () => {
-      if (analyzer.resonancePresent && !analyzer.resonanceHeld && analyzer.resonanceAbsolute != null) {
+      if (analyzer.resonancePresent && !analyzer.resonanceHeld && Number.isFinite(analyzer.resonanceAbsolute)) {
         readings.push(analyzer.resonanceAbsolute);
       }
+      return readings.length;
     });
     return readings;
   }
 
-  // The shared drive loop. One definition, so the two capture kinds cannot drift apart in how
-  // they clock the analyzer — which is the frame-rate fidelity defect DSP_CONTRACT documents.
-  async _runHold(analyzer, { title, instruction, progressBase, progressSpan, holdSecs }, onFrame) {
+  _levelBar(label = 'Mic level') {
+    this._clearVisual();
+    this.visualEl?.appendChild(Object.assign(document.createElement('span'), { textContent: label }));
+    const track = document.createElement('div');
+    track.className = 'cal-vu-track';
+    const fill = document.createElement('div');
+    fill.className = 'cal-vu-fill';
+    track.appendChild(fill);
+    this.visualEl?.appendChild(track);
+    return fill;
+  }
+
+  _time() { return performance.now(); }
+  _tick(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
+
+  async _runHold(analyzer, { progressBase, progressSpan, holdSecs, phrase }, onFrame) {
     this._hideBtn(this.nextBtn);
     this._hideBtn(this.skipBtn);
-    this._setStep(title, instruction, progressBase);
-    this._clearVisual();
-    const vuTrack = document.createElement('div');
-    vuTrack.className = 'cal-vu-track';
-    const vuFill = document.createElement('div');
-    vuFill.className = 'cal-vu-fill';
-    vuTrack.appendChild(vuFill);
-    if (this.visualEl) this.visualEl.appendChild(vuTrack);
-
-    const start = performance.now();
-    // Never reuse a previous prompt or count a stalled capture more than once.
+    const level = this._levelBar();
+    let finished = false;
+    const finish = () => { finished = true; };
+    if (phrase) {
+      this._showBtn(this.nextBtn, 'Finish reading');
+      this.nextBtn?.addEventListener('click', finish);
+    } else {
+      this.dialog?.focus?.({ preventScroll: true });
+    }
+    const start = this._time();
+    const sampleRate = analyzer.audioCtx?.sampleRate;
+    const initialTime = analyzer.audioCtx?.currentTime;
+    const windowSeconds = sampleRate > 0 ? (analyzer.timeDomainData?.length || 0) / sampleRate : 0;
+    let last = start, elapsedVoice = 0, readings = 0, began = null, lastHeard = start;
     let lastSample = analyzer.captureStats?.endSample;
-    let last = start;
     this._analysisClock.reset();
-    while ((performance.now() - start) / 1000 < holdSecs && this.isWizardLoopActive) {
-      if (!this.overlay?.classList.contains('show')) { this.isWizardLoopActive = false; break; }
-      const now = performance.now();
-      const dt = (now - last) / 1000;
-      last = now;
-      this._stepAnalyzer(analyzer, dt);
-      if (vuFill) vuFill.style.width = `${inputLevel(analyzer) * 100}%`;
-      const sample = analyzer.captureStats?.endSample;
-      const fresh = !analyzer.capture || (sample != null && sample !== lastSample);
-      if (fresh && !analyzer.inputClipped) onFrame();
-      lastSample = sample;
-      const elapsed = (now - start) / 1000;
-      if (this.progressEl) this.progressEl.style.width = `${progressBase + (elapsed / holdSecs) * progressSpan}%`;
-      await new Promise((r) => setTimeout(r, 60));
+    try {
+      while (!finished && this.isWizardLoopActive) {
+        if (!this.overlay?.classList.contains('show') || !analyzer.isActive) { this.cancel(); break; }
+        const now = this._time();
+        const dt = (now - last) / 1000;
+        last = now;
+        this._stepAnalyzer(analyzer, dt);
+        const sample = analyzer.captureStats?.endSample;
+        const fresh = !analyzer.capture || (sample != null && sample !== lastSample);
+        lastSample = sample;
+        // Reject overlapping windows with audio from before the button
+        // press, including queued worklet messages when the main thread stalls.
+        const audioTime = analyzer.capture ? sample / sampleRate : analyzer.audioCtx?.currentTime;
+        const inside = initialTime == null || audioTime - initialTime >= windowSeconds;
+        const heard = inside && fresh && voiceHeard(analyzer);
+        if (heard) {
+          began ??= now;
+          lastHeard = now;
+          elapsedVoice += Math.min(dt, .09);
+          readings = onFrame();
+        }
+        const readingTime = began == null ? 0 : (now - began) / 1000;
+        const progress = Math.min(1, (phrase ? readingTime : elapsedVoice) / holdSecs);
+        if (this.progressEl) this.progressEl.style.width = (progressBase + progress * progressSpan) + '%';
+        level.style.width = (fresh ? inputLevel(analyzer) * 100 : 0) + '%';
+        if (analyzer.inputClipped) {
+          this._status('Input overloaded. Move a little farther from the mic.');
+        } else if (analyzer.audioCtx?.state && analyzer.audioCtx.state !== 'running') {
+          this._status('Audio paused. Close setup and resume the microphone.');
+        } else if (began == null || now - lastHeard > 1500) {
+          this._status('Listening for your voice…');
+        } else if (phrase) {
+          this._status(readings >= MIN_POSTURE_READINGS ? 'Reading detected. Finish when you’re ready.' : 'Listening for clear vowel sounds…');
+        } else {
+          this._status('Voice detected. Hold the vowel comfortably.');
+        }
+        // Keep the initial wait separate from the reading or vowel.
+        // A natural release after a usable hold need not be extended.
+        if (began == null && now - start >= 8000) break;
+        if (phrase ? readingTime >= holdSecs :
+          elapsedVoice >= holdSecs || readingTime >= holdSecs + 4 ||
+          (readings >= VOWEL_MIN_WINDOWS && now - lastHeard >= 600)) break;
+        if ((now - start) / 1000 >= holdSecs + 14) break;
+        await this._tick(60);
+      }
+    } finally {
+      this.nextBtn?.removeEventListener('click', finish);
+      this._clearVisual();
     }
   }
 
@@ -508,6 +614,7 @@ export class CalibrationWizard {
 
   _setStep(title, desc, progress) {
     if (this.titleEl) this.titleEl.textContent = title;
+    if (this.dialog) this.dialog.scrollTop = 0;
     if (this.descEl) {
       this.descEl.textContent = '';
       if (typeof desc === 'object' && desc !== null && (desc.nodeType !== undefined || Array.isArray(desc))) {
@@ -528,6 +635,7 @@ export class CalibrationWizard {
     if (!btn) return;
     btn.textContent = text;
     btn.style.display = 'inline-block';
+    if (btn === this.nextBtn) btn.focus?.({ preventScroll: true });
   }
 
   _hideBtn(btn) {
@@ -567,13 +675,7 @@ export class CalibrationWizard {
       ? 'Stay quiet for a moment while we listen to your room…'
       : 'Quiet again for a moment — just the room this time…', 10);
 
-    this._clearVisual();
-    const vuTrack = document.createElement('div');
-    vuTrack.className = 'cal-vu-track';
-    const vuFill = document.createElement('div');
-    vuFill.className = 'cal-vu-fill';
-    vuTrack.appendChild(vuFill);
-    if (this.visualEl) this.visualEl.appendChild(vuTrack);
+    const vuFill = this._levelBar();
 
     analyzer.waitingForRoomCheck = false;
     analyzer.roomCheckStart = analyzer.audioCtx?.currentTime;
@@ -615,11 +717,11 @@ export class CalibrationWizard {
       this.isWizardLoopActive = true;
       this._show();
     this._setStep(
-      '🎙 Calibrate Your Mic?',
-      'A quick 5-second setup to tune voice tracking to your mic and room. You can also skip and jump right in.',
+      'Check your microphone',
+      'First, stay quiet for a moment so we can measure the room. Then try a steady “ah”. You can also skip and start practicing.',
       0
     );
-    this._showBtn(this.nextBtn, 'Calibrate');
+    this._showBtn(this.nextBtn, 'Check room');
     this._showBtn(this.skipBtn, 'Skip');
 
     const welcomeChoice = await this._waitForClick();
@@ -639,10 +741,10 @@ export class CalibrationWizard {
       if (!calibrated) {
         this._setStep(
           'Room check incomplete',
-          'We couldn\'t fully calibrate — it\'s okay, you can still play! Voice tracking may be less accurate.',
+          'There was too little audio to measure the room. Check the microphone in Settings or continue with the current levels.',
           40
         );
-        this._showBtn(this.nextBtn, 'Continue Anyway');
+        this._showBtn(this.nextBtn, 'Continue');
         this._showBtn(this.skipBtn, 'Cancel');
         // Never block indefinitely here: auto-continue after a short grace period
         // so the session does not appear frozen when ambient calibration times out.
@@ -671,11 +773,12 @@ export class CalibrationWizard {
       analyzer.resetCalibration?.();
     }
 
+    this._clearVisual();
     const roomDoneDesc = document.createDocumentFragment();
     roomDoneDesc.append(analyzer.noiseCalibrationSpeechSuspected
-      ? '⚠ Room measured, but it may include talking — if the ball barely reacts later, recalibrate in a quiet moment.'
-      : '✅ Room calibrated!', document.createElement('br'), document.createElement('br'),
-      'Next up: hold a vowel sound (like "ahhh") for about 2 seconds, so we can check your voice comes through clearly.');
+      ? 'The room sample may include talking. Check it again in quiet if the ball barely reacts.'
+      : 'Room calibrated.', document.createElement('br'), document.createElement('br'),
+      'Press Next, then hold a comfortable “ah” for about two seconds. You can skip the vowel check.');
     this._setStep(
       'Step 1 of 2 · Room Check ✓',
       roomDoneDesc,
@@ -684,8 +787,7 @@ export class CalibrationWizard {
     this._showBtn(this.nextBtn, 'Next');
     this._showBtn(this.skipBtn, 'Skip');
 
-    // Auto-advance if user misses this step so gameplay never appears frozen.
-    const roomDoneChoice = await this._waitForClick(4500, 'next');
+    const roomDoneChoice = await this._waitForClick();
     if (!this.isWizardLoopActive) return { outcome: 'cancelled', skipped: true, reason: 'closed' };
     if (roomDoneChoice === 'skip') {
       this._hide();
@@ -693,28 +795,17 @@ export class CalibrationWizard {
     }
 
     this._hideBtn(this.nextBtn);
-    this._hideBtn(this.skipBtn);
+    this._showBtn(this.skipBtn, 'Skip check');
     const holdVowelDesc = document.createDocumentFragment();
     holdVowelDesc.append('Say ', Object.assign(document.createElement('strong'), { textContent: '"ahhh"' }), ' steadily now…');
     this._setStep('Step 2 of 2 · Hold a Vowel', holdVowelDesc, 50);
 
-    this._clearVisual();
-    const canvas = document.createElement('canvas');
-    canvas.width = 300;
-    canvas.height = 80;
-    if (this.visualEl) this.visualEl.appendChild(canvas);
-    const ctx = canvas.getContext('2d');
-
-    const styles = window.getComputedStyle(document.documentElement);
-    const successColor = styles.getPropertyValue('--accent-vowel').trim() || '#6bcb77';
-    const normalColor = styles.getPropertyValue('--text-muted').trim() || '#908da5';
-    const ringColor = styles.getPropertyValue('--text-primary').trim() || '#eceaf4';
-
+    const vowelFill = this._levelBar('Steady vowel');
+    let lastSample = analyzer.captureStats?.endSample;
     const vowelStart = performance.now();
     let vowelStable = 0;
     let vowelPassed = false;
     let shownVowelState = null;
-    const minVowelTime = 2.0;
     let last = performance.now();
     const vowelTimeout = 10;
 
@@ -740,78 +831,44 @@ export class CalibrationWizard {
       last = now;
       this._stepAnalyzer(analyzer, dt);
 
-      if (ctx) {
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-        
-        const cx = canvas.width / 2;
-        const cy = canvas.height / 2;
-        
-        ctx.beginPath();
-        ctx.arc(cx, cy, 15, 0, Math.PI * 2);
-        ctx.strokeStyle = ringColor;
-        ctx.lineWidth = 2;
-        ctx.stroke();
-
-        const v = analyzer.metrics?.vowel || 0;
-        const heard = voiceHeard(analyzer);
-        const clamp01 = (val) => Math.max(0, Math.min(1, val));
-        
-        let markerDist = 0;
-        let isAligned = false;
-        
-        if (!heard) {
-          markerDist = 120;
-        } else {
-          markerDist = 120 * (1.0 - clamp01(v / 0.28));
-          if (v > 0.28) {
-             isAligned = true;
-          }
-        }
-        
-        const angle = now / 300;
-        const px = cx + Math.cos(angle) * markerDist;
-        const py = cy + Math.sin(angle) * markerDist;
-        
-        ctx.beginPath();
-        ctx.arc(px, py, 6, 0, Math.PI * 2);
-        ctx.fillStyle = isAligned ? successColor : normalColor;
-        ctx.fill();
-        if (isAligned) {
-           ctx.shadowColor = successColor;
-           ctx.shadowBlur = 10;
-           ctx.fill();
-           ctx.shadowBlur = 0;
-        }
-      }
-
-      const elapsed = (performance.now() - vowelStart) / 1000;
-      const pct = Math.min(90, 50 + (elapsed / minVowelTime) * 40);
-      if (this.progressEl) this.progressEl.style.width = `${pct}%`;
-
-      const heardNow = voiceHeard(analyzer);
+      const elapsed = (now - vowelStart) / 1000;
+      const sample = analyzer.captureStats?.endSample;
+      const fresh = !analyzer.capture || (sample != null && sample !== lastSample);
+      lastSample = sample;
+      const heardNow = fresh && voiceHeard(analyzer);
+      // A stalled UI or repeated worklet window supplies no extra vowel
+      // time. Count actual evidence and cap the contribution of one poll.
+      if (dt > .25) vowelStable = 0;
       if (analyzer.metrics.vowel > 0.28 && heardNow) {
-        vowelStable += dt;
-        if (vowelStable > 1.2) vowelPassed = true;
+        vowelStable += Math.min(.1, dt);
+        if (vowelStable >= 1.2) vowelPassed = true;
       } else {
         vowelStable = Math.max(0, vowelStable - dt * 0.5);
       }
+      const fraction = vowelPassed ? 1 : Math.min(1, vowelStable / 1.2);
+      const pct = 50 + fraction * 40;
+      if (this.progressEl) this.progressEl.style.width = pct + '%';
+      vowelFill.style.width = (fraction * 100) + '%';
 
       // The instruction stays on screen the whole time, with a status line under it that says
       // what is being heard — so someone who is not getting through is told so, instead of being
       // offered "Next" as if it had worked.
       const vowelState = vowelPassed ? 'passed'
-        : heardNow ? 'holding'
+        : analyzer.inputClipped ? 'overload'
+          : heardNow ? 'holding'
           : elapsed >= 1.5 ? 'quiet' : 'start';
       if (vowelState !== shownVowelState) {
         shownVowelState = vowelState;
         const say = () => Object.assign(document.createElement('strong'), { textContent: '"ahhh"' });
         const d = document.createDocumentFragment();
         if (vowelState === 'passed') {
-          d.append('✅ Got it — your voice is coming through clearly. Press ', Object.assign(document.createElement('strong'), { textContent: 'Next' }), ' to finish.');
+          d.append('Steady vowel detected. Press ', Object.assign(document.createElement('strong'), { textContent: 'Next' }), ' to finish.');
+        } else if (vowelState === 'overload') {
+          d.append('Input overloaded. Move a little farther from the mic and try ', say(), ' again.');
         } else if (vowelState === 'holding') {
           d.append('Keep holding ', say(), ' steadily…');
         } else if (vowelState === 'quiet') {
-          d.append('Say ', say(), ' steadily — I can\u2019t hear you yet. Try a little louder, or move closer to the mic.');
+          d.append('Say ', say(), ' steadily — I can\u2019t hear you yet. Check your microphone or move a little closer.');
         } else {
           d.append('Say ', say(), ' steadily now…');
         }
@@ -821,9 +878,6 @@ export class CalibrationWizard {
       // Until the vowel has been heard there is nothing to confirm, so the only way on is an
       // honest skip. A "Next" here used to lead straight to "🎉 All Set! Calibration complete"
       // and a `completed` outcome for a check that never heard a voice.
-      if (elapsed >= minVowelTime && this.skipBtn && this.skipBtn.style.display === 'none') {
-        this._showBtn(this.skipBtn, 'Skip check');
-      }
       if (vowelPassed && this.nextBtn && this.nextBtn.style.display === 'none') {
         this._showBtn(this.nextBtn, 'Next');
         this._showBtn(this.skipBtn, 'Skip');
@@ -845,8 +899,8 @@ export class CalibrationWizard {
     if (!pendingChoice && !vowelPassed) {
       // Timed out without hearing a steady vowel. Say so plainly rather than "All set!".
       this._setStep(
-        'Voice check: couldn\u2019t hear a steady vowel',
-        'That\u2019s okay — you can still play. If the ball doesn\u2019t react to your voice, check which microphone is selected in Settings ⚙.',
+        'We couldn\u2019t hear a steady vowel',
+        'You can still practice. If the ball stays still, check the microphone in Settings.',
         95
       );
       this._showBtn(this.nextBtn, 'Continue');
@@ -866,7 +920,7 @@ export class CalibrationWizard {
 
     this._hideBtn(this.nextBtn);
     this._hideBtn(this.skipBtn);
-    this._setStep('🎉 All Set!', 'Calibration complete — enjoy your session!', 100);
+    this._setStep('Voice check complete', 'Ready to practice.', 100);
 
     await new Promise(r => setTimeout(r, 800));
     return { outcome: 'completed', skipped: false, reason: 'completed' };

@@ -141,6 +141,14 @@ test('a room calibration is never applied to a different analysis grid, or over 
   fallback.resetCalibration();
   fallback.finalizeNoiseCalibration(); // nothing measured
   assert.equal(fallback.exportRoomCalibration(), null, 'a fallback floor is not a room measurement');
+  const rollback = fallback.exportRoomCalibration({ includeFallback: true });
+  fallback.resetCalibration();
+  fallback.pitchRoomFloor = .4;
+  assert.equal(fallback.restoreRoomCalibration(rollback), false);
+  assert.equal(fallback.restoreRoomCalibration(rollback, { includeFallback: true }), true);
+  assert.equal(fallback.pitchRoomFloor, rollback.pitchRoomFloor);
+  assert.equal(fallback.noiseSpectralProfile, null);
+  assert.equal(fallback.exportRoomCalibration(), null);
 });
 
 test('the room calibration key names the device and its processing, and is null without one', async () => {

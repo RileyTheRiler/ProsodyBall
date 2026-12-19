@@ -738,105 +738,6 @@
       border-color: rgba(86, 180, 233, 0.5);
     }
 
-    .calibration-overlay {
-      position: absolute;
-      inset: 0;
-      z-index: var(--z-calibration);
-      display: none;
-      align-items: center;
-      justify-content: center;
-      background: rgba(10, 10, 18, 0.86);
-      backdrop-filter: blur(8px);
-      padding: 12px;
-      overflow-y: auto;
-      overscroll-behavior: contain;
-      -webkit-overflow-scrolling: touch;
-    }
-
-    .calibration-overlay.show {
-      display: flex;
-    }
-
-    .calibration-card {
-      width: min(520px, 92vw);
-      max-height: calc(100% - 8px);
-      overflow-y: auto;
-      overscroll-behavior: contain;
-      background: var(--bg-surface);
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      border-radius: 14px;
-      padding: 18px;
-    }
-
-    .calibration-title {
-      font-weight: 700;
-      margin-bottom: 8px;
-    }
-
-    .calibration-desc {
-      color: var(--text-muted);
-      font-size: 1rem;
-      margin-bottom: 10px;
-    }
-
-    .cal-progress {
-      height: 6px;
-      background: rgba(255, 255, 255, 0.08);
-      border-radius: 4px;
-      overflow: hidden;
-    }
-
-    .cal-progress-fill {
-      height: 100%;
-      width: 0%;
-      background: linear-gradient(90deg, #4d96ff, #c084fc);
-      transition: width 0.3s ease-out;
-    }
-
-    .cal-actions {
-      margin-top: 16px;
-      display: flex;
-      justify-content: flex-end;
-      gap: 10px;
-    }
-
-    .cal-btn-primary {
-      font-family: 'Outfit', sans-serif;
-      font-weight: 700;
-      font-size: 1.05rem;
-      padding: 10px 28px;
-      border: none;
-      border-radius: 10px;
-      cursor: pointer;
-      background: linear-gradient(135deg, #4d96ff, #c084fc);
-      color: #fff;
-      box-shadow: 0 3px 16px rgba(77, 150, 255, 0.3);
-      transition: transform 0.2s, box-shadow 0.2s;
-    }
-
-    .cal-btn-primary:hover {
-      transform: translateY(-1px);
-      box-shadow: 0 5px 20px rgba(77, 150, 255, 0.45);
-    }
-
-    .cal-btn-secondary {
-      font-family: 'Outfit', sans-serif;
-      font-weight: 600;
-      font-size: 0.95rem;
-      padding: 10px 20px;
-      border: 1px solid rgba(255, 255, 255, 0.15);
-      border-radius: 10px;
-      cursor: pointer;
-      background: rgba(255, 255, 255, 0.06);
-      color: var(--text-muted);
-      transition: background 0.2s, color 0.2s;
-    }
-
-    .cal-btn-secondary:hover {
-      background: rgba(255, 255, 255, 0.1);
-      color: var(--text-primary);
-    }
-
     .perf-panel {
       position: absolute;
       left: 10px;
@@ -1106,47 +1007,6 @@
 
 
 
-      /* --- CALIBRATION: mobile-friendly --- */
-      .calibration-overlay {
-        position: fixed;
-        padding:
-          max(12px, env(safe-area-inset-top, 0px))
-          max(12px, env(safe-area-inset-right, 0px))
-          max(12px, env(safe-area-inset-bottom, 0px))
-          max(12px, env(safe-area-inset-left, 0px));
-      }
-
-      .calibration-card {
-        width: min(520px, 100%);
-        max-height: calc(100dvh - 24px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
-        padding: 20px 16px;
-        border-radius: 16px;
-      }
-
-      .calibration-title {
-        font-size: 1.1rem;
-      }
-
-      .calibration-desc {
-        font-size: 0.95rem;
-        line-height: 1.5;
-      }
-
-      .cal-actions {
-        gap: 8px;
-      }
-
-      .cal-btn-primary,
-      .cal-btn-secondary {
-        min-height: 48px;
-        padding: 12px 24px;
-        font-size: 1rem;
-      }
-
-
-
-
-
       /* --- HELP TOOLTIP: full-width panel --- */
       .tooltip {
         right: 4px;
@@ -1231,21 +1091,6 @@
         height: 100svh;
         min-height: -webkit-fill-available;
       }
-
-      /* Calibration: compact in landscape */
-      .calibration-card {
-        padding: 14px;
-      }
-
-      .cal-btn-primary,
-      .cal-btn-secondary {
-        min-height: 38px;
-        padding: 8px 20px;
-        font-size: 0.9rem;
-      }
-
-      /* Range selector: two columns in landscape */
-
 
       /* Teleprompter: very compact in landscape to preserve canvas height */
       .teleprompter-stack {
@@ -1669,35 +1514,6 @@
       flex: 1;
       accent-color: var(--accent-artic);
     }
-    .cal-visual-container {
-      width: 100%;
-      height: 80px; /* Fixed sizing envelope to anchor card components */
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      margin: 12px 0;
-      background: rgba(0, 0, 0, 0.15);
-      border-radius: 8px;
-      overflow: hidden;
-    }
-
-    .cal-vu-track {
-      width: 80%;
-      height: 12px;
-      background: rgba(255, 255, 255, 0.06);
-      border-radius: 6px;
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      overflow: hidden;
-      position: relative;
-    }
-
-    .cal-vu-fill {
-      height: 100%;
-      width: 0%;
-      background: linear-gradient(90deg, var(--accent-artic), var(--accent-vowel));
-      transition: width 0.06s linear; /* Smooth micro-jitter tracking noise streams */
-    }
-
     /* Responsive overrides that must follow the base component rules. These were written
        inside the responsive blocks above, but the base rules for the same selectors come
        later in the file and (same specificity) silently won, so none of them ever applied:
@@ -1778,6 +1594,7 @@
   <link rel="stylesheet" href="meters.css">
   <link rel="stylesheet" href="practice-targets.css">
   <link rel="stylesheet" href="settings.css">
+  <link rel="stylesheet" href="calibration.css">
   <link rel="stylesheet" href="session-summary.css">
   <link rel="stylesheet" href="clips.css">
   <link rel="stylesheet" href="guided-practice.css">
@@ -2255,15 +2072,25 @@
 
       <div class="calibration-overlay" id="calibrationOverlay">
         <div class="calibration-card" role="dialog" aria-modal="true" aria-labelledby="calStepTitle" aria-describedby="calStepDesc" tabindex="-1">
-          <div class="calibration-title" id="calStepTitle">Preparing calibration</div>
-          <div class="calibration-desc" id="calStepDesc">We'll quickly tune to your mic and voice.</div>
-          <div id="calVisualContainer" class="cal-visual-container"></div>
-          <div class="cal-progress">
+          <div class="cal-heading">
+            <span>
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10a7 7 0 0 0 14 0m-7 7v5m-4 0h8"/></svg>
+              Mic on
+            </span>
+            <button type="button" id="calCloseBtn" hidden aria-label="Cancel resonance setup">×</button>
+          </div>
+          <div aria-live="polite" aria-atomic="true">
+            <h2 class="calibration-title" id="calStepTitle">Preparing calibration</h2>
+            <p class="calibration-desc" id="calStepDesc"></p>
+          </div>
+          <div id="calVisualContainer" class="cal-visual-container" aria-hidden="true"></div>
+          <p id="calStatus" role="status"></p>
+          <div class="cal-progress" aria-hidden="true">
             <div class="cal-progress-fill" id="calProgressFill"></div>
           </div>
           <div class="cal-actions">
-            <button class="cal-btn-secondary" id="calSkipBtn">Skip</button>
-            <button class="cal-btn-primary" id="calNextBtn" style="display:none">Next</button>
+            <button class="cal-btn-secondary" type="button" id="calSkipBtn">Skip</button>
+            <button class="cal-btn-primary" type="button" id="calNextBtn" style="display:none">Next</button>
           </div>
         </div>
       </div>

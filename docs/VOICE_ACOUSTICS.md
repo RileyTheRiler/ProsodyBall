@@ -8,6 +8,28 @@ and [research on transmasculine voices](https://pubmed.ncbi.nlm.nih.gov/40673777
 show that listeners use several cues and can weigh them differently. No meter
 here determines gender, voice health or success.
 
+## Set up the microphone and personal range
+
+Choose **Check room** in quiet. A steady “ah” checks that the microphone
+can hear a vowel. You can skip this and try again under **Settings →
+Calibration**. If a voice was present during the room measurement, choose
+**Listen again**. A high noise floor can cause quiet speech to disappear.
+
+For a personal meter, choose **Guided resonance setup** in the same section.
+Read each prompt before starting. Hold each vowel comfortably for about two
+seconds. A missed vowel can be retried or skipped. The app needs at least
+three usable holds to try a personal range. Next, read the same sentence
+in your usual voice, then with a slightly brighter and a slightly darker
+sound. Press **Finish reading** after each pass. There is no need to push
+for a particular contrast. If the English prompts aren’t a good fit, the
+default range and recording review are available without this step.
+
+During setup, live session timing and delayed playback pause. Cancelling
+resonance setup before completion keeps the previous range. A completed
+setup changes the scale of the ring and meter and can pause older
+resonance alerts. Changing a scale does not itself establish a change
+in how a voice sounds.
+
 ## Compare two takes
 
 1. Use one voice in a quiet space. Keep the microphone, distance and input
@@ -52,7 +74,7 @@ Choose **End** to release the microphone. The summary shows median pitch
 and the middle 80% of readings from that session. A distribution of rounded
 pitch measurements includes the full session, so a brief high or low reading
 can appear at the edge of the chart without defining the typical range.
-The session clock skips review and playback. The pitched time counts only
+The session clock skips setup, review and playback. The pitched time counts only
 accepted measurements.
 
 The resonance percentage and spacing in Hz use the same confidence weights

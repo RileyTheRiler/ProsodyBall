@@ -978,11 +978,11 @@ export class VoiceAnalyzer {
   // session after the first used to start from nothing: no per-bin noise profile (no spectral
   // subtraction), no consonant noise baseline (fan hiss read as articulation), no room pitch
   // floor, and the default 0.015 floor instead of the measured one. Nothing told the user.
-  exportRoomCalibration() {
-    if (!this.isCalibrated || !this.noiseSpectralProfile || !this.audioCtx) return null;
+  exportRoomCalibration({ includeFallback = false } = {}) {
+    if (!this.isCalibrated || !this.audioCtx || (!includeFallback && !this.noiseSpectralProfile)) return null;
     return {
       sampleRate: this.audioCtx.sampleRate,
-      noiseSpectralProfile: Float32Array.from(this.noiseSpectralProfile),
+      noiseSpectralProfile: this.noiseSpectralProfile ? Float32Array.from(this.noiseSpectralProfile) : null,
       noiseFloor: this.noiseFloor,
       hfNoiseFloor: this.hfNoiseFloor,
       pitchRoomFloor: this.pitchRoomFloor,
@@ -990,16 +990,18 @@ export class VoiceAnalyzer {
       syllableThreshold: this.syllableThreshold,
       sustainedThreshold: this.sustainedThreshold,
       speechSuspected: this.noiseCalibrationSpeechSuspected,
+      roomContaminated: this.roomContaminated,
     };
   }
 
   // Apply a snapshot from exportRoomCalibration() in place of a new room check. Refused unless the
   // analysis matches it exactly (sample rate and spectrum size): a profile measured on another
   // grid would be subtracted from the wrong frequencies.
-  restoreRoomCalibration(snap) {
+  restoreRoomCalibration(snap, { includeFallback = false } = {}) {
     if (!snap || this.isCalibrated || !this.audioCtx || snap.sampleRate !== this.audioCtx.sampleRate) return false;
-    if (!this.frequencyData || snap.noiseSpectralProfile?.length !== this.frequencyData.length) return false;
-    this.noiseSpectralProfile = Float32Array.from(snap.noiseSpectralProfile);
+    const fallback = includeFallback && snap.noiseSpectralProfile === null;
+    if (!this.frequencyData || (!fallback && snap.noiseSpectralProfile?.length !== this.frequencyData.length)) return false;
+    this.noiseSpectralProfile = fallback ? null : Float32Array.from(snap.noiseSpectralProfile);
     this.noiseFloor = snap.noiseFloor;
     this.hfNoiseFloor = snap.hfNoiseFloor;
     this.pitchRoomFloor = snap.pitchRoomFloor;
@@ -1007,7 +1009,7 @@ export class VoiceAnalyzer {
     this.syllableThreshold = snap.syllableThreshold;
     this.sustainedThreshold = snap.sustainedThreshold;
     this.noiseCalibrationSpeechSuspected = !!snap.speechSuspected;
-    this.roomContaminated = false;
+    this.roomContaminated = !!snap.roomContaminated;
     this.noiseCalibrationSamples = [];
     this.noiseCalibrationMags = [];
     this.hfCalibrationSamples = [];
@@ -3261,11 +3263,8 @@ export class VoiceAnalyzer {
 
   // ---- Per-user LPC analysis ceiling (§5) ---------------------------------------------
   //
-  // CALIBRATION ENTRY POINT. Phase 3 owns the SEARCH; Phase 4 owns the guided vowel-set
-  // calibration UI that would run it, so this is deliberately a plain method with no UI
-  // attached — hand it audio and it returns a ceiling. Nothing in the app calls it yet. That is
-  // the stub the scope note asks to be declared: the search is real and measured
-  // (tools/lpc-ceiling.mjs), the thing missing is the screen that collects the audio.
+  // The guided resonance setup supplies separate vowel holds here.
+  // The same search is exercised by tools/lpc-ceiling.mjs.
   //
   // `segments` is an array of SEGMENTS, each an array of Float32Array analysis windows at
   // this.audioCtx.sampleRate. A flat array of windows is accepted as a single segment. The
@@ -3280,50 +3279,78 @@ export class VoiceAnalyzer {
   // Each candidate ceiling is run over ALL the audio — the multi-solve §3.4 forbids per frame
   // and permits here, because calibration is not real time.
   calibrateLpcCeiling(segments, { candidates = LPC_CEILING_CANDIDATES_HZ } = {}) {
+    const sweep = this._ceilingSweep(segments, candidates);
+    let step;
+    do { step = sweep.next(); } while (!step.done);
+    return step.value.ceiling;
+  }
+
+  // Use the same solver and order in the wizard and in synchronous offline
+  // benchmarks. A yield point is always between frames. No saved microphone
+  // buffer or live estimator state can leak into the next recording.
+  async calibrateVowelsInSteps(segments, checkpoint) {
+    const context = this.audioCtx;
+    const sweep = this._ceilingSweep(segments, LPC_CEILING_CANDIDATES_HZ);
+    const total = segments.reduce((n, segment) => n + segment.length, 0) * LPC_CEILING_CANDIDATES_HZ.length;
+    let nextYield = performance.now() + 8, count = 0;
+    while (true) {
+      const step = sweep.next();
+      if (step.done) return step.value;
+      count++;
+      if (performance.now() < nextYield && count < total) continue;
+      if (!await checkpoint(count / total) || this.audioCtx !== context) return null;
+      nextYield = performance.now() + 8;
+    }
+  }
+
+  * _ceilingSweep(segments, candidates) {
     const segs = Array.isArray(segments) && segments.length && Array.isArray(segments[0])
       ? segments : [segments];
-    if (!segs.length || !segs.some((seg) => Array.isArray(seg) && seg.length)) {
-      return { ceilingHz: LPC_DEFAULT_CEILING_HZ, selected: false, reason: 'no-audio', scored: [] };
+    if (!segs.some(seg => Array.isArray(seg) && seg.length)) {
+      return { ceiling: { ceilingHz: LPC_DEFAULT_CEILING_HZ, selected: false, reason: 'no-audio', scored: [] } };
     }
-    const saved = this.timeDomainData;
     const tracks = [];
     for (const ceilingHz of candidates) {
-      const collected = [];
+      const frames = [];
+      const evidence = new Map();
       for (const seg of segs) {
         if (!Array.isArray(seg)) continue;
-        // Fresh continuity state per segment, and the same ageing the live path uses, so a
-        // reference the tracker has lost cannot hold every later frame hostage.
-        const ref = [0, 0, 0, 0];
-        const refAge = [Infinity, Infinity, Infinity, Infinity];
-        for (const frame of seg) {
-          this.timeDomainData = frame;
-          const r = this._resonanceLPC({ ceilingHz });
-          const m = (r && r.measured) || [0, 0, 0, 0];
-          const v = frameValidity(m, {
-            bandwidths: r.bandwidths, previous: ref, previousAgeFrames: refAge,
-            residual: r.modelResidual,
-          });
-          if (v.failed.length === 0) {
-            for (let i = 0; i < 4; i++) {
-              if (v.accepted[i] > 0) { ref[i] = v.accepted[i]; refAge[i] = 0; }
-            }
-          }
-          for (let i = 0; i < 4; i++) {
-            if (++refAge[i] > FORMANT_STALE_FRAMES) ref[i] = 0;
-          }
-          collected.push({ formants: v.accepted, bandwidths: r.bandwidths, valid: v.valid });
+        const valid = [];
+        for (const reading of this._vowelFrames(seg, ceilingHz)) {
+          frames.push(reading);
+          if (reading.valid) valid.push(reading.formants);
+          yield;
         }
+        evidence.set(seg, valid);
       }
-      tracks.push({ ceilingHz, frames: collected });
+      tracks.push({ ceilingHz, frames, evidence });
     }
-    this.timeDomainData = saved;
-    const chosen = selectLpcCeiling(tracks);
-    if (chosen.selected) {
-      if (this.lpcCeilingHz !== chosen.ceilingHz) this.resetResonanceEvidence();
-      this.lpcCeilingHz = chosen.ceilingHz;
+    const ceiling = selectLpcCeiling(tracks);
+    if (ceiling.selected) {
+      if (this.lpcCeilingHz !== ceiling.ceilingHz) this.resetResonanceEvidence();
+      this.lpcCeilingHz = ceiling.ceilingHz;
       this.lpcCeilingSource = 'calibrated';
     }
-    return chosen;
+    const hz = this.lpcCeilingHz || LPC_DEFAULT_CEILING_HZ;
+    return { ceiling, evidence: tracks.find(track => track.ceilingHz === hz)?.evidence };
+  }
+
+  // A fresh continuity reference for every vowel. Pass each saved window
+  // directly to LPC, without ever replacing the live microphone buffer.
+  * _vowelFrames(seg, ceilingHz) {
+    const ref = [0, 0, 0, 0];
+    const ages = [Infinity, Infinity, Infinity, Infinity];
+    for (const frame of seg) {
+      const r = this.lpc.measure(frame, this.audioCtx.sampleRate, ceilingHz);
+      const v = frameValidity(r?.measured || [0, 0, 0, 0], {
+        bandwidths: r?.bandwidths, previous: ref, previousAgeFrames: ages, residual: r?.modelResidual,
+      });
+      for (let k = 0; k < 4; k++) {
+        if (!v.failed.length && v.accepted[k] > 0) { ref[k] = v.accepted[k]; ages[k] = 0; }
+        if (++ages[k] > FORMANT_STALE_FRAMES) ref[k] = 0;
+      }
+      yield { formants: v.accepted, bandwidths: r?.bandwidths, valid: v.valid };
+    }
   }
 
   // How far THIS speaker's vowels move the absolute axis, measured from the guided vowel-set
@@ -3347,14 +3374,14 @@ export class VoiceAnalyzer {
   // Returns null rather than a guess when there is too little to measure. spanFromPostures then
   // falls back to the published half-excursion, which is still the population span's own
   // construction — a worse number than the speaker's own, but never a fabricated one.
-  measureVowelSetExcursion(segments, { minVowels = 3, minFramesPerVowel = 6 } = {}) {
+  measureVowelSetExcursion(segments, { minVowels = 3, minFramesPerVowel = 6, evidence = null } = {}) {
     const segs = Array.isArray(segments) && segments.length && Array.isArray(segments[0])
       ? segments : [segments];
     if (!segs.length) return null;
     const perVowel = [];
     for (const seg of segs) {
       const deltas = [];
-      for (const accepted of this._replayValidFormants(seg)) {
+      for (const accepted of evidence?.get(seg) ?? this._replayValidFormants(seg)) {
         const fit = fitFormantScale(accepted);
         if (fit.deltaF > 0) deltas.push(fit.deltaF);
       }
@@ -3375,14 +3402,14 @@ export class VoiceAnalyzer {
   //
   // The /æ/ entry is what adaptVowelTemplates moves the user's /æ/ template toward. The others
   // are stored with the profile so a later change can use them without asking for new holds.
-  measureVowelSetPatterns(segments, vowels, { minFramesPerVowel = 6 } = {}) {
+  measureVowelSetPatterns(segments, vowels, { minFramesPerVowel = 6, evidence = null } = {}) {
     const out = {};
     if (!Array.isArray(segments) || !Array.isArray(vowels)) return out;
     segments.forEach((seg, i) => {
       const v = vowels[i];
       if (!v) return;
       const dims = [[], [], []];
-      for (const accepted of this._replayValidFormants(seg)) {
+      for (const accepted of evidence?.get(seg) ?? this._replayValidFormants(seg)) {
         if (![0, 1, 2].every((k) => accepted[k] > 0)) continue;
         const fit = fitFormantScale(accepted);
         if (!(fit.deltaF > 0)) continue;
@@ -3404,34 +3431,9 @@ export class VoiceAnalyzer {
   // validity gates reject is not a quieter vote, it is no vote — the rule the displayed value
   // follows. MUST RUN AFTER calibrateLpcCeiling (see measureVowelSetExcursion).
   * _replayValidFormants(seg) {
-    if (!Array.isArray(seg) || !seg.length) return;
-    const saved = this.timeDomainData;
-    try {
-      const ref = [0, 0, 0, 0];
-      const refAge = [Infinity, Infinity, Infinity, Infinity];
-      for (const frame of seg) {
-        this.timeDomainData = frame;
-        const r = this._resonanceLPC({ ceilingHz: this.lpcCeilingHz || LPC_DEFAULT_CEILING_HZ });
-        const m = (r && r.measured) || [0, 0, 0, 0];
-        const v = frameValidity(m, {
-          bandwidths: r.bandwidths, previous: ref, previousAgeFrames: refAge,
-          residual: r.modelResidual,
-        });
-        if (v.failed.length === 0) {
-          for (let i = 0; i < 4; i++) {
-            if (v.accepted[i] > 0) { ref[i] = v.accepted[i]; refAge[i] = 0; }
-          }
-        }
-        for (let i = 0; i < 4; i++) {
-          if (++refAge[i] > FORMANT_STALE_FRAMES) ref[i] = 0;
-        }
-        if (!v.valid) continue;
-        // Restore the caller's buffer before handing control back, in case the consumer reads it.
-        this.timeDomainData = saved;
-        yield v.accepted;
-      }
-    } finally {
-      this.timeDomainData = saved;
+    if (!Array.isArray(seg)) return;
+    for (const frame of this._vowelFrames(seg, this.lpcCeilingHz || LPC_DEFAULT_CEILING_HZ)) {
+      if (frame.valid) yield frame.formants;
     }
   }
 
@@ -5586,6 +5588,34 @@ export class VoxBallGame {
       if (phoneMicStatusEl) phoneMicStatusEl.style.display = 'none';
     };
 
+    // During setup the analyzer keeps running. The user's practice timer,
+    // the scene, and delayed playback pause until the same input returns.
+    const duringSetup = async run => {
+      if (!this.isRunning) return run();
+      const source = this.analyzer.source;
+      const began = performance.now();
+      const delayed = this.dafActive;
+      if (delayed) this.stopDAF();
+      try {
+        return await run();
+      } finally {
+        if (this.isRunning && source === this.analyzer.source) {
+          this.lastTime = performance.now();
+          this.session.startTime += this.lastTime - began;
+          this.analysisClock.reset();
+          this.analyzer._invalidateInput('calibration');
+          this.analyzer.speechGate.reset();
+          this._resDisplayValue = null;
+          this._resPresence = 0;
+          for (const series of Object.values(this._avgBuffers)) series.length = 0;
+          this._avgCache = {};
+          this._avgLastRefresh = -Infinity;
+          this._syncSessionSpan();
+          settingsBtn?.focus({ preventScroll: true });
+          if (delayed && this.dafEnabled) this.startDAF();
+        }
+      }
+    };
     const runRoomCheck = async () => {
       try {
         return await runCalibrationWithTimeout(this.calibrationWizard, this.analyzer, CALIBRATION_HANG_GUARD_MS);
@@ -6636,13 +6666,16 @@ export class VoxBallGame {
       toggleSettings(false);
       // Clear stale calibration data so fresh samples are collected
       const source = this.analyzer.source;
-      const previous = this.analyzer.exportRoomCalibration();
+      const previous = this.analyzer.exportRoomCalibration({ includeFallback: true });
       this.analyzer.waitingForRoomCheck = true;
       this.analyzer.resetCalibration();
-      const calResult = await runRoomCheck();
+      const calResult = await duringSetup(runRoomCheck);
       if (!this.isRunning || this.analyzer.source !== source) return;
-      if (calResult.outcome === 'cancelled' || calResult.reason === 'user-skip') {
-        this.analyzer.restoreRoomCalibration(previous);
+      if (calResult.outcome === 'cancelled' || calResult.outcome === 'incomplete' || calResult.reason === 'user-skip') {
+        // Escape can come after the noise floor was computed, including
+        // during the warning about talking. Discard that attempt first.
+        this.analyzer.resetCalibration();
+        this.analyzer.restoreRoomCalibration(previous, { includeFallback: true });
       }
       if (!this.analyzer.isCalibrated) this.analyzer.finalizeNoiseCalibration();
       if (this.analyzer.noiseSpectralProfile) this._skippedRoomKey = null;
@@ -6663,7 +6696,7 @@ export class VoxBallGame {
       // three postures on the standard phrase (which size the DISPLAY, via the personal span).
       // The wizard never touches storage itself — it hands back a versioned profile and this
       // callback writes it, so there is one place that knows the storage key and the schema.
-      const result = await this.calibrationWizard.runVowelSetCalibration(this.analyzer, {
+      const result = await duringSetup(() => this.calibrationWizard.runVowelSetCalibration(this.analyzer, {
         onProfile: (profile) => {
           try {
             safeStorage.setItem(RESONANCE_PROFILE_KEY, serializeResonanceProfile(profile));
@@ -6678,7 +6711,7 @@ export class VoxBallGame {
             this.resonanceProfileStatus = 'unwritable';
           }
         },
-      });
+      }));
       if (result?.outcome === 'completed') {
         updateAdaptiveProfileStatus();
         updateCalibrationReadiness();
@@ -6930,7 +6963,7 @@ export class VoxBallGame {
     const elapsed = (now - this.lastTime) / 1000;
     const dt = Math.min(0.05, elapsed);
     this.lastTime = now;
-    if (this.analyzer.feedbackPaused) {
+    if (this.analyzer.feedbackPaused || this.calibrationWizard?.isWizardLoopActive) {
       this._gameFrame = requestAnimationFrame(() => this.loop());
       return;
     }
