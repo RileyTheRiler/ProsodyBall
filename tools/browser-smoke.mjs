@@ -15,6 +15,18 @@ if (!['chrome', 'firefox'].includes(browserName)) {
 const server = await startLocalApp(Number(process.env.PORT || 0));
 const baseUrl = 'http://127.0.0.1:' + server.address().port + '/index.html';
 
+async function checkStoppedWithClip(page) {
+  const released = await page.evaluate(() => {
+    const { analyzer: a, recordings } = window.voxGame;
+    return !a.isActive && !a.stream && !a.audioCtx && !a.capture &&
+      !a.timeDomainData && !a.frequencyData && !a.formantFreqData && !a.hfFrequencyData &&
+      !a._rawSpectrumMag && !a._resonanceVoicingWorkspace.samples &&
+      a.metrics.resonance === null && a.inputRms === 0 &&
+      recordings.some(clip => clip.blob?.size > 0);
+  });
+  if (!released) throw new Error('Ending practice retained live input or lost the saved clip');
+}
+
 function assertRectInsideViewport(name, rect, width, height) {
   if (rect.top < -0.5 || rect.left < -0.5 || rect.right > width + 0.5 || rect.bottom > height + 0.5) {
     throw new Error(`${name} escaped ${width}x${height} viewport: ${JSON.stringify(rect)}`);
@@ -750,6 +762,7 @@ async function checkSessionTransitions(browser) {
     });
     if (!saved) throw new Error('Stop Ball failed to save a labeled Practice recording with measured pitch');
     await p.waitForSelector('#summaryOverlay.show', { timeout: 3000 });
+    await checkStoppedWithClip(p);
     if (!await p.evaluate(() => !document.querySelector('#app.playing') &&
       !document.getElementById('metersPanel').getClientRects().length && document.activeElement.id === 'summaryTitle' &&
       !document.getElementById('summaryReviewBtn').hidden && document.getElementById('summaryGrid').textContent.includes('180 Hz')))
@@ -954,6 +967,7 @@ async function checkOfflinePractice(browser) {
     await p.waitForFunction(() => window.voxGame.session.duration > 3);
     await click('startBtn');
     await p.waitForSelector('#summaryOverlay.show');
+    await checkStoppedWithClip(p);
     await click('summaryBackBtn');
     await p.waitForSelector('#welcomeOverlay:not(.hidden)');
     await p.click('#recordingsBtn');
@@ -1568,6 +1582,7 @@ try {
   if (!recordedFile || Math.abs(recordedFile.hz - 220) > 4 || recordedFile.samples < 14000)
     throw new Error('Recorded audio lost continuity ' + JSON.stringify(recordedFile));
   await filePage.waitForFunction(() => !window.voxGame.isRunning, { timeout: 8000 });
+  await checkStoppedWithClip(filePage);
   const fileStats = await filePage.evaluate(() => {
     const { session, analyzer } = window.voxGame;
     return { hz: session.pitchSum / session.pitchCount, frames: session.pitchCount,
