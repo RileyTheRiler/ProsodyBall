@@ -287,6 +287,31 @@ async function checkMeterLayout(page, width, height) {
       document.getElementById('metricPopupWindow').textContent.includes('range');
   });
   if (!reached) throw new Error('Cannot reach chart close at ' + width + 'x' + height);
+  const positions = await page.evaluate(() => {
+    const game = window.voxGame;
+    const details = document.getElementById('metricResonanceDetails');
+    const value = document.getElementById('metricPopupValue');
+    const numbers = document.getElementById('metricResonanceNumbers');
+    if (details.hidden || details.open) return false;
+    const own = Object.hasOwn(game, '_avgSummary'), previous = game._avgSummary;
+    try {
+      // Exercise presentation without synthesizing user measurements in the analyzer.
+      game._avgSummary = () => ({ meanRes: 0, spacing: 938 });
+      game._updatePopupValue('resonance');
+      if (value.textContent !== 'Lower' || !numbers.textContent.includes('938 Hz') ||
+          !numbers.textContent.startsWith('0%')) return false;
+      details.open = true;
+      const popup = document.getElementById('metricPopup');
+      if (popup.scrollWidth > popup.clientWidth + 1) return false;
+      game._avgSummary = () => null;
+      game._updatePopupValue('resonance');
+      return value.textContent === '—' && numbers.textContent === '—';
+    } finally {
+      if (own) game._avgSummary = previous;
+      else delete game._avgSummary;
+    }
+  });
+  if (!positions) throw new Error('Inconsistent resonance cue or measurement details at ' + width + 'x' + height);
   await page.keyboard.press('Escape');
   if (!await page.$eval(selector, el => el === document.activeElement && !document.getElementById('app').inert)) {
     throw new Error('Missing focus after closing chart');

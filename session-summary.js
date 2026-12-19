@@ -1,4 +1,5 @@
 import { RESONANCE_POPULATION_SPAN } from './resonance-metric.js';
+import { positionWord } from './resonance-display.js';
 
 // Each admitted sample-clock measurement has the same duration. Counting
 // rounded hertz keeps the full distribution in constant space, even after
@@ -72,7 +73,8 @@ export function liveSummary(sess) {
   const note = !enough ? share + ' For a clearer reading, record a comfortable, steady vowel.'
     : share + (coverage < 0.35 ? ' Limited evidence. Repeat the same vowel in quiet before comparing.'
       : ' Compare recordings of the same words at a similar pitch.');
-  return { stats, note, groups: p.total >= 30 ? p.groups() : [] };
+  const position = positionWord(enough ? sess.resonanceSum / sess.resonanceWeight : null);
+  return { stats, position, note, groups: p.total >= 30 ? p.groups() : [] };
 }
 
 function drawDistribution(groups) {
@@ -97,7 +99,7 @@ function drawDistribution(groups) {
 }
 
 export function renderSummary(sess, hasClip) {
-  const { stats, note, groups } = liveSummary(sess);
+  const { stats, position, note, groups } = liveSummary(sess);
   document.getElementById('summaryReviewBtn').hidden = !hasClip;
   const mins = Math.floor(sess.duration / 60), secs = Math.floor(sess.duration % 60);
   const duration = sess.duration < 10 ? sess.duration.toFixed(1) + ' s' : (mins ? mins + ' min ' : '') + secs + ' s';
@@ -108,7 +110,16 @@ export function renderSummary(sess, hasClip) {
   grid.textContent = '';
   grid.hidden = !stats.length;
   const fragment = document.createDocumentFragment();
-  for (const s of stats) {
+  const mainStats = stats.slice(0, 2);
+  if (position) mainStats.push({ label: stats[2].label + ' range', value: position });
+  const details = document.getElementById('summaryNumbers');
+  details.hidden = !position || position === '—';
+  details.open = false;
+  document.getElementById('summaryMeasurements').textContent = details.hidden ? '' :
+    'Mean position ' + stats[2].value + ' along the meter.' +
+    (stats[3].value === '—' ? '' : ' Mean formant spacing ' + stats[3].value + '.') +
+    ' Lower, Middle and Upper refer to thirds of this range.';
+  for (const s of mainStats) {
     const item = document.createElement('div');
     const value = document.createElement('dd');
     const label = document.createElement('dt');

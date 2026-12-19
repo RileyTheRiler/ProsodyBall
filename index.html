@@ -373,9 +373,13 @@
           <div id="practiceFacts" hidden>
             <dl class="take-metrics">
               <div><dt>Median pitch</dt><dd id="practicePitch"></dd></div>
-              <div><dt>Formant spacing</dt><dd id="practiceSpacing"></dd></div>
+              <div><dt>Resonance</dt><dd id="practiceSpacing"></dd></div>
             </dl>
             <p id="practiceSupport"></p>
+            <details id="practiceNumbers" class="resonance-details" hidden>
+              <summary>See resonance measurements</summary>
+              <p id="practiceMeasurements"></p>
+            </details>
             <figure id="practiceChart">
               <figcaption id="practiceCaption"></figcaption>
               <div><canvas id="practiceCanvas" aria-hidden="true"></canvas><span id="practiceCursor" hidden></span></div>
@@ -508,6 +512,10 @@
             <p>Notice any effort, dryness or discomfort. You can take a break, stop here or choose an easier sound next time. Your comfort comes first.</p>
           </details>
           <dl id="summaryGrid"></dl>
+          <details id="summaryNumbers" class="resonance-details" hidden>
+            <summary>See resonance measurements</summary>
+            <p id="summaryMeasurements"></p>
+          </details>
           <figure id="summaryDistribution" hidden>
             <figcaption>Pitch distribution</figcaption>
             <div id="summaryBars" aria-hidden="true"></div>
@@ -671,7 +679,7 @@
           <span class="meter-value" id="valPitch">— Hz</span>
           <span class="meter-bar-bg" aria-hidden="true"><span class="meter-band" id="targetPitch" hidden></span><span class="meter-bar-fill" id="meterPitch"></span></span>
         </button>
-        <button class="meter" type="button" data-metric="resonance" aria-haspopup="dialog" aria-describedby="meterWindow targetResonanceText">
+        <button class="meter" type="button" data-metric="resonance" aria-haspopup="dialog" aria-describedby="meterWindow targetResonanceText liveScaleLabel">
           <span class="meter-label">Resonance<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M4 20l6-6M20 4l-6 6"/></svg></span>
           <span class="meter-value" id="valResonance">—</span>
           <span class="meter-bar-bg" aria-hidden="true"><span class="meter-band" id="targetResonance" hidden></span><span class="meter-bar-fill" id="meterResonance"></span></span>
@@ -701,7 +709,7 @@
               <option value="range">Range (st)</option>
             </select>
           </label>
-          <p>Markers follow your voice now. Gaps mean no clear reading. <span id="targetPitchText"></span><span id="targetResonanceText"></span><span id="liveScaleLabel">Resonance uses the default range.</span></p>
+          <p>Markers follow your voice now. Gaps mean no clear reading. <span id="targetPitchText"></span><span id="targetResonanceText"></span><span id="liveScaleLabel">Resonance uses the default range.</span> Lower, Middle and Upper show thirds of that range.</p>
         </div>
         <details class="voice-inspect" id="vowelDrill">
           <summary>Compare a held vowel</summary>
@@ -851,6 +859,11 @@
       <div id="metricPopupWindow"></div>
       <canvas id="metricPopupCanvas" aria-hidden="true"></canvas>
       <p id="metricPopupDesc"></p>
+      <details id="metricResonanceDetails" class="resonance-details" hidden>
+        <summary>See resonance measurements</summary>
+        <p id="metricResonanceNumbers"></p>
+        <p>The percentage shows position on this meter. Hz shows estimated formant spacing. A change in the meter range can move the position even with the same sound.</p>
+      </details>
       <button id="voiceMapResetBtn" type="button">Clear map</button>
     </section>
   </div>
@@ -961,7 +974,7 @@
         <p id="reviewGuidance"></p>
         <p id="reviewSupport"></p>
         <details id="reviewDetails">
-          <summary>How to read these numbers</summary>
+          <summary>Measurements and ranges</summary>
           <p>Pitch tracks the rate of vocal vibration. Its range covers the middle 80% of detected pitches. Other periodic sounds can register too.</p>
           <p>The resonance cue is the median estimated spacing of formants, the frequencies your vocal tract emphasizes. The range covers the middle half of accepted estimates. Pitch, vowel, microphone and noise can all change it.</p>
           <p id="reviewScale"></p>

@@ -129,7 +129,7 @@ export function drawHistory(canvas, history, metric, now) {
   const spectrum = metric === 'spectrum';
   const duration = spectrum ? SPECTRUM_SECONDS : SECONDS;
   const font = h > 170 ? 13 : 11;
-  const left = 12 + font * (unit === '%' ? 2.6 : 4.3), top = 12;
+  const left = 12 + font * (unit === '%' && metric !== 'resonance' ? 2.6 : 4.3), top = 12;
   const width = w - left - 10, height = h - top - 25;
   if (width < 1 || height < 1) return;
   const Y = v => top + height * (1 - v);
@@ -146,7 +146,8 @@ export function drawHistory(canvas, history, metric, now) {
   ctx.lineWidth = 1;
   for (const tick of ticks) {
     const y = Y(spectrum ? tick / SPECTRUM_HZ : unit === '%' ? tick / 100 : scale(tick));
-    ctx.fillText(tick + unit, left - 6, y);
+    const label = metric === 'resonance' ? ['Lower', 'Middle', 'Upper'][tick / 50] : tick + unit;
+    ctx.fillText(label, left - 6, y);
     ctx.beginPath();
     ctx.moveTo(left, y);
     ctx.lineTo(left + width, y);

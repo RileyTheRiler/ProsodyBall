@@ -1,6 +1,7 @@
 import { checkRecordingSize, reviewAudio, sectionAudio, playbackWav } from './recording-review-client.js';
 import { analyzeSection } from './recording-analysis.js';
 import { ReferencePlayer } from './review-listening.js';
+import { meterRange, positionWord, recordedNumbers } from './resonance-display.js';
 import { holdCaution, showMeasurements, spacingDirection, spacingMessage } from './hold-comparison.js';
 
 export const AXIS = 33; // keep the cursor and time series clear of the Hz labels
@@ -521,8 +522,8 @@ export class RecordingReview {
     this.el('Results').hidden = false;
     this.el('Pitch').textContent = r.pitch ? Hz(r.pitch.medianHz) : '—';
     this.el('PitchRange').textContent = r.pitch ? range(r.pitch) : 'No clear pitch';
-    this.el('Spacing').textContent = r.resonance ? Hz(r.resonance.spacingHz) : '—';
-    this.el('SpacingRange').textContent = r.resonance ? range(r.resonance) : 'Too little evidence';
+    this.el('Spacing').textContent = positionWord(r.resonance?.control);
+    this.el('SpacingRange').textContent = r.resonance ? meterRange(r.span) : 'Too little evidence';
     this.el('PitchTab').disabled = !r.pitch;
     this.el('SpacingTab').disabled = !r.resonance;
     this.el('Player').hidden = false;
@@ -533,11 +534,8 @@ export class RecordingReview {
       + ' pitched audio supported a formant estimate (' + Math.round(100 * r.coverage) + '%).'
       + (r.clippedSec ? ' Overloaded windows skipped · ' + seconds(r.clippedSec) + '.' : '');
     this.el('Scale').hidden = !r.resonance;
-    if (r.resonance) {
-      this.el('Scale').textContent = 'On the ' + (r.span.source === 'population' ? 'default' : 'personal')
-        + ' meter, the spacing estimate falls at ' + Math.round(100 * r.resonance.control)
-        + '%. This is a position within a range. The live meter smooths recent sounds, so it can differ from this recording median.';
-    }
+    this.el('Scale').textContent = r.resonance ? recordedNumbers(r) +
+      ' Lower, Middle and Upper refer to thirds of the meter. Live smoothing can give a different result.' : '';
     this.select(this.isPitch || !r.resonance);
     this.renderComparison();
     this.playState();

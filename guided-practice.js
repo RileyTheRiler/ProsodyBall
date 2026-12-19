@@ -1,6 +1,7 @@
 import { PRACTICE_PHRASES, practicePrompt, practiceTipForGoal, phraseFeedback } from './phrase-coach.js';
 import { localFeedbackVoice, buildPhraseSpeechSummary } from './speech-feedback.js';
 import { reviewAudio } from './recording-review-client.js';
+import { meterRange, positionWord, recordedNumbers } from './resonance-display.js';
 import { AXIS, drawTrack } from './recording-review.js';
 
 const el = id => document.getElementById('practice' + id);
@@ -68,7 +69,9 @@ export class GuidedPracticeView {
     el('Cursor').hidden = true;
     el('Facts').hidden = true;
     el('Takeaway').textContent = '';
-    for (const id of ['Pitch', 'Spacing', 'Support', 'Caption']) el(id).textContent = '';
+    el('Numbers').hidden = true;
+    el('Numbers').open = false;
+    for (const id of ['Pitch', 'Spacing', 'Support', 'Caption', 'Measurements']) el(id).textContent = '';
     const canvas = el('Canvas');
     canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height);
   }
@@ -164,9 +167,12 @@ export class GuidedPracticeView {
       el('Facts').hidden = !r.pitch;
       if (!r.pitch) return;
       el('Pitch').textContent = hz(r.pitch.medianHz);
-      el('Spacing').textContent = hz(r.resonance?.spacingHz);
+      el('Spacing').textContent = positionWord(r.resonance?.control);
+      const measurements = recordedNumbers(r);
+      el('Measurements').textContent = measurements;
+      el('Numbers').hidden = !measurements;
       const spacing = r.resonance
-        ? 'Spacing estimated for ' + Math.round(100 * r.coverage) + '% of pitched audio.'
+        ? meterRange(r.span) + ' · Resonance available for ' + Math.round(100 * r.coverage) + '% of pitched audio.'
         : 'Too little clear vowel sound to estimate spacing.';
       el('Support').textContent = r.voicedSec.toFixed(1) + ' s pitched. ' + spacing;
       el('Caption').textContent = 'Pitch in Hz' + (Number.isFinite(feedback.movement)

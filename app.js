@@ -1,4 +1,5 @@
 import { bindVowelDrill, drawEnvelope } from './vowel-drill.js';
+import { positionWord } from './resonance-display.js';
 import { colorMode, meterColor, updateBallColor } from './voice-color.js';
 import { ClipList } from './clips.js';
 import { PitchDistribution, renderSummary } from './session-summary.js';
@@ -3021,7 +3022,10 @@ export class VoxBallGame extends SessionController {
         this._showRecordingStatus('Take a moment to check in. Rest or sip some water if you’d like.', {tone:'info', autoHideMs:12000});
       }
       if (this.spokenSummary && second > 0 && second % 10 === 0) {
-        document.getElementById('statusLiveRegion').textContent = 'Pitch ' + this._pitchReadout() + '. Resonance ' + this._resonanceReadout();
+        const position = this._resonancePosition();
+        const resonance = position === '—' ? 'No clear resonance reading.' :
+          'Resonance in the ' + position.toLowerCase() + ' third of the meter.';
+        document.getElementById('statusLiveRegion').textContent = 'Pitch ' + this._pitchReadout() + '. ' + resonance;
       }
       if (this.warmStart != null) {
         const step = Math.floor((sess.duration - this.warmStart)/30);
@@ -3554,7 +3558,7 @@ export class VoxBallGame extends SessionController {
     els.resonance.style.opacity = resonance == null ? '0' : '1';
     if (resonance != null) els.resonance.style.left = clamp01(resonance) * 100 + '%';
     const pitchText = this._pitchReadout();
-    const resText = this._resonanceReadout();
+    const resText = this._resonancePosition();
     if (els.valPitch.textContent !== pitchText) els.valPitch.textContent = pitchText;
     if (els.valResonance.textContent !== resText) els.valResonance.textContent = resText;
 
@@ -3708,6 +3712,10 @@ export class VoxBallGame extends SessionController {
     return rich && s.spacing != null ? position + ' · ≈' + Math.round(s.spacing) + ' Hz spacing' : position;
   }
 
+  _resonancePosition() {
+    return positionWord(this._avgSummary('resonance')?.meanRes);
+  }
+
   _attackReadout() {
     const s = this._avgSummary('attack', true);
     if (!s) return '—';
@@ -3727,7 +3735,7 @@ export class VoxBallGame extends SessionController {
   _metricValue(metric) {
     switch (metric) {
       case 'pitch': return this._pitchReadout(true);
-      case 'resonance': return this._resonanceReadout(true);
+      case 'resonance': return this._resonancePosition();
       case 'voicemap': return this._voiceMapReadout();
       case 'bounce': return measuredPitch(this.analyzer) != null ? Math.round(this.analyzer.metrics.bounce * 100) + '% now' : '—';
       case 'weight': return this._weightReadout();
@@ -3847,7 +3855,7 @@ export class VoxBallGame extends SessionController {
   _voiceMapReadout() {
     const s = this._voiceMapStatsFresh();
     if (!s || s.n < 10) return '—';
-    return 'Median ' + Math.round(s.medianHz) + ' Hz · ' + Math.round(s.medianRes * 100) + '%';
+    return 'Median ' + Math.round(s.medianHz) + ' Hz · ' + positionWord(s.medianRes);
   }
 
   _drawVoiceMap(canvasId) {
@@ -3859,7 +3867,7 @@ export class VoxBallGame extends SessionController {
     const MIN_HZ = 50, MAX_HZ = 600;
     const TRAIL_SECS = 4;
     // The card and the focus popup share this renderer; the popup earns slightly larger
-    // type and the resonance tick percentages that would be clutter at card size.
+    // type and a label for the middle of the resonance range.
     const large = h / dpr > 160;
     const fontPx = (large ? 13 : 11) * dpr;
     // Mark sizes scale with the canvas (floored at dpr) so fireflies/comet keep the same
@@ -3892,18 +3900,18 @@ export class VoxBallGame extends SessionController {
     for (const r of [0.25, 0.5, 0.75]) {
       const x = X(r);
       ctx.beginPath(); ctx.moveTo(x, h); ctx.lineTo(x, h - 4 * dpr); ctx.stroke();
-      if (large) {
+      if (large && r === 0.5) {
         ctx.fillStyle = '#b4bad4';
         ctx.textAlign = 'center';
-        ctx.fillText(`${Math.round(r * 100)}`, x, h - 8 * dpr);
+        ctx.fillText('Middle', x, h - 8 * dpr);
       }
     }
     ctx.textBaseline = 'alphabetic';
     ctx.fillStyle = '#b4bad4';
     ctx.textAlign = 'left';
-    ctx.fillText('0%', gutter, h - 3 * dpr);
+    ctx.fillText('Lower', gutter, h - 3 * dpr);
     ctx.textAlign = 'right';
-    ctx.fillText('100%', w - gutter, h - 3 * dpr);
+    ctx.fillText('Upper', w - gutter, h - 3 * dpr);
 
     // Personal practice zone from the user's own pitch/resonance vibration rules
     // A SUSPENDED rule does not draw a target zone. The zone is the user's own goal read off
@@ -4042,7 +4050,7 @@ export class VoxBallGame extends SessionController {
 
     const copy = {
       pitch: ['Pitch', 'Pitch is how high or low your voice sounds. The marker follows the current fundamental frequency from 50 to 600 Hz. Equal steps on the chart cover equal musical intervals. Try a comfortable phrase twice and listen for how the ending moves.'],
-      resonance: ['Resonance', 'The marker follows estimated formant spacing, a cue to vocal resonance. The percentage is a position in the selected range. Vowel, pitch, microphone and noise can change the result. Compare the same phrase at a similar pitch. If the line has gaps, record a take for a second analysis.'],
+      resonance: ['Resonance', 'Lower, Middle and Upper show thirds of the selected range. The marker follows estimated formant spacing. Vowel, pitch, microphone and noise can move it. Compare the same phrase at a similar pitch. If there are gaps, try recording a take.'],
       bounce: ['Inflection', 'This relative cue rises with recent pitch movement. Try a statement and a question using the same words. Either amount of movement can suit your goal.'],
       vowels: ['Vowels', 'Dots show recent estimates of the first two formants, F1 and F2. Higher F1 is lower on the plot. Higher F2 is to the left. The letter pairs are approximate English examples and vary with speaker and accent.'],
       spectrum: ['Spectrogram', 'The chart shows sound energy after input filtering. Time runs left to right and frequency rises from 0 to 5,000 Hz. Brighter bands have more energy. They can be individual harmonics, background sounds or resonances.'],
@@ -4051,6 +4059,9 @@ export class VoxBallGame extends SessionController {
       voicemap: ['Voice map', 'Pitch rises vertically and resonance position increases to the right. Dots show recent paired measurements. The bright dot follows the latest pair. The ellipse shows typical variation. A rectangle shows your chosen alert thresholds, if set. Clearing the map keeps your calibration and session totals.'],
     };
     [title.textContent, desc.textContent] = copy[metric];
+    const measurements = document.getElementById('metricResonanceDetails');
+    measurements.hidden = metric !== 'resonance';
+    measurements.open = false;
     backdrop.classList.add('show');
     popup.scrollTop = 0;
     this._updatePopupValue(metric);
@@ -4064,6 +4075,7 @@ export class VoxBallGame extends SessionController {
 
   _closeMetricPopup() {
     this.metricPopupOpen = null;
+    document.getElementById('metricResonanceNumbers').textContent = '';
     this.dialogManager.deactivate(document.getElementById('metricPopup'));
     document.getElementById('metricPopupBackdrop').classList.remove('show');
     this._lastChartPaint = -Infinity;
@@ -4085,6 +4097,11 @@ export class VoxBallGame extends SessionController {
       voicemap: scale + ' · Up to 90s of paired readings',
     };
     const text = this._metricValue(metric);
+    if (metric === 'resonance') {
+      const numbers = document.getElementById('metricResonanceNumbers');
+      const reading = this._resonanceReadout(true);
+      if (numbers.textContent !== reading) numbers.textContent = reading;
+    }
     if (value.textContent !== text) value.textContent = text;
     if (caption.textContent !== labels[metric]) caption.textContent = labels[metric];
   }

@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'prosodyball-shell-';
-const CACHE_NAME = `${CACHE_PREFIX}v49`;
+const CACHE_NAME = `${CACHE_PREFIX}v50`;
 const APP_SHELL = [
   './',
   './index.html',
@@ -35,6 +35,7 @@ const APP_SHELL = [
   './voice-analyzer.js',
   './vowel-drill.js',
   './hold-comparison.js',
+  './resonance-display.js',
   './live-feedback.js',
   './voice-scene.js',
   './voice-color.js',

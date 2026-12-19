@@ -63,6 +63,15 @@ export async function checkRecordingReview(page, { offline = false } = {}) {
       || check.progress || check.overflow > 1) {
     throw new Error('Recorded measurements failed ' + JSON.stringify(check));
   }
+  if (!await page.evaluate(() => {
+    const { control, spacingHz } = window.voxGame.review.result.resonance;
+    const position = control < 1 / 3 ? 'Lower' : control < 2 / 3 ? 'Middle' : 'Upper';
+    const expected = Math.round(spacingHz).toLocaleString() + ' Hz';
+    return document.getElementById('reviewSpacing').textContent === position &&
+      document.getElementById('reviewSpacingRange').textContent === 'Default range' &&
+      !document.getElementById('reviewDetails').open &&
+      document.getElementById('reviewScale').textContent.includes(expected);
+  })) throw new Error('Recorded cue did not match the measured spacing or range');
   if (!offline) await page.evaluate(async () => {
     // Browsers without module workers still need working cancellation
     // and the same pitch, spacing and missing frames.

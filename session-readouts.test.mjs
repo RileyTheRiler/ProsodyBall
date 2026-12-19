@@ -78,13 +78,18 @@ test('summary and window weight identical frames equally and reset control on sp
   }
   const element = () => ({ style: {}, children: [], append(...nodes) { this.children.push(...nodes); },
     classList: { add() {} } });
-  const grid = element();
-  t.mock.method(document, 'getElementById', id => id === 'summaryGrid' ? grid : element());
+  const grid = element(), numbers = element(), details = element();
+  const elements = { summaryGrid: grid, summaryMeasurements: numbers, summaryNumbers: details };
+  t.mock.method(document, 'getElementById', id => elements[id] || element());
   document.createDocumentFragment = document.createElement = element;
   game._showSessionSummary();
   const mean = game._avgSummary('resonance').meanRes;
   assert.ok(Math.abs(mean - 0.82 / 1.1) < 1e-9);
-  assert.equal(grid.children[0].children[2].children[1].textContent, Math.round(mean * 100) + '%');
+  assert.equal(grid.children[0].children[2].children[1].textContent, 'Upper');
+  assert.equal(game._metricValue('resonance'), 'Upper');
+  assert.equal(details.hidden, false);
+  assert.equal(details.open, false);
+  assert.ok(numbers.textContent.includes(Math.round(mean * 100) + '% along the meter'));
   a.pitchConfidence = 0.2;
   game._accumulateMeasurement(1 / 60);
   a.pitchConfidence = 1;
@@ -97,6 +102,10 @@ test('summary and window weight identical frames equally and reset control on sp
   assert.equal(game.session.resonanceWeight, 0);
   assert.equal(game._avgSummary('resonance'), null);
   assert.equal(game.session.absoluteCount, 10);
+  assert.equal(game._metricValue('resonance'), '—');
+  game._showSessionSummary();
+  assert.equal(details.hidden, true);
+  assert.equal(numbers.textContent, '');
 });
 
 test('alerts use measured pitch even at adapted zero energy, then clear immediately on gaps', () => {

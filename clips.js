@@ -1,4 +1,5 @@
 import { RECORDING_LIMITS, retainedAudioBytes } from './recording-lifecycle.js';
+import { meterRange, positionWord } from './resonance-display.js';
 
 const byId = id => document.getElementById(id);
 const text = (tag, className, textContent) => Object.assign(document.createElement(tag), { className, textContent });
@@ -10,6 +11,8 @@ export function clipSummary(result) {
   return {
     pitch: result.pitch?.medianHz ?? null,
     spacing: result.resonance?.spacingHz ?? null,
+    ...(Number.isFinite(result.resonance?.control)
+      ? { position: result.resonance.control, range: meterRange(result.span) } : {}),
     coverage: result.coverage,
     duration: result.duration,
   };
@@ -19,6 +22,10 @@ export function clipReadout(clip) {
   const r = clip.reviewed;
   if (r) {
     if (!r.pitch) return 'Review found too little clear pitch.';
+    if (Number.isFinite(r.position)) {
+      return 'Median pitch ' + hz(r.pitch) + ' · Resonance ' + positionWord(r.position) +
+        ' · ' + r.range + ' · ' + Math.round(100 * r.coverage) + '% coverage';
+    }
     return 'Median pitch ' + hz(r.pitch) + (r.spacing
       ? ' · Spacing ' + hz(r.spacing) + ' (' + Math.round(100 * r.coverage) + '% coverage)'
       : ' · No spacing estimate');
@@ -29,6 +36,10 @@ export function clipReadout(clip) {
   // need explicit confirmation in recording review.
   const voiced = Math.round(m.voicedRatio * m.sampleCount);
   const enough = Number.isFinite(m.resonanceAvg) && m.resonanceSamples >= 8 && m.resonanceSamples >= 0.12 * voiced;
+  if (clip.reviewSettings?.span) {
+    return 'Live averages · ' + hz(m.pitchAvgHz) + ' pitch · Resonance ' +
+      (enough ? positionWord(m.resonanceAvg) + ' · ' + meterRange(clip.reviewSettings.span) : '—');
+  }
   const resonance = enough ? Math.round(100 * m.resonanceAvg) + '%' : '—';
   return 'Live averages · ' + hz(m.pitchAvgHz) + ' pitch · ' + resonance + ' resonance';
 }
