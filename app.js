@@ -451,6 +451,7 @@ export class VoiceAnalyzer {
     this._lastValidRef = [0, 0, 0, 0];
     this._lastValidRefAge = [Infinity, Infinity, Infinity, Infinity];
     this._lpcSolveCount = 0;             // LPC solves this session; tools/estimator-budget.mjs
+    this._ringSolveCount = 0;            // the ring's own solves (pooled frames only)
     // Cross-estimator agreement (§3.4). The secondaries never redefine the scale; they produce
     // this one number and nothing else.
     this.crossEstimatorAgreement = null; // null = no check has run yet
@@ -886,6 +887,7 @@ export class VoiceAnalyzer {
     this._lastValidRef = [0, 0, 0, 0];
     this._lastValidRefAge = [Infinity, Infinity, Infinity, Infinity];
     this._lpcSolveCount = 0;
+    this._ringSolveCount = 0;
     this.crossEstimatorAgreement = null;
     this.crossCheckDeltaFHz = { cepstral: 0, harmonic: 0 };
     this._crossPool = { cepstral: [], harmonic: [] };
@@ -3521,6 +3523,7 @@ export class VoiceAnalyzer {
     if (!this.frameValid || this.rhoticFrame) return;
     const ceilingHz = this.ringCeilingHz || LPC_DEFAULT_CEILING_HZ;
     const r = this._resonanceLPC({ ceilingHz, limitsFollowCeiling: true });
+    this._ringSolveCount++;     // kept apart from _lpcSolveCount (the naming path's one solve per frame)
     const m = (r && r.measured) || [0, 0, 0, 0];
     const v = frameValidity(m, { bandwidths: r.bandwidths, residual: r.modelResidual });
     const f = v.accepted || m;

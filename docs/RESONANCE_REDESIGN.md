@@ -2064,6 +2064,6 @@ and `formantPattern` keep the fixed pass, so their outputs are unchanged.
 | Natural speech vs Praat, sentence p90 | 4.2 pts | 4.7 pts |
 | Cost per frame | 1.49 ms | 1.52 ms |
 
-The extra solve runs only on pooled frames and is not counted in `_lpcSolveCount`, which tracks
+The extra solve runs only on pooled frames and is counted in `_ringSolveCount`, kept apart from `_lpcSolveCount`, which tracks
 the naming path's once-per-frame discipline. Still open: whether F4 being present or absent
 changes the fit (median 1.2%, p10–p90 −6% to +8.5%), and the remaining ~20% under-tracking at +16%.
