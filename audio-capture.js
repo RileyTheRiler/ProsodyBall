@@ -67,7 +67,7 @@ export async function attachCapture(analyzer, highPass) {
       energy();
       formants();
       consonants();
-      analyzer._analyzeFrame(dt, end / ctx.sampleRate);
+      analyzer._analyzeFrame(dt, end / ctx.sampleRate, main.magnitude);
       handle.onFrame?.(analyzer.timeDomainData, end);
     } finally {
       node.port.postMessage(samples, [samples.buffer]);

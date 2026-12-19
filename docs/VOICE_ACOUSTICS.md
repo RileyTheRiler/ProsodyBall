@@ -159,6 +159,11 @@ needs a timed window. A single pitch has no range to report.
   and a Gaussian lag window with a width of one eighth of the pitch,
   capped at 60 Hz. These are engineering settings. The live analyzer
   searches for roots of just one polynomial at the selected ceiling.
+- **Room noise.** The room check and pause updates read each window's
+  spectrum before temporal smoothing. Otherwise a word can linger in the
+  first silent frames and raise the apparent noise level. A pitched frame
+  above the voicing threshold cannot update this spectral background.
+  Formant checks compare the same unsmoothed spectrum with the room.
 - **Noise conditioning.** When the 2–4.8 kHz band is less than 10 dB above
   calibrated room power, a reliable pitch can enable an extra check. If the
   waveform repeats over up to four periods, the solver lowers the low-pass
@@ -214,11 +219,39 @@ node --test formant-estimator.test.mjs resonance-noise.test.mjs resonance-freshn
 node tools/frame-validity.mjs --capture --rate=48000 --seed=3 --check
 ```
 
-In the second command’s synthetic 12 dB white-noise condition, 92.8% of
+In the second command’s synthetic 12 dB white-noise condition, 92.5% of
 displayed readings were within 5% of the generated spacing. The analyzer
-withheld 88.3% of all frames. Only 335 of 4,020 frames had enough F3 energy
+withheld 88.7% of all frames. Only 335 of 4,020 frames had enough F3 energy
 to count toward eligible recall, all on /ɛ/. It gave an accurate reading on
 61.2% of those frames. These are engineering checks on overlapping windows.
 [Published live LPC usability work](https://www.isca-archive.org/interspeech_2025/mcallister25_interspeech.html)
 supports the feasibility of visual feedback. Clinical accuracy and benefits
 for this app remain unestablished.
+
+### Live replay of labeled speech
+
+Follow the [data and scoring instructions](RECORDING_REVIEW.md#how-to-reproduce-the-measurement-check)
+and run `node tools/recording-benchmark.mjs --live --split=holdout`.
+The table counts estimates within 5% of the reference, out of estimates
+available. There are 1,200 pitch targets and 913 eligible spacing targets
+from 100 speakers. A missing estimate is a gap. For example, the revised
+clean run missed 99 centers and 6 whole vowels. The comparison starts
+with commit 9dcef2a, before the live weighting, timing and room changes.
+It uses the same replay harness for both versions.
+
+| Condition | Pitch at center | Spacing at center | Median spacing across vowel | Median spacing error across emitted vowels |
+| --- | ---: | ---: | ---: | ---: |
+| Earlier clean replay | 1,172 / 1,200 | 327 / 627 | 532 / 900 | 3.88% |
+| Revised clean replay | 1,172 / 1,200 | 725 / 814 | 824 / 907 | 0.94% |
+| Added white noise, 20 dB | 1,171 / 1,200 | 607 / 715 | 779 / 882 | 1.27% |
+| Added white noise, 12 dB | 1,170 / 1,200 | 278 / 361 | 576 / 710 | 1.82% |
+
+The result depends on when the measurement is sampled. A median over a
+vowel can be accurate even if the live indicator was still warming up at
+the steady-state center. At F0 of at least 260 Hz, 58 of 67 available
+clean vowel medians were within 5%, out of 68 targets. With 12 dB white
+noise this fell to 38 of 51. The 90th-percentile error reached 22.9%
+in this smaller noisy group. Use playback and compare repeated sounds.
+These results describe this corpus of isolated words and the replay
+settings. They cannot predict a particular client's voice, microphone
+or conversational speech.

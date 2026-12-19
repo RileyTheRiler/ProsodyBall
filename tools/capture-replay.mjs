@@ -40,6 +40,6 @@ export function createCaptureReplay(analyzer) {
     formants();
     consonants();
     elapsed += dt;
-    analyzer._analyzeFrame(dt, elapsed);
+    analyzer._analyzeFrame(dt, elapsed, main.magnitude);
   };
 }

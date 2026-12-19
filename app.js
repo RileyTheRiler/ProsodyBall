@@ -1,4 +1,5 @@
 import { colorMode, updateBallColor } from './voice-color.js';
+import { Spectrum } from './audio-spectrum.js';
 import { ClipList } from './clips.js';
 import { PitchDistribution, renderSummary } from './session-summary.js';
 import { sampleHistory, drawHistory, pitchAxis, sizeChart } from './meter-charts.js';
@@ -222,6 +223,7 @@ export class VoiceAnalyzer {
     this.lastVoicedHz = 0;
     this.smoothPitchHz = 160; // smoothed Hz for color mapping
     this.inputRms = 0; // RMS of the latest analysis window (absolute, not normalized)
+    this._roomFft = null;
     this._pitchWorkspace = {};
     this._resonanceVoicingWorkspace = {};
     this.pitchConfidence = 0;  // 0=unreliable, 1=very confident (from YIN CMND)
@@ -782,6 +784,7 @@ export class VoiceAnalyzer {
     this.energyBaselineWindow = [];
     this.energyPercentiles = { p50: 0.002, p75: 0.004, p90: 0.008 };
     this.smoothPitchHz = 160;
+    this._roomFft = null;
     this._pitchWorkspace = {};
     this.pitchConfidence = 0;
     this.lastPitch = this.lastVoicedHz = 0;
@@ -1467,7 +1470,20 @@ export class VoiceAnalyzer {
     this.resonanceSuppressReason = reason;
   }
 
-  _analyzeFrame(dt, now) {
+  // Analyze this window alone when measuring the room. The smoothed
+  // spectrum can still contain the preceding word in a silent pause.
+  // Worklet capture already has the transform. The AnalyserNode fallback
+  // needs its own only for calibration, pause updates and per-pole checks.
+  _currentMagnitude(current) {
+    if (current) return current;
+    if (this._roomFft?.window.length !== this.timeDomainData.length) {
+      this._roomFft = new Spectrum(this.timeDomainData.length);
+    }
+    this._roomFft.transform(this.timeDomainData);
+    return this._roomFft.magnitude;
+  }
+
+  _analyzeFrame(dt, now, currentSpectrum = null) {
     if (this.feedbackPaused) return;
     this.lastAnalysisAt = performance.now();
     this.onsetMeasurement = null;
@@ -1504,14 +1520,14 @@ export class VoiceAnalyzer {
       for (let i = 0; i < this.hfFrequencyData.length; i++) hfSample += this.hfFrequencyData[i];
       this.hfCalibrationSamples.push(hfSample / (this.hfFrequencyData.length * 255));
 
-      if (!this.capture) this.analyser.getFloatFrequencyData(this.frequencyData);
+      const calibrationMag = this._currentMagnitude(currentSpectrum);
       if (!this.noiseSpectralProfile) {
         this.noiseSpectralProfile = new Float32Array(this.frequencyData.length);
       }
       const frameMags = new Float32Array(this.frequencyData.length);
       this.noiseCalibrationMags.push(frameMags);
       for (let i = 0; i < this.frequencyData.length; i++) {
-        const mag = Math.pow(10, this.frequencyData[i] / 20);
+        const mag = calibrationMag[i];
         this.noiseSpectralProfile[i] += mag;
         frameMags[i] = mag;
       }
@@ -1580,10 +1596,13 @@ export class VoiceAnalyzer {
     this.overSubFactor = adaptiveOverSubtraction(this.snrDbSmoothed);
     const snrBinHz = this.audioCtx.sampleRate / this.analyser.fftSize;
     const SNR_LO_HZ = SNR_VOICE_BAND_LO_HZ, SNR_HI_HZ = SNR_VOICE_BAND_HI_HZ; // voice band (from spec); excludes <300 Hz rumble
-    const profileRate = rms < this.noiseFloor * 1.5 ? NOISE_PROFILE_UPDATE_RATE : 0; // pause → update
-    if (this.isCalibrated && this.noiseSpectralProfile) {
+    const profileRate = rms < this.noiseFloor * 1.5 && !(pitch > 0 && this.pitchConfidence > 0.35)
+      ? NOISE_PROFILE_UPDATE_RATE : 0;
+    const profiled = this.isCalibrated && this.noiseSpectralProfile;
+    const raw = profiled || profileRate ? this._currentMagnitude(currentSpectrum) : null;
+    if (profiled) {
       let snrSigPow = 0, snrNoisePow = 0;
-      // This frame's spectrum BEFORE subtraction, kept for the per-formant noise test in the
+      // This frame's spectrum before smoothing or subtraction, for the per-formant noise test in the
       // canonical path (formantMaskedByNoise). After subtraction every band looks clean, which
       // is exactly what that test must not be fooled by.
       if (!this._rawSpectrumMag || this._rawSpectrumMag.length !== this.frequencyData.length) {
@@ -1592,15 +1611,15 @@ export class VoiceAnalyzer {
       this._rawSpectrumFrame = this._resFrameSeq + 1;
       for (let i = 0; i < this.frequencyData.length; i++) {
         let signalMag = Math.pow(10, this.frequencyData[i] / 20);
-        this._rawSpectrumMag[i] = signalMag;
+        this._rawSpectrumMag[i] = raw[i];
         if (profileRate > 0) {
           // A pause frame is a fresh ambient sample: nudge the per-bin profile toward it.
-          this.noiseSpectralProfile[i] += (signalMag - this.noiseSpectralProfile[i]) * profileRate;
+          this.noiseSpectralProfile[i] += (raw[i] - this.noiseSpectralProfile[i]) * profileRate;
         }
         let noiseMag = this.noiseSpectralProfile[i] || 0;
         const fHz = i * snrBinHz;
         if (fHz >= SNR_LO_HZ && fHz <= SNR_HI_HZ) {
-          snrSigPow += signalMag * signalMag;
+          snrSigPow += (profileRate ? raw[i] : signalMag) ** 2;
           snrNoisePow += noiseMag * noiseMag;
         }
         // SNR-adaptive over-subtraction (floor 0.01) — replaces the old constant 1.5.
@@ -1624,14 +1643,15 @@ export class VoiceAnalyzer {
         const fHz = i * snrBinHz;
         if (fHz < SNR_LO_HZ) continue;
         if (fHz > SNR_HI_HZ) break;
-        const signalMag = Math.pow(10, this.frequencyData[i] / 20);
+        const signalMag = profileRate ? raw[i] : Math.pow(10, this.frequencyData[i] / 20);
         snrSigPow += signalMag * signalMag;
       }
-      if (profileRate > 0 && snrSigPow > 0) {
-        // Pause frame: seed on the first one, then track the room like the per-bin profile does.
+      if (profileRate) {
+        // Silence is a valid observation, including on a digital input.
+        const ambientPow = Math.max(1e-12, snrSigPow);
         this.voiceBandNoisePow = this.voiceBandNoisePow > 0
-          ? this.voiceBandNoisePow + (snrSigPow - this.voiceBandNoisePow) * profileRate
-          : snrSigPow;
+          ? this.voiceBandNoisePow + (ambientPow - this.voiceBandNoisePow) * profileRate
+          : ambientPow;
       }
       this.snrDb = this.voiceBandNoisePow > 0
         // Until a pause has been observed there is no voice-band noise estimate yet, so keep
