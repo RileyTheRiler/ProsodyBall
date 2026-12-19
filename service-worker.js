@@ -1,9 +1,10 @@
 const CACHE_PREFIX = 'prosodyball-shell-';
-const CACHE_NAME = `${CACHE_PREFIX}v11`;
+const CACHE_NAME = `${CACHE_PREFIX}v12`;
 const APP_SHELL = [
   './',
   './index.html',
   './app.js',
+  './formant-estimator.js',
   './audio-capture.js',
   './audio-spectrum.js',
   './capture-worklet.js',

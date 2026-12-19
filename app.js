@@ -1,3 +1,4 @@
+import { F3_FLOOR_HZ, hasRhoticBand, LpcEstimator } from './formant-estimator.js';
 import { attachCapture, clippedWindow, captureSuffix } from './audio-capture.js';
 import { safeStorage } from './safe-storage.js';
 import { computeProsodyScore, computeRawProsody, pitchHzToPosition, getMicDiagnostics, ensureAudioContextRunning, clamp01, computeFrameReliability, normalizeAgainstPercentiles, normalizeAgainstRange, computeWeightTarget, computeAttackHardness, computeGenderScore, genderScoreToHue, computeSpectralCentroid, fitFormantDispersion, formantEstimateConfidence, computeCepstrum, computeCPP, computeGenderScoreMulti, computeModalF0Femininity, computeSibilantFemininity, dispersionToFemininity, cppToFemininity, aPosterioriSnrDb, snrToConfidence, snrTier, adaptiveOverSubtraction, NOISE_PROFILE_UPDATE_RATE, steadyStateWeight, selectResonanceMethod, FEMINIZATION_CUE_WEIGHTS, MASCULINIZATION_CUE_WEIGHTS, pitchHzToLogPosition, semitoneSpread, noiseCalibrationKeepMask, roomCheckLooksLikeSpeech, summarizeVoiceCloud, voiceMapZoneFromRules, fitPersonalRange, rangeFromExtremeSamples, summarizeClipMetrics, summarizePhraseTake, fitFormantScale, formantPatternResiduals, resonanceAbsoluteV2, poolFormantScale, resonanceScoreV1, classifyVowel, f2PositionFromResidual, normalizeResidualScale, VOWEL_TEMPLATE_FORMANTS, VOWEL_TEMPLATES, adaptVowelTemplates, ResonanceAggregator, frameValidity, formantMeasurementNoise, crossEstimatorAgreement, resonanceConfidence, RESONANCE_CONFIDENCE_FLOOR, spectralBrightness, windowHomogeneity, rhoticFromRho, residualScaleFactor, selectLpcCeiling, LPC_DEFAULT_CEILING_HZ, LPC_CEILING_CANDIDATES_HZ, LPC_CEILING_MIN_FRAMES, FORMANT_NOISE_F0_REF_HZ, formantMaskedByNoise, FORMANT_MASK_MIN_SNR_DB } from './dsp-utils.js';
@@ -94,6 +95,9 @@ const SYLLABLE_IMPULSE_DECAY = 0.88;     // Per-frame decay of syllable impulse
 // ages a formant out — only an estimator that keeps failing to find one does. ~12 frames is
 // 0.2 s of continuous phonation at the rAF frame rate.
 const FORMANT_STALE_FRAMES = 12;
+// A short closure can sit inside a word. A longer lack of voicing separates
+// attempts. Count audio time, since the pool itself only counts accepted fits.
+const RESONANCE_PAUSE_SEC = 0.6;
 // Half the span YIN reads (20 ms of signal + the 50 Hz lag = ~43 ms), so the resonance stage's
 // voicing check is centred on the LPC window's centre. See VoiceAnalyzer._resonanceVoicing.
 const RESONANCE_VOICING_HALF_SPAN_S = 0.0215;
@@ -104,15 +108,6 @@ const RESONANCE_VOICING_HALF_SPAN_S = 0.0215;
 // Hillenbrand recordings this took tracked F2 within 10% from 68.7% to 82.3% (2, 4 and 8 all
 // within 0.4 points of each other); formant-tracker.test.mjs pins it.
 const FORMANT_REACQUIRE_FRAMES = 4;
-// F4 admission bounds for the downsampled-LPC path (RESONANCE_REDESIGN.md §1.6). See the
-// assignment loop in _resonanceLPC for why they are tighter than the F1-F3 bounds.
-const F4_CEILING_HZ = 4800;
-// F3 admission floor. 2000 Hz is v1's, unchanged; the canonical path uses the lower one so a
-// rhotic F3 is reachable at all (P&B adult-male /ɝ/ F3 = 1690 Hz). 1500 Hz sits below every
-// published adult F3 including the rhotic and above every published adult F2 except /i/ and
-// /ɪ/, whose F2 is assigned before F3 is considered — so it widens the window for a rhotic
-// without opening one for an F2.
-const F3_FLOOR_HZ = 2000;
 // Presentation ramps for the "no reading" state (§5 Phase 4). Both in SECONDS, integrated
 // against the real frame interval. The fade-out is deliberately shorter than the shortest
 // measured suppression run on the Rainbow Passage (3 frames = 100 ms at the live rate), so
@@ -133,28 +128,6 @@ function stampCurrentMetricVersion(rule, spanId = null) {
 }
 const RESONANCE_FADE_OUT_SEC = 0.09;
 const RESONANCE_FADE_IN_SEC = 0.06;
-const F3_RHOTIC_FLOOR_HZ = 1500;
-const F4_MAX_BW_HZ = 500;
-// Below this bandwidth an LPC pole is a harmonic-locked line rather than a resonance. Only the F1
-// slot may take one: at a high F0 a low F1 sits on a harmonic and the fit returns it this narrow.
-// It is the old blanket admission floor (`bw > 30`), now applied to the slots above F1 only.
-const F1_LOCK_MAX_BW_HZ = 30;
-// THE RHOTIC BAND RULE (`_rhoticBandFrame`). A frame is read as /ɝ/ when the rhotic-capable
-// assignment puts F3 in [F3_RHOTIC_FLOOR_HZ, F3_FLOOR_HZ) and close above F2. Both numbers are
-// read off Hillenbrand et al. (1995), all 139 speakers:
-//   - 0 of 1,493 non-rhotic tokens with F1–F3 measured has F3 in [1500, 2000) Hz; the lowest
-//     is 2013 Hz (/u/).
-//   - /ɝ/'s F3/F2 never exceeds 1.48. The ratio bound sits above that. A back vowel whose F3
-//     LPC places just under 2000 Hz is far outside it: /u/ at tract scale 0.9 (F3 2016 Hz,
-//     F2 783 Hz) has F3/F2 ≈ 2.5.
-const RHOTIC_MAX_F3_F2_RATIO = 1.6;
-// And the standard assignment must not have found a non-rhotic F3. On a real /ɝ/ the standard
-// pass skips the sub-2000 pole and takes F4 (≥ 3000 Hz, the F4 slot's own floor) as its F3, or
-// finds nothing. A standard F3 between 2000 and 3000 Hz is an ordinary vowel's F3, and the
-// sub-2000 pole beside it is spurious (measured: clean /ɛ/ at tract scale 0.9, F0 260, a
-// 1969 Hz pole 579 Hz wide, which would otherwise be named /ɝ/ on 18 frames).
-const RHOTIC_STANDARD_F3_MIN_HZ = 3000;
-
 // Rolling window the v2 formant scale is pooled over (RESONANCE_REDESIGN.md §5). 100 frames
 // is ~1.7 s at the app's 60 fps update rate: several vowel nuclei of connected speech, so the
 // shape excursion averages out, but short enough that a deliberate posture change still moves it.
@@ -235,6 +208,7 @@ const MAX_SPARKLES = 100;                // Maximum sparkle particles in ball mo
 // ============================================================
 export class VoiceAnalyzer {
   constructor() {
+    this.lpc = new LpcEstimator();
     this._buffers = {}; // Pre-allocated typed arrays for performance
     this.audioCtx = null;
     this.analyser = null;
@@ -321,6 +295,9 @@ export class VoiceAnalyzer {
     this.formantScaleFitQuality = 0;
     this.formantScaleFormantsUsed = 0;
     this._scalePool = [];        // rolling window of per-frame weighted ΔF + confidence
+    this._unvoicedSec = 0;
+    this.resonanceHeld = false;  // a visual bridge must never count as another observation
+    this.resonanceEpoch = 0;
 
     // ------ Phase 2: vowel conditioning (docs/RESONANCE_REDESIGN.md §5) ------
     // Also instrumented only. None of this reaches the interface: §6 is explicit that the
@@ -834,6 +811,8 @@ export class VoiceAnalyzer {
     this.formantScaleFitQuality = 0;
     this.formantScaleFormantsUsed = 0;
     this._scalePool = [];
+    this._unvoicedSec = 0;
+    this.resonanceHeld = false;
     this.formantPatternNormalized = [];
     this.formantPatternScaleFactor = 0;
     this.vowelId = null;
@@ -948,6 +927,7 @@ export class VoiceAnalyzer {
     this.tiltProfile = { samples: [], min: -34, max: -4, isLearned: false, voicedTime: 0, learningDuration: 5.0 };
     this.resonanceProfile = { samples: [], f1Min: 300, f1Max: 900, f2Min: 1000, f2Max: 2400, dispMin: 1029, dispMax: 1250, isLearned: false, voicedTime: 0, learningDuration: 6.0 };
     for (const k in this.metrics) this.metrics[k] = 0;
+    this.metrics.resonance = null;
     this.metrics.pitchZone = 0.5;
     this.wasLastFrameReliable = false;
     this.noiseSpectralProfile = null;
@@ -1204,8 +1184,13 @@ export class VoiceAnalyzer {
     // A profile carrying a ceiling but restored onto a different microphone is still the right
     // ceiling — it is a property of the SPEAKER's tract, not of the room (§5 Phase 3).
     if (Number.isFinite(profile.ceilingHz) && profile.ceilingHz > 0) {
+      if (profile.ceilingHz !== (this.lpcCeilingHz || LPC_DEFAULT_CEILING_HZ)) this.resetResonanceEvidence();
       this.lpcCeilingHz = profile.ceilingHz;
       this.lpcCeilingSource = 'calibrated';
+    }
+    // Moving the display span alone must never move the underlying measurement.
+    if (this.resonancePresent) {
+      this.metrics.resonance = this.resonanceControl = resonanceControl(this.resonanceAbsolute, this.resonanceSpan);
     }
     return true;
   }
@@ -1214,6 +1199,7 @@ export class VoiceAnalyzer {
   // when a stored profile is refused for being on another metric version — in both cases the
   // app falls back to an axis it can defend, rather than to no axis at all.
   clearResonanceProfile() {
+    this.resetResonanceEvidence();
     this.resonanceProfileV2 = null;
     this.resonanceSpan = RESONANCE_POPULATION_SPAN;
     this.resonanceSpanId = RESONANCE_POPULATION_SPAN.spanId;
@@ -1465,7 +1451,7 @@ export class VoiceAnalyzer {
     this.resonanceVoiced = false;
     this.metrics.energy = 0;
     this._currentPhonationStart = -1;
-    this._decayCanonicalStream();
+    this.resetResonanceEvidence();
     this.frameInvalidReasons = [reason];
     this.resonanceSuppressReason = reason;
   }
@@ -2116,7 +2102,10 @@ export class VoiceAnalyzer {
         // canonical LPC solve and its own Kalman filters, so nothing in it can be moved by
         // which estimator the room's noise selected — see _updateResonanceV2.
       }
-      if (this.resonanceVoiced) this._updateResonanceV2(canonical, resPitch, pitchDevSt, dt);
+      if (this.resonanceVoiced) {
+        this._unvoicedSec = 0;
+        this._updateResonanceV2(canonical, resPitch, pitchDevSt, dt);
+      }
       // ============================ end v2 ========================================
 
       if (v1Voiced) {
@@ -2188,8 +2177,13 @@ export class VoiceAnalyzer {
       // formants age on exactly the bound the scale fit already uses, and the reading is cleared
       // when they have all gone stale, which is ~0.2 s of continuous non-phonation.
       this._canF1Age++; this._canF2Age++; this._canF3Age++; this._canF4Age++;
+      this.resonanceHeld = this.resonancePresent;
+      const previousQuiet = this._unvoicedSec;
+      this._unvoicedSec += dt;
       this.canonicalConfidence *= 0.95;
-      if (this._canF1Age > FORMANT_STALE_FRAMES && this._canF2Age > FORMANT_STALE_FRAMES
+      if (previousQuiet < RESONANCE_PAUSE_SEC && this._unvoicedSec >= RESONANCE_PAUSE_SEC) {
+        this.resetResonanceEvidence();
+      } else if (this._canF1Age > FORMANT_STALE_FRAMES && this._canF2Age > FORMANT_STALE_FRAMES
         && this._canF3Age > FORMANT_STALE_FRAMES && this._canF4Age > FORMANT_STALE_FRAMES) {
         this._decayCanonicalStream();
       }
@@ -2732,13 +2726,7 @@ export class VoiceAnalyzer {
   // RHOTIC_STANDARD_F3_MIN_HZ for where each condition comes from. A noise-masked rhotic F3 is
   // never one: the noise mask exists so a noise pole is not read as a formant.
   _rhoticBandFrame(canonical) {
-    const rr = (canonical && canonical.measuredRhotic) || [0, 0, 0, 0];
-    const std = (canonical && canonical.measured) || [0, 0, 0, 0];
-    return rr[0] > 0 && rr[1] > 0
-      && rr[2] >= F3_RHOTIC_FLOOR_HZ && rr[2] < F3_FLOOR_HZ
-      && rr[2] / rr[1] <= RHOTIC_MAX_F3_F2_RATIO
-      && !(std[2] > 0 && std[2] < RHOTIC_STANDARD_F3_MIN_HZ)
-      && !this._noiseMaskedFormants(rr)[2];
+    return hasRhoticBand(canonical) && !this._noiseMaskedFormants(canonical.measuredRhotic)[2];
   }
 
   _updateResonanceV2(canonical, pitchHz, pitchDevSt, frameSec) {
@@ -2897,6 +2885,7 @@ export class VoiceAnalyzer {
     // this changes nothing without a calibrated noise profile.
     const noiseMaskingNow = this._noiseMaskedAge <= FORMANT_STALE_FRAMES;
     const freshUpperFormant = accepted[2] > 0 || accepted[3] > 0;
+    this.resonanceHeld = !this.frameValid || !freshUpperFormant || this.rhoticFrame;
     if (scaleFit.deltaF > 0 && this.frameValid && !this.rhoticFrame
         && (freshUpperFormant || !noiseMaskingNow)) {
       this._scalePool.push({
@@ -3196,16 +3185,31 @@ export class VoiceAnalyzer {
     this._backgroundCeilingRecheck(canonical);
   }
 
-  // Unvoiced or silent: no measurement was made, so there is nothing to report. Called from the
-  // resonance stage's else branch. It does NOT clear the pooling window — a pause between two
-  // phrases does not make the speaker's tract a different length, and the pool's own weights
-  // and the formant ages already handle a long enough silence — but it does clear everything
-  // that describes THIS frame, and it closes any open vowel nucleus.
+  // A new take, calibration posture, prolonged pause, or broken input starts
+  // a fresh measurement. Keep the speaker profile and completed session data.
+  // Otherwise a full median pool needs 50 new *accepted* fits before moving.
+  resetResonanceEvidence() {
+    this._decayCanonicalStream();
+    this.resonanceEpoch++;
+    this._scalePool.length = this._rhoWindow.length = this._validityHistory.length = 0;
+    this._lastValidRef.fill(0);
+    this._lastValidRefAge.fill(Infinity);
+    this._canF1Age = this._canF2Age = this._canF3Age = this._canF4Age = Infinity;
+    this.canonicalF1 = this.canonicalF2 = this.canonicalF3 = this.canonicalF4 = 0;
+    this._prevCanF1 = this._prevCanF2 = this._lastFitQuality = 0;
+    this.canonicalConfidence = this.validityRate = this.formantScaleFitQuality = 0;
+    this.canonicalSteadiness = 1;
+    this._noiseMaskedAge = Infinity;
+    this._crossPool.cepstral.length = this._crossPool.harmonic.length = 0;
+    this.crossEstimatorAgreement = null;
+    this._crossCheckClock = this._crossCheckTurn = 0;
+  }
+
+  // Clear the readout ahead of expiring the pool, so ordinary between-syllable
+  // gaps do not force a full refill. Close any open vowel nucleus here.
   _decayCanonicalStream() {
-    // The POOLING WINDOW IS NOT CLEARED. A pause between two phrases does not make the
-    // speaker's tract a different length, and the window is a rolling one — it ages out on its
-    // own. Clearing it forces an eight-frame refill at every pause and buys nothing, because the
-    // reading is already suppressed for as long as there is nothing to read.
+    this.resonanceHeld = false;
+    this.metrics.resonance = null;
     this.frameValid = false;
     this.frameInvalidReasons = ['not-voiced'];
     this.resonanceSuppressed = true;
@@ -3317,6 +3321,7 @@ export class VoiceAnalyzer {
     this.timeDomainData = saved;
     const chosen = selectLpcCeiling(tracks);
     if (chosen.selected) {
+      if (this.lpcCeilingHz !== chosen.ceilingHz) this.resetResonanceEvidence();
       this.lpcCeilingHz = chosen.ceilingHz;
       this.lpcCeilingSource = 'calibrated';
     }
@@ -3456,332 +3461,26 @@ export class VoiceAnalyzer {
     if (this._ceilingTracks.some((t) => t.frames.length < LPC_CEILING_MIN_FRAMES)) return;
     const chosen = selectLpcCeiling(this._ceilingTracks);
     if (chosen.selected && chosen.ceilingHz !== current) {
+      this.resetResonanceEvidence();
       this.lpcCeilingHz = chosen.ceilingHz;
       this.lpcCeilingSource = 'background';
     }
     this._ceilingTracks = null;
   }
 
-  // ============================================
-  // RESONANCE METHOD C: LPC with Root-Solving (Refined)
-  // The Praat-style gold standard approach.
-  // Improvements over v1:
-  //  - Downsamples to ~11 kHz before LPC (proper Praat approach — concentrates
-  //    modeling capacity on the formant region instead of wasting poles on > 5kHz)
-  //  - Adaptive order = 2 + downsampledRate/1000 (≈ 13 for 11kHz → 6 pole pairs)
-  //  - Root-solving on the LPC polynomial for direct formant extraction
-  //    (gives exact frequency + bandwidth, not just spectral peak approx)
-  //  - Formant bandwidth rejection (bandwidth > 500 Hz → likely not a real formant)
-  // ============================================
-  //
-  // PHASE 3: the ANALYSIS CEILING is a parameter, and it is a property of the SPEAKER.
-  // Praat calls it "maximum formant" and publishes two values for it — 5000 Hz "for men",
-  // 5500 Hz "for women" — which is a two-point lookup on a continuous property. A short tract
-  // puts its formants higher, so a ceiling chosen for a long one spends pole pairs on empty
-  // band and starves the region the formants are actually in. Choosing it per user is the
-  // FormantPath-style multi-ceiling search in calibrateLpcCeiling(); LIVE FRAMES USE THE ONE
-  // SELECTED CEILING, because §3.4 measured that a per-frame multi-solve is not affordable.
-  //
-  // AT THE DEFAULT CEILING THIS IS ARITHMETICALLY IDENTICAL TO WHAT IT WAS. 5512.5 Hz is
-  // 44100/4/2, so dsFactor is exactly 4, the resampler's targets land exactly on the samples
-  // the decimation loop used to take (including its offset of dsFactor−1), the anti-alias
-  // cutoff 0.9·ceiling is the old 0.45·dsRate, and the order rule is unchanged. That identity
-  // is what lets v1 stay byte-identical while the canonical path moves to a chosen ceiling,
-  // and it is asserted rather than argued: see resonance-estimator-discipline.test.mjs.
   _resonanceLPC({ ceilingHz = LPC_DEFAULT_CEILING_HZ } = {}) {
-    const td = this.timeDomainData;
-    const N = td.length;
-    const sampleRate = this.audioCtx.sampleRate;
-
-    // --- Resample to 2·ceiling for proper formant resolution ---
-    // The model is asked to describe exactly the band up to the ceiling and nothing above it.
-    const dsRate = 2 * ceilingHz;
-    const dsFactor = sampleRate / dsRate;
-    // A ceiling above the input's own Nyquist cannot be analysed — there is no band there.
-    if (!(dsFactor >= 1)) return { f1: 0, f2: 0, f3: 0, confidence: 0, ceilingHz };
-    const dsN = Math.floor(N / dsFactor);
-    if (dsN < 50) return { f1: 0, f2: 0, f3: 0, confidence: 0, ceilingHz };
-
-    // Anti-aliasing filter before decimation: 2nd-order Butterworth low-pass
-    // Cutoff below the Nyquist of the target rate (which is the ceiling itself) to prevent
-    // spectral aliasing. This is critical — without it, energy above the ceiling folds back
-    // into the formant region and corrupts F1/F2/F3 estimates.
-    const cutoffHz = ceilingHz * 0.9; // slightly below Nyquist to avoid ringing
-    const wc = Math.tan(Math.PI * cutoffHz / sampleRate);
-    const wc2 = wc * wc;
-    const sqrt2 = Math.SQRT2;
-    const k = 1 / (1 + sqrt2 * wc + wc2);
-    const b0 = wc2 * k, b1 = 2 * b0, b2 = b0;
-    const a1 = 2 * (wc2 - 1) * k;
-    const a2 = (1 - sqrt2 * wc + wc2) * k;
-
-    // Apply filter + resample in one pass. Output sample j is taken at input position
-    // (j+1)·dsFactor − 1, linearly interpolated when that position is not an integer. The
-    // offset is the decimation loop's own (it emitted on the dsFactor-th sample, i.e. index
-    // dsFactor−1), kept so that an integer dsFactor reproduces the old output exactly rather
-    // than shifting the window by three samples. Linear interpolation is adequate here
-    // precisely because the anti-alias filter above has already removed everything near the
-    // new Nyquist — there is nothing left for it to distort.
-    let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
-    const filtered = this._getBuffer('filtered', Float32Array, dsN);
-    let dsIdx = 0;
-    let target = dsFactor - 1;
-    let yPrev = 0;
-    for (let i = 0; i < N && dsIdx < dsN; i++) {
-      const x0 = td[i];
-      const y0 = b0 * x0 + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
-      x2 = x1; x1 = x0; y2 = y1; y1 = y0;
-      while (dsIdx < dsN && target <= i) {
-        const frac = i - target;                 // 0 at an exact hit, (0,1) between samples
-        filtered[dsIdx++] = frac > 0 ? y0 + (yPrev - y0) * frac : y0;
-        target = (dsIdx + 1) * dsFactor - 1;
-      }
-      yPrev = y0;
-    }
-
-    // Pre-emphasis on filtered/downsampled signal
-    const preEmph = this._getBuffer('preEmph', Float32Array, dsN);
-    preEmph[0] = filtered[0];
-    for (let i = 1; i < dsN; i++) {
-      preEmph[i] = filtered[i] - 0.97 * filtered[i - 1];
-    }
-
-    // Hamming window
-    const windowed = this._getBuffer('windowed', Float32Array, dsN);
-    for (let i = 0; i < dsN; i++) {
-      windowed[i] = preEmph[i] * (0.54 - 0.46 * Math.cos(2 * Math.PI * i / (dsN - 1)));
-    }
-
-    // Adaptive LPC order: 2 + dsRate/1000 ≈ 13 for 11kHz
-    const order = Math.min(20, Math.max(8, Math.round(2 + dsRate / 1000)));
-
-    // Autocorrelation
-    const R = this._getBuffer('R', Float64Array, order + 1);
-    for (let k = 0; k <= order; k++) {
-      let sum = 0;
-      for (let i = 0; i < dsN - k; i++) sum += windowed[i] * windowed[i + k];
-      R[k] = sum;
-    }
-    if (R[0] < 1e-10) return { f1: 0, f2: 0, f3: 0, confidence: 0 };
-
-    // Levinson-Durbin
-    const a = this._getBuffer('a', Float64Array, order + 1);
-    const aTemp = this._getBuffer('aTemp', Float64Array, order + 1);
-    let E = R[0];
-    for (let i = 1; i <= order; i++) {
-      let lambda = 0;
-      for (let j = 1; j < i; j++) lambda += a[j] * R[i - j];
-      lambda = (R[i] - lambda) / E;
-      for (let j = 1; j < i; j++) aTemp[j] = a[j] - lambda * a[i - j];
-      aTemp[i] = lambda;
-      for (let j = 1; j <= i; j++) a[j] = aTemp[j];
-      E *= (1 - lambda * lambda);
-      if (E < 1e-20) break;
-    }
-    // Normalised LPC residual: the fraction of the frame's energy the all-pole model failed to
-    // predict. Phase 3's model-fit validity gate reads it. Near 0 on a clean voiced vowel at
-    // this order; toward 1 on a fricative, a click or noise, where an all-pole source-filter
-    // model is not describing the signal at all and its "formants" are an artefact of asking.
-    const modelResidual = R[0] > 0 ? Math.max(0, E) / R[0] : 1;
-
-    // --- Root-solving via companion matrix eigenvalues ---
-    // Find roots of A(z) = 1 - a[1]z^-1 - a[2]z^-2 - ...
-    // Equivalent polynomial: z^order - a[1]z^(order-1) - ... - a[order] = 0
-    const { rootsRe, rootsIm, converged } = this._findLPCRoots(a, order);
-
-    // Extract formants from roots: each complex conjugate pair with positive
-    // imaginary part gives a formant frequency and bandwidth
-    const formants = [];
-    for (let i = 0; i < order; i++) {
-      const re = rootsRe[i];
-      const im = rootsIm[i];
-      if (im <= 0) continue;
-      const freq = Math.atan2(im, re) * dsRate / (2 * Math.PI);
-      const mag = Math.sqrt(re * re + im * im);
-      const bw = -dsRate * Math.log(Math.max(mag, 1e-12)) / Math.PI;
-      // A pole narrower than F1_LOCK_MAX_BW_HZ is admitted, but flagged, and only the F1 slot may
-      // take it (see `assign`). At a high F0 a low formant sits close to one harmonic and the
-      // all-pole fit locks onto that harmonic: the pole lands on the formant's frequency with a
-      // bandwidth of 20–30 Hz. A blanket `bw > 30` dropped it, and the loop then took the next
-      // pole up as F1. /ɑ/ at F0 180 reached the F1 slot as 1079 Hz on every frame and read as
-      // /æ/; /ɛ/ lost its 536 Hz F1 entirely and abstained. Above F1 a pole that narrow is
-      // still treated as a line, not a resonance, so nothing else changes.
-      if (freq >= 90 && freq <= 5000 && bw > 0 && bw < 600) {
-        formants.push({ freq, bw, narrow: bw <= F1_LOCK_MAX_BW_HZ });
-      }
-    }
-
-    formants.sort((lhs, rhs) => lhs.freq - rhs.freq);
-
-    // Slot assignment over the admitted poles. Factored into a function only so it can be run
-    // TWICE over the SAME pole list — see `assignRhotic` below. The expensive work (the LPC
-    // solve and the root find) has already happened; a second pass over at most a dozen poles
-    // costs nothing measurable, which is why this is not a second solve.
-    const assign = (f3FloorHz) => {
-      let f1 = 0, f2 = 0, f3 = 0, f4 = 0;
-      let f1Bw = 999, f2Bw = 999, f3Bw = 0, f4Bw = 0;
-      // The admission bands stay in Hz and are NOT scaled with the ceiling. They are physical
-      // bounds on where an adult formant can be, and the ceiling already truncates from above by
-      // construction — a root cannot sit past the resampled Nyquist, which is the ceiling itself.
-      // Scaling them would make the same voice admissible at one ceiling and not at another,
-      // which would corrupt the multi-ceiling comparison the search depends on.
-      const minSep = 200;
-      for (const fm of formants) {
-        if (fm.narrow && !(f1 === 0 && fm.freq >= 150 && fm.freq <= 1200)) continue;
-        if (f1 === 0 && fm.freq >= 150 && fm.freq <= 1200) {
-          f1 = fm.freq; f1Bw = fm.bw;
-        } else if (f2 === 0 && fm.freq >= 600 && fm.freq <= 3500 && fm.freq > f1 + minSep) {
-          f2 = fm.freq; f2Bw = fm.bw;
-        } else if (f3 === 0 && fm.freq >= f3FloorHz && fm.freq <= 4500 && fm.freq > f2 + minSep) {
-          f3 = fm.freq; f3Bw = fm.bw;
-        } else if (f3 > 0 && f4 === 0 && fm.freq >= 3000 && fm.freq <= F4_CEILING_HZ
-                 && fm.freq > f3 + minSep && fm.bw < F4_MAX_BW_HZ) {
-        // --- F4 (docs/RESONANCE_REDESIGN.md §1.6, §5) ---
-        // F4 sits inside the band this path already analyses -- after 4x decimation the
-        // anti-alias cutoff is 0.45*11025 ~= 4961 Hz and the order-13 model carries 6 pole
-        // pairs -- but nothing was reading it out. This branch is purely additive: it runs
-        // only after F3 has been assigned, over poles the loop above had already discarded,
-        // so F1/F2/F3 and the confidence built from them are what they were.
-        //
-        // Two conditions beyond the F1-F3 pattern, because a wrong F4 is worse than no F4:
-        // F3 and F4 carry the scale regression between them. The ceiling stays
-        // below the anti-alias corner so a pole parked on the filter skirt cannot be read as
-        // a formant, and the bandwidth bound is tighter than the generic 600 Hz admission
-        // limit because broad spurious poles collect in exactly this band.
-          f4 = fm.freq; f4Bw = fm.bw;
-        }
-      }
-      return { f1, f2, f3, f4, f1Bw, f2Bw, f3Bw, f4Bw };
-    };
-
-    // v1's assignment, with the F3 floor it has always had.
-    const slots = assign(F3_FLOOR_HZ);
-    let { f1, f2, f3, f4 } = slots;
-    const { f1Bw, f2Bw, f3Bw, f4Bw } = slots;
-
-    // --- RHOTIC-CAPABLE ASSIGNMENT, for the canonical path only ---------------------------
-    // A 2000 Hz floor on F3 cannot see a rhotic. Peterson & Barney's adult-male /ɝ/ has
-    // F3 = 1690 Hz — a rhotic constriction lowers F3 by ~800 Hz, which is the entire reason
-    // /ɝ/ is the most isolated vowel in the residual space (§5's Phase 2 entry) — so the one
-    // vowel Phase 3 inherited the job of reaching is the one the extractor structurally cannot
-    // resolve an F3 for. Measured on the Rainbow Passage before this existed: the lowest F3 the
-    // canonical path ever reported was 2091 Hz, and ρ never came within 6% of the rhotic
-    // threshold, so the rhotic rule fired on 0 frames of connected speech while working
-    // perfectly on the P&B norms it was derived from.
-    //
-    // The lower floor is NOT applied to v1: v1's displayed output may not move, and this would
-    // move it. It is a second assignment over the pole list the solve already produced, so the
-    // real-time cost is a loop over a dozen numbers rather than another LPC.
-    const rhoticSlots = assign(F3_RHOTIC_FLOOR_HZ);
-
-    const nFound = (f1 > 0 ? 1 : 0) + (f2 > 0 ? 1 : 0) + (f3 > 0 ? 1 : 0);
-    let bwScore = 0;
-    if (f1 > 0) bwScore += Math.max(0, 1 - f1Bw / 400);
-    if (f2 > 0) bwScore += Math.max(0, 1 - f2Bw / 400);
-    bwScore = nFound > 0 ? bwScore / Math.min(2, nFound) : 0;
-    const conf = formantEstimateConfidence({
-      // A non-converged root solve still produces numbers; it does not produce the LPC model's
-      // poles. Halve the structure term rather than discard the frame outright, so a hard frame
-      // degrades toward the Kalman prediction instead of dropping out of the estimate entirely.
-      structure: (nFound / 3) * bwScore * (converged ? 1 : 0.5),
+    const r = this.lpc.measure(this.timeDomainData, this.audioCtx.sampleRate, ceilingHz);
+    if (!r) return { f1: 0, f2: 0, f3: 0, confidence: 0, ceilingHz };
+    const confidence = formantEstimateConfidence({
+      structure: r.structure,
       gain: FORMANT_CONF_GAIN.lpc,
       pitchConfidence: this.pitchConfidence,
       vowelLikelihood: this.vowelLikelihood,
     });
-
-    // The F1/F2 defaults below are v1's behaviour and stay exactly as they were. The canonical
-    // path must not see them: a defaulted 500/1500 Hz is not a measurement, and feeding it to a
-    // validity gate would have the gate certify a number the mic never produced. `measured`
-    // carries the pre-default values, so the two callers can want different things from the
-    // same solve without either being lied to.
-    const measured = [f1, f2, f3, f4];
-    const measuredRhotic = [rhoticSlots.f1, rhoticSlots.f2, rhoticSlots.f3, rhoticSlots.f4];
-    if (f1 === 0) f1 = 500;
-    if (f2 === 0) f2 = 1500;
-
-    // f4 is 0 when this frame did not yield one; it is never defaulted. Every other
-    // estimator omits it entirely, which is the same statement.
-    //
-    // `bandwidths`, `modelResidual`, `measured` and `ceilingHz` are Phase 3 additions read by
-    // the canonical path's validity gates and by the ceiling search. v1's call site destructures
-    // f1/f2/f3/f4/confidence and is unaffected by their presence.
-    return {
-      f1, f2, f3, f4, confidence: conf,
-      measured,
-      bandwidths: [f1Bw < 999 ? f1Bw : 0, f2Bw < 999 ? f2Bw : 0, f3Bw, f4Bw],
-      // The rhotic-capable assignment and its bandwidths, for the canonical path.
-      measuredRhotic,
-      bandwidthsRhotic: [rhoticSlots.f1Bw < 999 ? rhoticSlots.f1Bw : 0,
-        rhoticSlots.f2Bw < 999 ? rhoticSlots.f2Bw : 0, rhoticSlots.f3Bw, rhoticSlots.f4Bw],
-      modelResidual,
-      converged,
-      ceilingHz,
-    };
-  }
-
-  // Durand-Kerner root finding for LPC polynomial
-  // Finds all roots of z^n - a[1]z^(n-1) - a[2]z^(n-2) - ... - a[n] = 0
-  _findLPCRoots(a, order) {
-    const rootsRe = this._getBuffer('lpcRootsRe', Float64Array, order);
-    const rootsIm = this._getBuffer('lpcRootsIm', Float64Array, order);
-
-    // Deterministic seeding. This used to jitter the start radius with Math.random(), which
-    // made the app's most precise formant estimator non-reproducible: the same audio frame
-    // could yield different F1/F2/F3 from one run to the next, and neither the golden harness
-    // nor a user comparing two takes could tell a real change from re-seeding noise. Durand-
-    // Kerner only needs the initial points to be distinct and off the real axis, so a fixed
-    // irrational-angle spiral serves the same purpose reproducibly.
-    const PHI = 0.6180339887498949; // golden ratio conjugate — spreads radii without repeating
-    for (let k = 0; k < order; k++) {
-      const angle = 2 * Math.PI * (k + 0.5) / order;
-      const radius = 0.9 + 0.05 * (((k + 1) * PHI) % 1);
-      rootsRe[k] = radius * Math.cos(angle);
-      rootsIm[k] = radius * Math.sin(angle);
-    }
-
-    let converged = false;
-    for (let iter = 0; iter < 50; iter++) {
-      let maxDelta = 0;
-      for (let k = 0; k < order; k++) {
-        const zRe = rootsRe[k];
-        const zIm = rootsIm[k];
-
-        let pRe = 1;
-        let pIm = 0;
-        for (let j = 1; j <= order; j++) {
-          const nextRe = pRe * zRe - pIm * zIm;
-          const nextIm = pRe * zIm + pIm * zRe;
-          pRe = nextRe - a[j];
-          pIm = nextIm;
-        }
-
-        let prodRe = 1;
-        let prodIm = 0;
-        for (let j = 0; j < order; j++) {
-          if (j === k) continue;
-          const dRe = zRe - rootsRe[j];
-          const dIm = zIm - rootsIm[j];
-          const nextProdRe = prodRe * dRe - prodIm * dIm;
-          const nextProdIm = prodRe * dIm + prodIm * dRe;
-          prodRe = nextProdRe;
-          prodIm = nextProdIm;
-        }
-
-        const denom = prodRe * prodRe + prodIm * prodIm + 1e-30;
-        const deltaRe = (pRe * prodRe + pIm * prodIm) / denom;
-        const deltaIm = (pIm * prodRe - pRe * prodIm) / denom;
-        rootsRe[k] = zRe - deltaRe;
-        rootsIm[k] = zIm - deltaIm;
-        maxDelta = Math.max(maxDelta, Math.hypot(deltaRe, deltaIm));
-      }
-      if (maxDelta < 1e-8) { converged = true; break; }
-    }
-
-    // Report convergence instead of silently returning half-solved roots. A polynomial the
-    // solver did not finish gives formant frequencies and bandwidths that are not the LPC
-    // model's — treating them as equal to a converged solve is how a confident-looking
-    // number gets built on nothing.
-    return { rootsRe, rootsIm, converged };
+    // Only the legacy display stream substitutes F1 and F2. The canonical
+    // estimator and clip review always use the measured array.
+    const [f1, f2, f3, f4] = r.measured;
+    return { ...r, f1: f1 || 500, f2: f2 || 1500, f3, f4, confidence };
   }
 
   // ============================================
@@ -4714,7 +4413,7 @@ export class VoxBallGame {
           // Clip review is a presentation surface: it reads CONTROL, the same number the ball
           // showed while the clip was being recorded. A suppressed frame has no reading and is
           // excluded from the clip average by `voiced`, so it is never averaged in as 0.
-          res: a.resonanceControl,
+          res: a.resonanceHeld ? null : a.resonanceControl,
           resMetricVersion: RESONANCE_METRIC_VERSION,
           prosody: this.prosodyScore,
           energy: localRms,       // raw window RMS (pre-gate) → phrase segmentation contour
@@ -4768,6 +4467,7 @@ export class VoxBallGame {
         // stop a take promptly instead of receiving one unbounded Blob at the end.
         this._mediaRecorder.start(RECORDING_LIMITS.mediaRecorderTimesliceMs);
       }
+      a.resetResonanceEvidence?.();
       return true;
     } catch (e) {
       console.error('Recording failed:', e);
@@ -8006,6 +7706,11 @@ export class VoxBallGame {
   // Called once per completed analysis window, independently of paint frequency.
   _accumulateMeasurement(dt) {
     const a = this.analyzer;
+    if (this._readoutEpoch !== a.resonanceEpoch) {
+      this._readoutEpoch = a.resonanceEpoch;
+      this._avgBuffers.resonance.length = 0;
+      this._avgLastRefresh = -Infinity;
+    }
     if (!this.isRunning || this.calibrationWizard?.isWizardLoopActive || !a.isSpeechFrame) return;
     const sess = this.session;
     if (sess.resonanceSpanId !== a.resonanceSpanId) {
@@ -8048,7 +7753,7 @@ export class VoxBallGame {
       // Frames with no reading are counted as neither. They are not zeroes.
       const sessControl = this.analyzer.currentResonanceReading(RESONANCE_SCALE_CONTROL);
       const sessAbsolute = this.analyzer.currentResonanceReading(RESONANCE_SCALE_ABSOLUTE);
-      if (a.resonancePresent && sessControl && sessAbsolute) {
+      if (a.resonancePresent && !a.resonanceHeld && sessControl && sessAbsolute) {
         // The window and the session share admission and confidence weighting.
         resonanceWeight = Math.max(1e-6, clamp01(a.resonanceConfidenceV2) *
           (0.4 + 0.6 * clamp01(a.formantScaleFitQuality)));
@@ -9069,7 +8774,7 @@ export class VoxBallGame {
         // checkVibrationAlerts. A suppressed frame has no value, so no rule can trip on it —
         // `currentVal` stays null and the comparison below is skipped rather than being fed a 0
         // that would fire every "below" rule the moment the room got noisy.
-        case 'resonance': currentVal = this.analyzer.resonanceControl != null
+        case 'resonance': currentVal = !this.analyzer.resonanceHeld && this.analyzer.resonanceControl != null
           ? this.analyzer.resonanceControl * 100 : null; break;
         case 'energy': currentVal = m.energy * 100; break;
         case 'bounce': currentVal = m.bounce * 100; break;
@@ -9524,7 +9229,7 @@ export class VoxBallGame {
     // the background field, which is painted with the same function.
     if (t - this._voiceMapLastPush >= 0.1 &&
         a.currentPitch > 0 && a.smoothPitchHz > 0 && a.pitchConfidence > 0.35 &&
-        a.resonancePresent && a.formantConfidence > 0.2 && m.energy > 0.05) {
+        resonanceWeight > 0 && a.resonancePresent && a.resonanceConfidenceV2 > 0.2) {
       this._voiceMapPoints.push({
         t,
         hz: a.smoothPitchHz,

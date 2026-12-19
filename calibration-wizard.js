@@ -300,6 +300,7 @@ export class CalibrationWizard {
       return { outcome: 'incomplete', reason: 'exception', error: errMsg };
     } finally {
       if (!committed) Object.assign(analyzer, previous);
+      analyzer.resetResonanceEvidence?.();
       this._hide();
       this._clearVisual();
       this._hideBtn(this.nextBtn);
@@ -334,8 +335,9 @@ export class CalibrationWizard {
   // dark end every time the room got noisy.
   async _capturePostureReadings(analyzer, opts) {
     const readings = [];
+    analyzer.resetResonanceEvidence?.();
     await this._runHold(analyzer, opts, () => {
-      if (analyzer.resonancePresent && analyzer.resonanceAbsolute != null) {
+      if (analyzer.resonancePresent && !analyzer.resonanceHeld && analyzer.resonanceAbsolute != null) {
         readings.push(analyzer.resonanceAbsolute);
       }
     });

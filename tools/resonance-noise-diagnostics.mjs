@@ -73,8 +73,9 @@ export async function runStimulus({ vowel, scale, f0, snrDb, mutate, color = NOI
   const a = await analyzerFor(calibrationNoise, { mutate });
   // Capture the full LPC pole list and the solve's return for the canonical ceiling.
   let poles = null; let lastSolve = null;
-  const origRoots = a._findLPCRoots.bind(a);
-  a._findLPCRoots = (coef, order) => {
+  const solver = a.lpc || a;
+  const origRoots = solver._findLPCRoots.bind(solver);
+  solver._findLPCRoots = (coef, order) => {
     const r = origRoots(coef, order);
     poles = { re: Array.from(r.rootsRe.subarray(0, order)), im: Array.from(r.rootsIm.subarray(0, order)), order };
     return r;
