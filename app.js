@@ -9,7 +9,7 @@ import {
   drawOrb, drawSky, frameBall, groundHeight,
   makeSky,
 } from './voice-scene.js';
-import { alertValue, measuredPitch, measuredResonance, LiveGuidance, roomCheckMessage } from './live-feedback.js';
+import { alertValue, measuredPitch, measuredResonance, LiveGuidance, roomCheckMessage, spokenReadings } from './live-feedback.js';
 import { captureSuffix } from './audio-capture.js';
 import { RecordingReview } from './recording-review.js';
 import { isGuestSession, safeStorage } from './safe-storage.js';
@@ -2965,6 +2965,40 @@ export class VoxBallGame extends SessionController {
     }
   }
 
+  _practiceCues(previous, second) {
+    const banner = document.getElementById('errorBanner');
+    const alertVisible = banner.classList.contains('show') && banner.getAttribute('role') === 'alert';
+    const paused = this.analyzer.feedbackPaused || this.analyzer.waitingForRoomCheck ||
+      this.calibrationWizard?.isWizardLoopActive || document.hidden;
+    const restDue = !this.session.fromFile && previous >= 0 && Math.floor(second / 900) > Math.floor(previous / 900);
+    if (this.warmStart != null) {
+      const step = Math.floor((this.session.duration - this.warmStart)/30);
+      if (step > (this.warmStep ?? 0)) {
+        this.warmStep = step;
+        const text = ['','Try a gentle hum, then pause.', 'Try an easy vowel with rests.', 'Say a short phrase at a comfortable pitch.', 'Warm-up complete. Continue only if it feels easy.'][Math.min(4,step)];
+        document.getElementById('warmUpGuide').textContent = text;
+        if (!alertVisible) this._showRecordingStatus(text, {tone:'info', autoHideMs:10000});
+        if (step >= 4) {
+          this.warmStart = null;
+          document.getElementById('warmUp').textContent = 'Start a two-minute warm-up';
+        }
+      }
+    }
+    // The warm-up and rest banner already has a live region. Don't
+    // replace an alert or speak the meter update over its message.
+    if (!paused && !banner.classList.contains('show')) {
+      if (restDue) {
+        this._showRecordingStatus('Check how your voice feels. Rest if it feels tired or strained.', {tone:'info', autoHideMs:12000});
+      } else if (this.spokenSummary && second > 0 && second % 10 === 0) {
+        const pitch = this._avgSummary('pitch');
+        document.getElementById('statusLiveRegion').textContent = spokenReadings({
+          pitch, mode: this.pitchDisplayMode, seconds: this._avgWindowSecs,
+          note: pitch && this._pitchHzToNoteLabel(pitch.medianHz), position: this._resonancePosition(),
+        });
+      }
+    }
+  }
+
   loop() {
     if (!this.isRunning) return;
     const now = performance.now();
@@ -3019,30 +3053,9 @@ export class VoxBallGame extends SessionController {
     const secs = Math.floor(sess.duration % 60);
     if (this._lastCaptureSecond !== Math.floor(sess.duration)) {
       if (this.timerEl) this.timerEl.textContent = `${mins}:${secs < 10 ? '0' : ''}${secs}`;
-      this._lastCaptureSecond = Math.floor(sess.duration);
-      const second = this._lastCaptureSecond;
-      if (second > 0 && second % 900 === 0) {
-        this._showRecordingStatus('Take a moment to check in. Rest or sip some water if you’d like.', {tone:'info', autoHideMs:12000});
-      }
-      if (this.spokenSummary && second > 0 && second % 10 === 0) {
-        const position = this._resonancePosition();
-        const resonance = position === '—' ? 'No clear resonance reading.' :
-          'Resonance in the ' + position.toLowerCase() + ' third of the meter.';
-        document.getElementById('statusLiveRegion').textContent = 'Pitch ' + this._pitchReadout() + '. ' + resonance;
-      }
-      if (this.warmStart != null) {
-        const step = Math.floor((sess.duration - this.warmStart)/30);
-        if (step > (this.warmStep ?? 0)) {
-          this.warmStep = step;
-          const text = ['','Try a gentle hum, then pause.', 'Try an easy vowel with rests.', 'Say a short phrase at a comfortable pitch.', 'Warm-up complete. Continue only if it feels easy.'][Math.min(4,step)];
-          document.getElementById('warmUpGuide').textContent = text;
-          this._showRecordingStatus(text, {tone:'info', autoHideMs:10000});
-          if (step >= 4) {
-            this.warmStart = null;
-            document.getElementById('warmUp').textContent = 'Start a two-minute warm-up';
-          }
-        }
-      }
+      const previous = this._lastCaptureSecond;
+      const second = this._lastCaptureSecond = Math.floor(sess.duration);
+      this._practiceCues(previous, second);
       const health = document.getElementById('captureHealth');
       const stats = this.analyzer.captureStats;
       if (health && stats) health.textContent =

@@ -36,12 +36,34 @@ export function alertValue(a, metric, now = performance.now()) {
   return Number.isFinite(value) ? value * 100 : null;
 }
 
+// Match the selected display without having a screen reader pronounce
+// abbreviations or the visual placeholder used during a measurement gap.
+export function spokenReadings({ pitch, mode, note, position, seconds }) {
+  const when = seconds > 0 ? 'Last ' + seconds + (seconds === 1 ? ' second. ' : ' seconds. ') : 'Live. ';
+  const resonance = ['Lower', 'Middle', 'Upper'].includes(position)
+    ? 'Resonance in the ' + position.toLowerCase() + ' third of the meter.'
+    : 'No clear resonance reading.';
+  let value = 'No clear pitch.';
+  if (Number.isFinite(pitch?.medianHz) && pitch.medianHz > 0) {
+    if (mode === 'range' && seconds > 0 && Number.isFinite(pitch.rangeSemitones)) {
+      const span = pitch.rangeSemitones.toFixed(1);
+      value = 'Pitch span ' + span + (span === '1.0' ? ' semitone.' : ' semitones.');
+    } else if (mode === 'note' && note) {
+      value = 'Pitch ' + note.replace('#', ' sharp').replace(/(\d+)$/, ' $1') + '.';
+    } else {
+      value = 'Pitch ' + Math.round(pitch.medianHz) + ' hertz.';
+    }
+  }
+  return when + value + ' ' + resonance;
+}
+
 export function roomCheckMessage(result, analyzer) {
   if (analyzer.roomContaminated || analyzer.noiseCalibrationSpeechSuspected) {
     return 'Try the room check again in quiet';
   }
   switch (result?.outcome) {
-    case 'completed': return 'Room check complete';
+    case 'completed': return analyzer.roomHasLowTone
+      ? 'Steady low tone · check for background hum' : 'Room check complete';
     case 'incomplete': return 'Room check incomplete · retry in Settings';
     case 'cancelled': return 'Room check cancelled';
     case 'partial': return 'Room checked · try a steady vowel';
@@ -102,11 +124,11 @@ export class LiveGuidance {
       return { source, state: 'note', text: this.message };
     }
     if (!voiced) {
-      return { source, state: 'listening', text: file ? 'Waiting for voice' : 'Listening · try a comfortable “eh”' };
+      return { source, state: 'listening', text: file ? 'Waiting for voice' : 'Listening · try an easy vowel' };
     }
     if (this.pitchOnlySince != null && now - this.pitchOnlySince > 1100) {
       const text = file ? 'Pitch only · no clear resonance' : now - this.pitchOnlySince > 6000
-        ? 'Pitch only · record a take to review' : 'Pitch only · try a steady “eh”';
+        ? 'Pitch only · record a take to review' : 'Pitch only · try a steady vowel';
       return { source, state: 'pitch', text };
     }
     return { source, state: 'voice', text: file ? 'Following the recording' : 'Following your voice' };

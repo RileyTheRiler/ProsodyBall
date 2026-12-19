@@ -1,6 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { alertValue, LiveGuidance, measuredPitch, measuredResonance, roomCheckMessage } from './live-feedback.js';
+import { alertValue, LiveGuidance, measuredPitch, measuredResonance, roomCheckMessage, spokenReadings } from './live-feedback.js';
+
+test('spoken readings distinguish a live frame from a recent window and explain gaps', () => {
+  assert.equal(spokenReadings({ seconds: 0, position: '—' }),
+    'Live. No clear pitch. No clear resonance reading.');
+  const take = { seconds: 3, pitch: { medianHz: 185.1, rangeSemitones: 3.51 }, position: 'Middle' };
+  assert.equal(spokenReadings(take), 'Last 3 seconds. Pitch 185 hertz. Resonance in the middle third of the meter.');
+  assert.match(spokenReadings({ ...take, mode: 'note', note: 'F#3' }), /Pitch F sharp 3\./);
+  assert.match(spokenReadings({ ...take, mode: 'range' }), /Pitch span 3.5 semitones/);
+  assert.match(spokenReadings({ ...take, mode: 'range', seconds: 0 }), /Live\. Pitch 185 hertz/);
+  assert.match(spokenReadings({ ...take, pitch: null, position: 'Lower' }), /No clear pitch\. Resonance in the lower/);
+});
+
+test('the live hum hint preserves room-check errors and cancellations', () => {
+  const room = { roomHasLowTone: true };
+  assert.match(roomCheckMessage({ outcome: 'completed' }, room), /background hum/);
+  assert.match(roomCheckMessage({ outcome: 'cancelled' }, room), /cancelled/);
+  assert.match(roomCheckMessage({ outcome: 'completed' }, { ...room, roomContaminated: true }), /quiet/);
+});
 
 const frame = changes => ({
   isCalibrated: true, isSpeechFrame: true,
