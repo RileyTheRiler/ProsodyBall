@@ -82,7 +82,7 @@ function* challenge(mode, snr, seed) {
     const level = [0.009, 0.042, 0.15, 0.38][(Math.floor(j / 4) + j) % 4];
     x = scale(x, level, pad, snr, color, seed + 83047 * (j + 1));
     const target = mode === 2 ? null : fitFormantScale(formants.slice(0, Math.min(4, poles))).deltaF;
-    yield { x, f0, target };
+    yield { x, f0, target, style };
     j++;
   }
 }
@@ -141,5 +141,20 @@ if (values.check) {
     if (r.within5pct < minAccurate) failures.push(label + ' accurate readings < ' + minAccurate);
     if (r.above10pct > maxGross) failures.push(label + ' gross errors > ' + maxGross);
   }
+  // A strong harmonic near a broad peak occasionally splits into two
+  // estimated formants. Exercise every pulse source and pitch in three
+  // additional clean runs, with and without surrounding silence.
+  let tested = 0, readings = 0, pitched = 0;
+  for (const extraSeed of [5142, 623003, 318833]) {
+    for (const { x, style } of challenge(2, Infinity, extraSeed)) {
+      if (style !== 'pulse') continue;
+      const result = await analyzeRecording(x);
+      tested++;
+      if (result.pitch) pitched++;
+      if (result.resonance) readings++;
+    }
+  }
+  console.log('Additional two-resonator pulses', { tested, pitched, readings });
+  if (tested !== 270 || pitched < 250 || readings) failures.push('Check two-resonator pulse separation');
   if (failures.length) throw new Error('Recording challenge failed\n' + failures.join('\n'));
 }

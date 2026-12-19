@@ -231,6 +231,14 @@ function fitCeilings(models, pitch, magnitudes, noise, totalPower, reducedOrder,
     // Very wide F1-to-F2 gaps (e.g. a close front vowel) make a
     // three-pole spacing fit particularly sensitive to a missing F4.
     if (!accepted[3] && f2 > 5 * f1) continue;
+    // With neither a room spectrum nor F4 to corroborate a three-peak
+    // fit, reject a diffuse F1 (Q < 2) or a broad F2 close to a neighbor.
+    // Near the first few harmonics, a strong F1 tail can look like F2.
+    // Require a shoulder there unless the second peak is very narrow.
+    if (!noise && !accepted[3]) {
+      if (2 * b1 > f1 || 2 * b2 >= Math.min(f3 - f2, f2 - f1)) continue;
+      if (f2 < 3 * pitch && 4 * b2 > pitch && !hasShoulder(magnitudes, f2, pitch)) continue;
+    }
     // A split low peak can create a convincing but spurious fourth
     // formant. Check both lower peaks even when a fourth was found.
     // When fewer than two harmonics reach F1 its bandwidth is less useful.
