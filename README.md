@@ -18,6 +18,9 @@ that fit your own goals. Start with [Voice acoustics for practice and review](do
   [recording guide](docs/RECORDING_REVIEW.md) covers comparisons, gaps,
   measurement limitations and the reproducible speech benchmark.
 - **Play a file with the ball** gives feedback as an audio file plays.
+- **Tools → Audio delay** lets you hear your mic through headphones. Start
+  at low volume and check the output each time. Monitoring starts off in
+  every session.
 
 ## Privacy and storage
 

@@ -48,14 +48,8 @@ import {
   retainedAudioBytes,
   retainedMetricSamples,
 } from './recording-lifecycle.js';
-import {
-  DafEngine,
-  outputLatencyMs,
-  describeEffectiveDelay,
-  supportsOutputSelection,
-  browserSupportsOutputSelection,
-  diagnoseSilentOutput,
-} from './daf-engine.js';
+import { DafEngine } from './daf-engine.js';
+import { DelayPanel } from './delay-panel.js';
 
 function escapeHtml(text) {
   if (!text) return text;
@@ -3738,8 +3732,10 @@ export class VoxBallGame {
     this.sparkles = [];
     this.colorblindMode = false;
     this.colorMode = colorMode(safeStorage.getItem('vox:colorMode'));
-    this.dafEnabled = safeStorage.getItem('vox:daf:enabled') === 'true';
-    this.dafDelayMs = parseInt(safeStorage.getItem('vox:daf:delayMs') || '75');
+    // Outputs can change between sessions. Always start monitoring muted.
+    this.dafEnabled = false;
+    const delay = Number(safeStorage.getItem('vox:daf:delayMs') ?? 75);
+    this.dafDelayMs = Number.isFinite(delay) ? Math.max(0, Math.min(200, Math.round(delay / 5) * 5)) : 75;
     // Default OFF so DAF plays back the full raw voice band instead of cutting bass.
     this.dafBassFilter = safeStorage.getItem('vox:daf:bassFilter') === 'true';
     // Optional voice-only measurement gate; see speech-gate.js. Default off.
@@ -3912,10 +3908,7 @@ export class VoxBallGame {
     this.pitchGridStrength = 'strong';
     this.teleprompterMode = 'off';
     this.teleprompterCustomText = '';
-    this.teleprompterRainbowText = (`When the sunlight strikes raindrops in the air, they act as a prism and form a rainbow. ` +
-      `The rainbow is a division of white light into many beautiful colors. These take the shape of a long round arch, ` +
-      `with its path high above, and its two ends apparently beyond the horizon. There is, according to legend, a boiling pot of gold at one end.`);
-
+    this.teleprompterRainbowText = document.getElementById('rainbowExcerpt')?.textContent || '';
     this.teleprompterIndex = 0;
     this.teleprompterSentenceIndex = 0; // current sentence for manual (Space/Tap) advance
     this.metricHighlightTimers = { bounce: 0, tempo: 0, vowel: 0, articulation: 0, syllable: 0 };
@@ -4000,7 +3993,6 @@ export class VoxBallGame {
     }
     this.setupUI();
     setupGuestSession(this);
-    this._updateHelpContent();
     this._setupInfoPopups();
   }
 
@@ -4045,40 +4037,6 @@ export class VoxBallGame {
     }
     this.particleScale = this.baseParticleScale * this.dynamicQualityScale;
     document.body.classList.toggle('low-motion', lowMotion);
-  }
-
-  _updateHelpContent() {
-    const el = document.getElementById('helpHowTo');
-    if (!el) return;
-    const c = (color, label, desc) => ({ color, label, desc });
-    const helpData = {
-      ball: {
-        title: 'Voice → Ball Mapping',
-        items: [
-          c('bounce', 'Bounciness', 'Pitch variation controls bounce height. Speak with intonation!'),
-          c('vowel', 'Vowel Elongation', 'Sustained sounds grow the ball and leave trails.'),
-          c('artic', 'Articulation', 'Sharp consonants create sparkle bursts. Be crisp!'),
-        ],
-      },
-    };
-    const data = helpData.ball;
-    el.textContent = '';
-    const h3 = document.createElement('h3');
-    h3.textContent = data.title;
-    const p = document.createElement('p');
-    const fragment = document.createDocumentFragment();
-    data.items.forEach((item, index) => {
-      if (index > 0) {
-        fragment.appendChild(document.createElement('br'));
-        fragment.appendChild(document.createElement('br'));
-      }
-      const b = document.createElement('b');
-      b.style.color = `var(--accent-${item.color})`;
-      b.textContent = `${item.label}:`;
-      fragment.append(b, ' ', item.desc);
-    });
-    p.appendChild(fragment);
-    el.append(h3, p);
   }
 
   resize() {
@@ -4475,134 +4433,9 @@ export class VoxBallGame {
   // DAF (Delayed Auditory Feedback) is a native Web Audio delay line living in
   // daf-engine.js — see that file for why it is a DelayNode and not a JS
   // buffer loop. These wrappers just bind it to the analyzer's live graph.
-  startDAF() {
-    const a = this.analyzer;
-    if (a?.audioElement || a?.feedbackPaused) return;
-    const started = this.daf.start(a?.audioCtx, a?.source);
-    // Reapply the saved sink: a fresh context always comes up on the system
-    // default, so without this the choice silently reverts every session.
-    if (started && this.dafOutputDeviceId) {
-      this.daf.setOutputDevice(this.dafOutputDeviceId).catch(() => {});
-    }
-  }
-
-  stopDAF() {
-    this.daf.stop();
-  }
-
-  /** True while the DAF delay line is live in the audio graph. */
-  get dafActive() {
-    return this.daf.active;
-  }
-
-  /**
-   * Refresh the "what you actually hear" line under the delay slider.
-   *
-   * The slider sets the DelayNode, but a Bluetooth sink buffers 150-250ms on
-   * top of it, which is what makes DAF feel broken on wireless headphones —
-   * the delay is real, it is just far past the window where it does anything.
-   * `outputLatency` is the only part of that we can measure, so show it rather
-   * than let the slider imply a number it does not deliver.
-   */
-  _updateDafLatencyReadout() {
-    const el = document.getElementById('dafLatencyReadout');
-    if (!el) return;
-
-    if (!this.dafEnabled) {
-      el.textContent = '';
-      el.className = 'daf-latency';
-      return;
-    }
-
-    // Only meaningful against a live context — a closed/absent one reports
-    // nothing useful, and guessing there would be worse than saying nothing.
-    const ctx = this.analyzer?.audioCtx;
-    if (!ctx || ctx.state === 'closed') {
-      el.textContent = 'Start a session to see the delay you actually hear.';
-      el.className = 'daf-latency';
-      return;
-    }
-
-    const { status, text } = describeEffectiveDelay(this.dafDelayMs, outputLatencyMs(ctx));
-    el.textContent = text;
-    el.className = `daf-latency is-${status}`;
-  }
-
-  /**
-   * Fill the DAF output picker and explain what to do when nothing is audible.
-   *
-   * Output selection is far less available than input selection: Android Chrome
-   * enumerates no audiooutput devices at all, and Safari exposes none either.
-   * An empty list is the normal case on a phone, not an error, so the hint has
-   * to carry the explanation instead of the dropdown.
-   */
-  async _refreshDafOutputs() {
-    const select = document.getElementById('dafOutputSelect');
-    const hint = document.getElementById('dafOutputHint');
-    if (!select || !hint) return;
-
-    // Fall back to the prototype probe: the panel opens before any session, and
-    // asking a null context would wrongly report the browser as incapable.
-    const ctx = this.analyzer?.audioCtx;
-    const canSelectSink = ctx ? supportsOutputSelection(ctx) : browserSupportsOutputSelection();
-
-    let outputs = [];
-    if (canSelectSink && navigator.mediaDevices?.enumerateDevices) {
-      try {
-        const devices = await navigator.mediaDevices.enumerateDevices();
-        outputs = devices.filter((d) => d.kind === 'audiooutput');
-      } catch (e) {
-        outputs = [];
-      }
-    }
-
-    select.textContent = '';
-    const defaultOption = document.createElement('option');
-    defaultOption.value = '';
-    defaultOption.textContent = 'System Default';
-    select.appendChild(defaultOption);
-    outputs.forEach((out, idx) => {
-      const option = document.createElement('option');
-      option.value = out.deviceId;
-      option.textContent = out.label || `Output ${idx + 1}`;
-      select.appendChild(option);
-    });
-    select.value = this.dafOutputDeviceId || '';
-    select.disabled = !canSelectSink || outputs.length === 0;
-
-    hint.textContent = diagnoseSilentOutput({
-      canSelectSink,
-      outputDeviceCount: outputs.length,
-      echoCancellation: this.micInputPreferences?.echoCancellation,
-    }).text;
-  }
-
-  /**
-   * Poll the readout while the DAF panel is open — headphones can connect or
-   * drop mid-session, which changes the sink latency under us.
-   *
-   * Self-terminates when the panel closes so the many places that hide the
-   * panel (outside click, Escape, opening another panel, session stop) don't
-   * each need to remember to stop the timer.
-   */
-  _startDafLatencyWatch() {
-    this._stopDafLatencyWatch();
-    this._updateDafLatencyReadout();
-    this._dafLatencyTimer = setInterval(() => {
-      if (!document.getElementById('dafPanel')?.classList.contains('show')) {
-        this._stopDafLatencyWatch();
-        return;
-      }
-      this._updateDafLatencyReadout();
-    }, 1500);
-  }
-
-  _stopDafLatencyWatch() {
-    if (this._dafLatencyTimer) {
-      clearInterval(this._dafLatencyTimer);
-      this._dafLatencyTimer = null;
-    }
-  }
+  startDAF() { return this.delayPanel.start(); }
+  stopDAF() { this.delayPanel.stop(); }
+  get dafActive() { return this.daf.active; }
 
   _encodeWAV(chunks, sampleRate) {
     let sampleCount = 0;
@@ -4635,7 +4468,7 @@ export class VoxBallGame {
     document.getElementById('app')?.classList.toggle('listening-back', pause);
     if (pause) {
       this._feedbackPausedAt = performance.now();
-      this._resumeDAF = this.dafActive;
+      this._resumeDAF = this.dafEnabled;
       if (this._resumeDAF) this.stopDAF();
       this._pausedSource = a.audioElement && !a.audioElement.paused ? a.audioElement : null;
       this._pausedSource?.pause();
@@ -5594,7 +5427,7 @@ export class VoxBallGame {
       if (!this.isRunning) return run();
       const source = this.analyzer.source;
       const began = performance.now();
-      const delayed = this.dafActive;
+      const delayed = this.dafEnabled;
       if (delayed) this.stopDAF();
       try {
         return await run();
@@ -5946,7 +5779,6 @@ export class VoxBallGame {
       this.analyzer.speechGateEnabled = this.speechGateEnabled;
       this.analyzer.speechGate.reset();
       this.wakeLock.request();
-      if (this.dafEnabled) this.startDAF();
       this.lastTime = performance.now();
       this.analysisClock.reset();
       this.loop();
@@ -5972,6 +5804,7 @@ export class VoxBallGame {
       if (this.metricPopupOpen) this._closeMetricPopup();
       if (this.metersExpanded) document.getElementById('metersExpandToggle').click();
       toggleTools(false);
+      this.delayPanel.end();
       this.review?.close();
       // Clear any pending timeouts from the game session
       for (const id of this._pendingTimeouts) clearTimeout(id);
@@ -5980,7 +5813,6 @@ export class VoxBallGame {
       if (this.isRecording || this._recordingFinalizePromise) await this.stopRecording();
       if (this.practice.active) await this.endPractice(false);
       this.stopPlayback();
-      this.stopDAF();
       document.getElementById('dafPanel')?.classList.remove('show');
       document.getElementById('dafBtn')?.setAttribute('aria-expanded', 'false');
       this.isRunning = false;
@@ -6048,7 +5880,7 @@ export class VoxBallGame {
       this.review?.remove();
       this.stopPlayback();
       this.stopSpeech();
-      this.stopDAF();
+      this.delayPanel.end();
       this.calibrationWizard?.cancel();
       this.analyzer.stop();
       cleanupPhoneMic();
@@ -6113,6 +5945,16 @@ export class VoxBallGame {
     // Keyboard shortcuts
     document.addEventListener('keydown', (e) => {
       if (e.defaultPrevented || document.querySelector('dialog[open]') || this.review?.active || this.metricPopupOpen || e.altKey || e.ctrlKey || e.metaKey) return;
+      if (e.key === 'Escape' && helpTooltip.classList.contains('show')) {
+        e.preventDefault();
+        closeHelp();
+        return;
+      }
+      if (e.key === 'Escape' && dafPanel.classList.contains('show')) {
+        e.preventDefault();
+        closeDelay();
+        return;
+      }
       if (e.key === 'Escape' && vibPanel.classList.contains('show')) {
         e.preventDefault();
         vibCloseBtn.click();
@@ -6186,7 +6028,6 @@ export class VoxBallGame {
     // Single-mode (Vox Ball) setup — runs once during init.
     document.querySelectorAll('.ball-only').forEach(el => el.classList.add('show'));
     if (teleprompterOverlay) teleprompterOverlay.classList.toggle('show', this.teleprompterMode !== 'off');
-    this._updateHelpContent();
 
     micDeviceSelect?.addEventListener('change', (e) => {
       this.micInputPreferences.deviceId = e.target.value || 'default';
@@ -6576,86 +6417,23 @@ export class VoxBallGame {
     this._renderVibRules = () => this.targets.render();
     this._updateVibLiveUI = () => this.targets.update();
 
-    // ── DAF (Delayed Auditory Feedback) panel handlers ──
-    dafBtn?.addEventListener('click', (e) => {
+    this.delayPanel = new DelayPanel(this, safeStorage);
+    const closeDelay = () => {
+      setSimplePanelVisibility(dafPanel, dafBtn, false);
+      this.delayPanel.close();
+      toolsBtn.focus({ preventScroll: true });
+    };
+    document.getElementById('dafCloseBtn').addEventListener('click', closeDelay);
+    dafBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      const isVisible = dafPanel.classList.toggle('show');
-      dafBtn.setAttribute('aria-expanded', isVisible ? 'true' : 'false');
-      if (isVisible) {
-        document.getElementById('dafEnableToggle').checked = this.dafEnabled;
-        document.getElementById('dafDelaySlider').value = this.dafDelayMs;
-        document.getElementById('dafDelayLabel').textContent = `${this.dafDelayMs}ms`;
-        document.getElementById('dafBassFilterToggle').checked = this.dafBassFilter;
-        setSimplePanelVisibility(vibPanel, vibBtn, false);
-        setSimplePanelVisibility(helpTooltip, helpBtn, false);
-        setSimplePanelVisibility(recordingsDrawer, recordingsBtn, false);
-        if (settingsPanel?.classList.contains('show')) toggleSettings(false);
-        this._startDafLatencyWatch();
-        this._refreshDafOutputs();
-      } else {
-        this._stopDafLatencyWatch();
-      }
+      if (dafPanel.classList.contains('show')) return closeDelay();
+      setSimplePanelVisibility(dafPanel, dafBtn, true);
+      setSimplePanelVisibility(vibPanel, vibBtn, false);
+      setSimplePanelVisibility(helpTooltip, helpBtn, false);
+      setSimplePanelVisibility(recordingsDrawer, recordingsBtn, false);
+      if (settingsPanel?.classList.contains('show')) toggleSettings(false);
+      this.delayPanel.open();
     });
-
-    document.getElementById('dafOutputSelect')?.addEventListener('change', async (e) => {
-      this.dafOutputDeviceId = e.target.value || '';
-      safeStorage.setItem('vox:daf:outputDeviceId', this.dafOutputDeviceId);
-      const hint = document.getElementById('dafOutputHint');
-      const ok = await this.daf.setOutputDevice(this.dafOutputDeviceId);
-      if (hint && !ok) {
-        hint.textContent = 'Could not switch to that output. It may have disconnected.';
-      } else if (hint && ok) {
-        hint.textContent = 'Output switched. Press Test sound to check it.';
-      }
-    });
-
-    document.getElementById('dafTestToneBtn')?.addEventListener('click', () => {
-      const hint = document.getElementById('dafOutputHint');
-      if (!hint) return;
-      if (!this.isRunning) {
-        hint.textContent = 'Start the ball first — the test tone uses the live DAF output.';
-        return;
-      }
-      if (!this.dafEnabled) {
-        hint.textContent = 'Turn DAF on first — the test tone plays through its output.';
-        return;
-      }
-      if (this.daf.playTestTone()) {
-        hint.textContent = 'Playing a beep through the DAF output. Hear it in your headphones? '
-          + 'Then the output is fine and the problem is the mic. Nothing at all? '
-          + 'The audio is not reaching them — see above.';
-      } else {
-        hint.textContent = 'DAF is not running, so there is no output path to test.';
-      }
-    });
-
-    document.getElementById('dafEnableToggle')?.addEventListener('change', (e) => {
-      this.dafEnabled = e.target.checked;
-      safeStorage.setItem('vox:daf:enabled', String(this.dafEnabled));
-      dafBtn?.classList.toggle('active', this.dafEnabled);
-      if (this.isRunning) {
-        if (this.dafEnabled) this.startDAF();
-        else this.stopDAF();
-      }
-      this._updateDafLatencyReadout();
-    });
-
-    document.getElementById('dafDelaySlider')?.addEventListener('input', (e) => {
-      this.dafDelayMs = parseInt(e.target.value);
-      safeStorage.setItem('vox:daf:delayMs', String(this.dafDelayMs));
-      document.getElementById('dafDelayLabel').textContent = `${this.dafDelayMs}ms`;
-      this.daf.setDelayMs(this.dafDelayMs);
-      this._updateDafLatencyReadout();
-    });
-
-    document.getElementById('dafBassFilterToggle')?.addEventListener('change', (e) => {
-      this.dafBassFilter = e.target.checked;
-      safeStorage.setItem('vox:daf:bassFilter', String(this.dafBassFilter));
-      this.daf.setBassFilter(this.dafBassFilter);
-    });
-
-    if (this.dafEnabled) dafBtn?.classList.add('active');
-    // ── end DAF handlers ──
 
     recalibrateBtn?.addEventListener('click', async () => {
       if (calibrationIssue()) {
@@ -6722,25 +6500,31 @@ export class VoxBallGame {
       }
     });
 
+    const closeHelp = () => {
+      setSimplePanelVisibility(helpTooltip, helpBtn, false);
+      helpBtn.focus({ preventScroll: true });
+    };
+    document.getElementById('helpCloseBtn').addEventListener('click', closeHelp);
     helpBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      this._updateHelpContent();
-      const isVisible = helpTooltip.classList.toggle('show');
-      helpBtn.setAttribute('aria-expanded', isVisible ? 'true' : 'false');
+      if (helpTooltip.classList.contains('show')) return closeHelp();
+      setSimplePanelVisibility(helpTooltip, helpBtn, true);
       setSimplePanelVisibility(recordingsDrawer, recordingsBtn, false);
       setSimplePanelVisibility(vibPanel, vibBtn, false);
       setSimplePanelVisibility(dafPanel, dafBtn, false);
       if (settingsPanel?.classList.contains('show')) toggleSettings(false);
+      helpTooltip.scrollTop = 0;
+      document.getElementById('helpCloseBtn').focus({ preventScroll: true });
     });
-
-    helpTabs.forEach((tab) => {
-      tab.addEventListener('click', () => {
-        const selected = tab.dataset.tab;
-        helpTabs.forEach((btn) => btn.classList.toggle('active', btn === tab));
-        helpPanels.forEach((panel) => {
-          panel.classList.toggle('active', panel.dataset.panel === selected);
-        });
-      });
+    helpTabs.forEach(tab => tab.addEventListener('click', () => {
+      helpTabs.forEach(btn => btn.setAttribute('aria-pressed', String(btn === tab)));
+      helpPanels.forEach(panel => { panel.hidden = panel.dataset.panel !== tab.dataset.tab; });
+      helpTooltip.scrollTop = 0;
+    }));
+    document.getElementById('showRainbow').addEventListener('click', () => {
+      teleprompterModeSelect.value = 'rainbow';
+      teleprompterModeSelect.dispatchEvent(new Event('change'));
+      closeHelp();
     });
 
     // Recording controls

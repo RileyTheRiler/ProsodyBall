@@ -265,7 +265,6 @@
     select:focus-visible,
     input:focus-visible,
     textarea:focus-visible,
-    .toggle-switch input:focus-visible + .toggle-slider,
     .help-tab:focus-visible {
       outline: 3px solid rgba(77, 150, 255, 0.9);
       outline-offset: 2px;
@@ -460,138 +459,6 @@
       color: #ffa03c;
     }
 
-    .vib-panel-sub {
-      color: var(--text-muted);
-      font-size: 0.82rem;
-      margin-bottom: 14px;
-      line-height: 1.4;
-    }
-
-    .vib-master {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      margin-bottom: 14px;
-      padding: 8px 10px;
-      background: rgba(255, 255, 255, 0.03);
-      border-radius: 8px;
-      border: 1px solid rgba(255, 255, 255, 0.06);
-    }
-
-    .vib-master label {
-      font-size: 0.88rem;
-      font-weight: 600;
-      color: var(--text-primary);
-      flex: 1;
-    }
-
-    .daf-panel {
-      position: absolute;
-      top: 60px;
-      left: 50%;
-      transform: translateX(-50%);
-      background: var(--bg-surface);
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      border-radius: 12px;
-      padding: 16px 18px;
-      max-width: 320px;
-      width: 92vw;
-      z-index: var(--z-dropdown);
-      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
-      font-size: 1rem;
-      color: var(--text-muted);
-      display: none;
-    }
-
-    .daf-panel.show { display: block; }
-
-    .daf-panel h3 {
-      color: var(--text-primary);
-      font-size: 1rem;
-      margin: 0 0 4px;
-    }
-
-    .daf-delay-slider {
-      width: 100%;
-      margin: 4px 0;
-      accent-color: var(--accent, #a78bfa);
-    }
-
-    /* Live "what you actually hear" readout under the delay slider. Bluetooth
-       adds 150-250ms of its own, so the slider value alone misleads. */
-    .daf-latency {
-      margin-top: 8px;
-      font-size: 0.74rem;
-      line-height: 1.4;
-      color: var(--text-muted);
-      min-height: 1em;
-    }
-
-    .daf-latency:empty { display: none; }
-
-    .daf-output-block {
-      margin-bottom: 12px;
-      padding-top: 10px;
-      border-top: 1px solid var(--border, rgba(255, 255, 255, 0.12));
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-    }
-
-    .daf-latency.is-good { color: #6ee7b7; }
-    .daf-latency.is-long { color: #fca5a5; }
-    .daf-latency.is-short { color: #fcd34d; }
-
-    .btn-daf.active {
-      background: rgba(167, 139, 250, 0.2);
-      border-color: rgba(167, 139, 250, 0.6);
-      color: #c4b5fd;
-    }
-
-    /* Toggle switch */
-    .toggle-switch {
-      position: relative;
-      width: 36px;
-      height: 20px;
-      flex-shrink: 0;
-    }
-
-    .toggle-switch input {
-      opacity: 0;
-      width: 0;
-      height: 0;
-    }
-
-    .toggle-slider {
-      position: absolute;
-      cursor: pointer;
-      inset: 0;
-      background: rgba(255, 255, 255, 0.1);
-      border-radius: 20px;
-      transition: 0.2s;
-    }
-
-    .toggle-slider::before {
-      content: '';
-      position: absolute;
-      height: 14px;
-      width: 14px;
-      left: 3px;
-      bottom: 3px;
-      background: rgba(255, 255, 255, 0.4);
-      border-radius: 50%;
-      transition: 0.2s;
-    }
-
-    .toggle-switch input:checked+.toggle-slider {
-      background: rgba(255, 160, 60, 0.35);
-    }
-
-    .toggle-switch input:checked+.toggle-slider::before {
-      transform: translateX(16px);
-      background: #ffa03c;
-    }
-
     /* Screen shake for desktop vibration feedback */
     @keyframes vibShake {
 
@@ -663,68 +530,6 @@
       width: 100%;
       height: 100%;
     }
-
-    .tooltip {
-      position: absolute;
-      top: 60px;
-      right: 16px;
-      background: var(--bg-surface);
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      border-radius: 12px;
-      padding: 16px 20px;
-      max-width: 320px;
-      z-index: var(--z-tooltip);
-      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
-      font-size: 0.9rem;
-      line-height: 1.6;
-      color: var(--text-muted);
-      display: none;
-    }
-
-    .tooltip.show {
-      display: block;
-    }
-
-    .tooltip h3 {
-      color: var(--text-primary);
-      font-size: 1rem;
-      margin-bottom: 8px;
-    }
-
-    .help-tabs {
-      display: flex;
-      gap: 8px;
-      margin-bottom: 12px;
-    }
-
-    .help-tab {
-      flex: 1;
-      font-family: 'Outfit', sans-serif;
-      font-size: 0.82rem;
-      font-weight: 700;
-      padding: 8px 10px;
-      border-radius: 8px;
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      background: rgba(255, 255, 255, 0.04);
-      color: var(--text-muted);
-      cursor: pointer;
-      transition: background 0.2s, color 0.2s, border-color 0.2s;
-    }
-
-    .help-tab.active {
-      color: var(--text-primary);
-      background: rgba(77, 150, 255, 0.2);
-      border-color: rgba(77, 150, 255, 0.6);
-    }
-
-    .help-panel {
-      display: none;
-    }
-
-    .help-panel.active {
-      display: block;
-    }
-
 
     .btn-perf {
       background: rgba(255, 255, 255, 0.06);
@@ -921,11 +726,6 @@
 
 
 
-      .vib-panel-sub {
-        font-size: 0.85rem;
-        line-height: 1.5;
-      }
-
       .theme-select {
         display: none;
       }
@@ -988,52 +788,6 @@
         flex: 1;
       }
 
-      .vib-master {
-        padding: 10px 12px;
-        border-radius: 10px;
-      }
-
-      .vib-master label {
-        font-size: 0.92rem;
-      }
-
-
-
-
-
-
-
-
-
-
-
-      /* --- HELP TOOLTIP: full-width panel --- */
-      .tooltip {
-        right: 4px;
-        left: 4px;
-        max-width: 100%;
-        max-height: 70vh;
-        overflow-y: auto;
-        -webkit-overflow-scrolling: touch;
-        border-radius: 14px;
-        padding: 16px;
-      }
-
-      .tooltip h3 {
-        font-size: 1.05rem;
-      }
-
-      .tooltip p {
-        font-size: 0.9rem;
-        line-height: 1.55;
-      }
-
-      .help-tab {
-        min-height: 44px;
-        font-size: 0.88rem;
-        border-radius: 10px;
-      }
-
       /* --- ERROR & NOTICE BANNERS --- */
       .error-banner,
       .iframe-notice {
@@ -1050,21 +804,6 @@
         min-height: 44px;
         display: inline-flex;
         align-items: center;
-      }
-
-      /* --- TOGGLE SWITCHES: larger on mobile --- */
-      .toggle-switch {
-        width: 48px;
-        height: 28px;
-      }
-
-      .toggle-slider::before {
-        height: 22px;
-        width: 22px;
-      }
-
-      .toggle-switch input:checked+.toggle-slider::before {
-        transform: translateX(20px);
       }
 
       /* --- PERF PANEL: mobile position --- */
@@ -1286,14 +1025,6 @@
     }
 
 
-
-    :root.colorblind .toggle-switch input:checked+.toggle-slider {
-      background: rgba(230, 159, 0, 0.35);
-    }
-
-    :root.colorblind .toggle-switch input:checked+.toggle-slider::before {
-      background: #E69F00;
-    }
 
     /* Loading spinner for async operations */
     @keyframes spin {
@@ -1595,6 +1326,7 @@
   <link rel="stylesheet" href="practice-targets.css">
   <link rel="stylesheet" href="settings.css">
   <link rel="stylesheet" href="calibration.css">
+  <link rel="stylesheet" href="utilities.css">
   <link rel="stylesheet" href="session-summary.css">
   <link rel="stylesheet" href="clips.css">
   <link rel="stylesheet" href="guided-practice.css">
@@ -2095,123 +1827,110 @@
         </div>
       </div>
 
-      <div class="tooltip" id="helpTooltip">
-        <div class="help-tabs">
-          <button class="help-tab active" data-tab="howto">How To Play</button>
-          <button class="help-tab" data-tab="rainbow">Rainbow Passage</button>
-        </div>
-
-        <div class="help-panel active" data-panel="howto" id="helpHowTo">
-          <!-- Populated dynamically per mode -->
-        </div>
-
-        <div class="help-panel" data-panel="rainbow">
-          <h3>Rainbow Passage</h3>
-          <p>When the sunlight strikes raindrops in the air, they act as a prism and form a rainbow. The rainbow is a
-            division of white light into many beautiful colors. These take the shape of a long round arch, with its path
-            high above, and its two ends apparently beyond the horizon. There is, according to legend, a boiling pot of
-            gold at one end. People look, but no one ever finds it.</p>
-        </div>
-      </div>
-
-      <div class="vib-panel" id="vibPanel" role="dialog" aria-labelledby="vibPanelTitle" tabindex="-1">
-        <div class="vib-panel-header">
-          <h3 id="vibPanelTitle">Targets &amp; alerts</h3>
-          <button id="vibCloseBtn" type="button" aria-label="Close targets and alerts">×</button>
-        </div>
-        <p>Set your own range. Brackets on the meters show your targets even with alerts off.</p>
-        <form id="vibRangeForm" novalidate>
-          <div class="target-field">
-            <label>Target
-              <select id="vibRangeMetric"><option value="pitch">Pitch</option><option value="resonance">Resonance</option></select>
-            </label>
-            <span>Live <strong id="vibReading">—</strong></span>
-          </div>
-          <div class="target-field">
-            <label>Lower limit<input id="vibLow" type="number" inputmode="decimal" step="any" required aria-describedby="vibBounds"></label>
-            <label>Upper limit<input id="vibHigh" type="number" inputmode="decimal" step="any" required aria-describedby="vibBounds"></label>
-          </div>
-          <span id="vibBounds"></span>
-          <div class="target-actions">
-            <button type="button" id="vibRecent">Use recent voice</button>
-            <button type="submit" id="vibAddRange">Add range</button>
-          </div>
-          <p id="vibStatus" role="status"></p>
-        </form>
-        <div class="target-alerts">
-          <label><input type="checkbox" id="vibMasterToggle"><span id="vibMasterLabel">Pulse &amp; vibrate</span></label>
-          <button type="button" id="vibTestBtn">Test alert</button>
-        </div>
-        <p id="vibTestStatus" role="status"></p>
-        <p id="vibConflict" role="alert"></p>
-        <h4>My limits</h4>
-        <p id="vibEmptyHint">Add a range above or choose a single limit.</p>
-        <div id="vibRulesList"></div>
-        <button type="button" id="vibAddRule">+ Add single limit</button>
-        <template id="vibTemplate">
-          <div class="vib-rule" role="group">
-            <div class="vib-rule-top">
-              <label><input class="vib-rule-toggle" type="checkbox">Use limit</label>
-              <span>Live <strong class="vib-live-val">—</strong></span>
-              <button type="button" class="vib-rule-del" aria-label="Delete limit" title="Delete limit">×</button>
-            </div>
-            <div class="vib-rule-fields">
-              <select class="vib-metric" aria-label="Measurement"></select>
-              <select class="vib-dir" aria-label="Alert when"><option value="below">Below</option><option value="above">Above</option></select>
-              <label><input class="vib-threshold" type="number" inputmode="decimal" step="any" required><span class="vib-rule-unit"></span></label>
-            </div>
-            <p class="vib-input-error" role="alert"></p>
-            <p class="vib-rule-notice"></p>
-            <button type="button" class="vib-confirm-btn" hidden>Use on this scale</button>
-          </div>
-        </template>
-      </div>
-
-      <div class="daf-panel" id="dafPanel">
-        <h3>🔁 Delayed Auditory Feedback</h3>
-        <div class="vib-panel-sub">
-          Hear your voice back with a short delay to help slow speech and build vocal awareness.
-          <strong>Wear headphones</strong> to prevent echo feedback — <strong>wired ones if you have
-          them</strong>, since Bluetooth adds 150-250&nbsp;ms of its own delay on top of the setting below.
-        </div>
-        <div class="vib-master">
-          <label for="dafEnableToggle">Enable DAF</label>
-          <label class="toggle-switch">
-            <input type="checkbox" id="dafEnableToggle" aria-label="Enable Delayed Auditory Feedback">
-            <span class="toggle-slider"></span>
-          </label>
-        </div>
-        <div style="margin-bottom:12px">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
-            <label for="dafDelaySlider" style="color:var(--text-primary);font-size:0.88rem;font-weight:600">Delay</label>
-            <span id="dafDelayLabel" style="color:var(--text-primary);font-weight:700">75ms</span>
-          </div>
-          <input id="dafDelaySlider" type="range" min="0" max="200" step="5" value="75"
-            class="daf-delay-slider" aria-label="DAF delay in milliseconds">
-          <div style="display:flex;justify-content:space-between;font-size:0.72rem;color:var(--text-muted)">
-            <span>0ms</span><span>200ms</span>
-          </div>
-          <div id="dafLatencyReadout" class="daf-latency" role="status" aria-live="polite"></div>
-        </div>
-
-        <div class="daf-output-block">
-          <label for="dafOutputSelect" style="color:var(--text-primary);font-size:0.88rem;font-weight:600">Output</label>
-          <select id="dafOutputSelect" class="theme-select btn-fill" aria-label="DAF playback output device"></select>
-          <button class="btn btn-help" id="dafTestToneBtn" type="button"
-            aria-label="Play a test tone through the DAF output">🔊 Test sound</button>
-          <div id="dafOutputHint" class="daf-latency" role="status" aria-live="polite"></div>
-        </div>
-        <div class="settings-row">
-          <label for="dafBassFilterToggle" style="font-size:0.88rem">Cut bass below 150 Hz</label>
-          <label class="toggle-switch">
-            <input type="checkbox" id="dafBassFilterToggle"
-              aria-label="Cut bass frequencies below 150Hz">
-            <span class="toggle-slider"></span>
-          </label>
-        </div>
-      </div>
-
     </main>
+
+    <section class="utility-panel" id="helpTooltip" role="dialog" aria-labelledby="helpTitle">
+      <div class="utility-heading">
+        <h2 id="helpTitle">Practice guide</h2>
+        <button type="button" id="helpCloseBtn" aria-label="Close practice guide">×</button>
+      </div>
+      <div class="help-tabs" role="group" aria-label="Guide topic">
+        <button type="button" class="help-tab" data-tab="howto" aria-controls="helpHowTo" aria-pressed="true">Live feedback</button>
+        <button type="button" class="help-tab" data-tab="rainbow" aria-controls="helpRainbow" aria-pressed="false">Rainbow Passage</button>
+      </div>
+      <div class="help-panel" data-panel="howto" id="helpHowTo">
+        <h3>Start with one sound</h3>
+        <p>Try a comfortable “eh” for two or three seconds. Then repeat it. Notice what feels easy and what sounds different to you.</p>
+        <h3>Follow the meters</h3>
+        <p><strong>Pitch</strong> is the rate of vocal vibration in Hz. Changes in pitch make the ball bounce. A sustained sound can grow the ball.</p>
+        <p><strong>Resonance</strong> uses estimated formant spacing. The ring and meter show where that estimate falls in your range. Vowels and pitch can move it. A higher number means wider spacing.</p>
+        <p>The white markers follow current readings. Choose <b>Charts</b> for a live number or a short average. A blank means the app needs clearer sound.</p>
+        <h3>Listen and compare</h3>
+        <p>Use <b>Record</b>, then <b>Done</b>. In <b>Clips</b>, choose <b>Review</b> to listen, isolate a section or compare takes. Use the same words, pitch and mic distance when exploring resonance.</p>
+        <p>Choose your own goals. These cues can’t tell you your gender, voice health or how much effort you’re using.</p>
+        <h3>Keyboard</h3>
+        <p><kbd>R</kbd> starts or stops recording. <kbd>Space</kbd> advances the teleprompter. <kbd>Esc</kbd> closes this guide.</p>
+      </div>
+      <div class="help-panel" data-panel="rainbow" id="helpRainbow" hidden>
+        <h3>Rainbow Passage</h3>
+        <p id="rainbowExcerpt">When the sunlight strikes raindrops in the air, they act as a prism and form a rainbow. The rainbow is a division of white light into many beautiful colors. These take the shape of a long round arch, with its path high above, and its two ends apparently beyond the horizon. There is, according to legend, a boiling pot of gold at one end. People look, but no one ever finds it.</p>
+        <button type="button" id="showRainbow">Show in teleprompter</button>
+      </div>
+    </section>
+
+    <section class="utility-panel" id="dafPanel" role="dialog" aria-labelledby="dafTitle">
+      <div class="utility-heading">
+        <h2 id="dafTitle">Audio delay</h2>
+        <button id="dafCloseBtn" type="button" aria-label="Close audio delay">×</button>
+      </div>
+      <p>Hear your voice with a short delay. Use headphones and start at low volume. Check the output before switching on.</p>
+      <label for="dafOutputSelect" class="delay-device">Output</label>
+      <select id="dafOutputSelect" aria-describedby="dafOutputHint"></select>
+      <p id="dafOutputHint" role="status"></p>
+      <label class="delay-enable"><input type="checkbox" id="dafEnableToggle"> Monitor my mic this session</label>
+      <div class="delay-setting">
+        <label for="dafDelaySlider">Added delay</label>
+        <output id="dafDelayLabel" for="dafDelaySlider">75 ms</output>
+      </div>
+      <input id="dafDelaySlider" type="range" min="0" max="200" step="5" value="75" aria-label="Added delay in milliseconds">
+      <div class="delay-scale" aria-hidden="true"><span>0 ms</span><span>200 ms</span></div>
+      <p id="dafLatencyReadout" aria-live="polite"></p>
+      <label><input type="checkbox" id="dafBassFilterToggle"> Reduce bass below 150 Hz</label>
+      <button id="dafTestToneBtn" type="button" disabled>Play test tone</button>
+    </section>
+
+    <div class="vib-panel" id="vibPanel" role="dialog" aria-labelledby="vibPanelTitle" tabindex="-1">
+      <div class="vib-panel-header">
+        <h3 id="vibPanelTitle">Targets &amp; alerts</h3>
+        <button id="vibCloseBtn" type="button" aria-label="Close targets and alerts">×</button>
+      </div>
+      <p>Set your own range. Brackets on the meters show your targets even with alerts off.</p>
+      <form id="vibRangeForm" novalidate>
+        <div class="target-field">
+          <label>Target
+            <select id="vibRangeMetric"><option value="pitch">Pitch</option><option value="resonance">Resonance</option></select>
+          </label>
+          <span>Live <strong id="vibReading">—</strong></span>
+        </div>
+        <div class="target-field">
+          <label>Lower limit<input id="vibLow" type="number" inputmode="decimal" step="any" required aria-describedby="vibBounds"></label>
+          <label>Upper limit<input id="vibHigh" type="number" inputmode="decimal" step="any" required aria-describedby="vibBounds"></label>
+        </div>
+        <span id="vibBounds"></span>
+        <div class="target-actions">
+          <button type="button" id="vibRecent">Use recent voice</button>
+          <button type="submit" id="vibAddRange">Add range</button>
+        </div>
+        <p id="vibStatus" role="status"></p>
+      </form>
+      <div class="target-alerts">
+        <label><input type="checkbox" id="vibMasterToggle"><span id="vibMasterLabel">Pulse &amp; vibrate</span></label>
+        <button type="button" id="vibTestBtn">Test alert</button>
+      </div>
+      <p id="vibTestStatus" role="status"></p>
+      <p id="vibConflict" role="alert"></p>
+      <h4>My limits</h4>
+      <p id="vibEmptyHint">Add a range above or choose a single limit.</p>
+      <div id="vibRulesList"></div>
+      <button type="button" id="vibAddRule">+ Add single limit</button>
+      <template id="vibTemplate">
+        <div class="vib-rule" role="group">
+          <div class="vib-rule-top">
+            <label><input class="vib-rule-toggle" type="checkbox">Use limit</label>
+            <span>Live <strong class="vib-live-val">—</strong></span>
+            <button type="button" class="vib-rule-del" aria-label="Delete limit" title="Delete limit">×</button>
+          </div>
+          <div class="vib-rule-fields">
+            <select class="vib-metric" aria-label="Measurement"></select>
+            <select class="vib-dir" aria-label="Alert when"><option value="below">Below</option><option value="above">Above</option></select>
+            <label><input class="vib-threshold" type="number" inputmode="decimal" step="any" required><span class="vib-rule-unit"></span></label>
+          </div>
+          <p class="vib-input-error" role="alert"></p>
+          <p class="vib-rule-notice"></p>
+          <button type="button" class="vib-confirm-btn" hidden>Use on this scale</button>
+        </div>
+      </template>
+    </div>
 
     <section id="metersPanel" aria-label="Live voice meters">
       <div class="meters-bar">

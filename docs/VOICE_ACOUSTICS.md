@@ -30,6 +30,21 @@ setup changes the scale of the ring and meter and can pause older
 resonance alerts. Changing a scale does not itself establish a change
 in how a voice sounds.
 
+## Listen through headphones
+
+With a live microphone, open **Tools → Audio delay**. Connect headphones,
+start at low volume and confirm the output before enabling monitoring.
+The slider sets the delay added by the app. Where available the panel also
+shows the browser’s [estimate of output latency](https://developer.mozilla.org/en-US/docs/Web/API/AudioContext/outputLatency).
+Input and processing time add to that number. A setting of zero still
+leaves some delay.
+
+Monitoring pauses for setup and playback and turns off at the end of
+practice. A reported device change also switches it off. Browsers differ
+in whether they detect changes and [allow output selection](https://developer.mozilla.org/en-US/docs/Web/API/AudioContext/setSinkId).
+Turn monitoring off before disconnecting headphones. If the selected output
+is missing, choose another one or check the device’s audio settings.
+
 ## Compare two takes
 
 1. Use one voice in a quiet space. Keep the microphone, distance and input

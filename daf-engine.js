@@ -48,142 +48,49 @@ export const DAF_LIMIT_RATIO = 12;
 export const DAF_LIMIT_ATTACK_SEC = 0.003;
 export const DAF_LIMIT_RELEASE_SEC = 0.12;
 
-// ── Effective delay accounting ────────────────────────────────────────────
-//
-// The delay the user *hears* is not the number on the slider. It is:
-//
-//     slider delay  +  output path latency  +  input path latency
-//
-// On a wired sink the last two are a few milliseconds and the slider is a good
-// approximation. Over Bluetooth the output path alone is 100-250 ms, because
-// A2DP buffers heavily to survive a lossy radio link — that buffering is the
-// codec's whole reason for existing and no amount of app-side work removes it.
-// So a 75 ms slider setting over Bluetooth is really ~250 ms in the ear, past
-// the window where DAF does anything useful.
-//
-// Web Audio exposes the output half of that via `AudioContext.outputLatency`,
-// which reports the real sink latency including the device's own buffers. The
-// input half has no equivalent API, so the totals below are a floor, not an
-// exact figure.
-
-/** Output latency at or above this is a wireless sink; wired is single digits. */
-export const DAF_WIRELESS_LATENCY_MS = 40;
-
-/** The band where delayed feedback actually changes speech timing. */
+// The browser estimates the output portion of the route. Input latency,
+// Web Audio processing (including the limiter) and acoustic travel remain
+// unknown. Output latency alone cannot identify a Bluetooth connection.
+export const DAF_WIRELESS_LATENCY_MS = 40; // legacy flag for a relatively slow output
+// Reference levels used in the timing examples, not treatment targets.
 export const DAF_EFFECTIVE_MIN_MS = 50;
 export const DAF_EFFECTIVE_MAX_MS = 200;
 
-/**
- * Measured output latency in ms, or null when the browser will not report it.
- *
- * Deliberately does NOT fall back to `baseLatency`: that covers only the audio
- * graph's internal buffering (~10 ms) and is blind to the sink, so reporting it
- * for a Bluetooth device would confidently state ~10 ms when the truth is 200.
- * Null means "unknown", which the UI can say honestly.
- */
 export function outputLatencyMs(audioCtx) {
   const secs = audioCtx?.outputLatency;
   if (typeof secs !== 'number' || !Number.isFinite(secs) || secs < 0) return null;
   return Math.round(secs * 1000);
 }
 
-/**
- * Describe the delay actually reaching the ear, given the slider setting and a
- * measured output latency (null when unmeasurable).
- *
- * Returns { total, wireless, status, text } where status is one of
- * 'unknown' | 'short' | 'good' | 'long'.
- */
 export function describeEffectiveDelay(delayMs, measuredOutputMs) {
-  const set = Math.max(0, Math.round(Number(delayMs) || 0));
-
-  if (measuredOutputMs === null || measuredOutputMs === undefined) {
+  const set = Number.isFinite(Number(delayMs)) ? Math.max(0, Math.round(Number(delayMs))) : 0;
+  if (!Number.isFinite(measuredOutputMs) || measuredOutputMs < 0) {
     return {
-      total: null,
-      wireless: false,
-      status: 'unknown',
-      text: `Set to ${set} ms. This browser won’t report output latency — on Bluetooth `
-        + `the delay you hear can be 150-250 ms longer than this.`,
+      total: null, wireless: false, status: 'unknown',
+      text: 'Set to ' + set + ' ms. This browser won’t report output latency. The actual delay may be longer, especially with Bluetooth.',
     };
   }
 
-  const out = Math.max(0, Math.round(measuredOutputMs));
+  const out = Math.round(measuredOutputMs);
   const total = set + out;
   const wireless = out >= DAF_WIRELESS_LATENCY_MS;
-  const path = wireless ? `${out} ms wireless output` : `${out} ms output`;
-
+  const lead = set + ' ms set + about ' + out + ' ms reported output = ' + total
+    + ' ms. Mic and processing delays are extra.';
   if (total > DAF_EFFECTIVE_MAX_MS) {
-    const headroom = DAF_EFFECTIVE_MAX_MS - out;
-    const lead = `You hear about ${total} ms (${set} ms + ${path}).`;
-
-    // The sink alone blows the window — no slider position helps.
-    if (headroom <= 0) {
-      return {
-        total,
-        wireless,
-        status: 'long',
-        text: `${lead} Your headphones alone add ${out} ms, so no delay setting gets under `
-          + `${DAF_EFFECTIVE_MAX_MS} ms. Wired or USB-C headphones are the only fix.`,
-      };
-    }
-
-    // Lowering the slider still lands in range — but if the sink is already
-    // supplying a full DAF's worth on its own, say that too. "Drag to 16 ms" is
-    // correct and useless-sounding without the reason behind it.
-    const dominated = out >= DAF_EFFECTIVE_MIN_MS;
-    return {
-      total,
-      wireless,
-      status: 'long',
-      text: dominated
-        ? `${lead} Your headphones already supply the whole delay on their own — drag the `
-          + `setting down to ${headroom} ms or less. Wired headphones would give you real `
-          + `control over the amount.`
-        : `${lead} Too long — drag the delay down to about ${headroom} ms or less.`,
-    };
+    const available = 5 * Math.floor((DAF_EFFECTIVE_MAX_MS - out) / 5);
+    const suggestion = available <= 0
+      ? ' Wired or USB-C headphones may reduce output delay.'
+      : ' For a combined estimate up to ' + DAF_EFFECTIVE_MAX_MS + ' ms, choose ' + available + ' ms or less.';
+    return { total, wireless, status: 'long', text: lead + suggestion };
   }
-
   if (total < DAF_EFFECTIVE_MIN_MS) {
-    return {
-      total,
-      wireless,
-      status: 'short',
-      text: `You hear about ${total} ms (${set} ms + ${path}) — too short to slow speech. `
-        + `Raise the delay to about ${DAF_EFFECTIVE_MIN_MS - out} ms or more.`,
-    };
+    const setting = 5 * Math.ceil((DAF_EFFECTIVE_MIN_MS - out) / 5);
+    return { total, wireless, status: 'short',
+      text: lead + ' To try a combined estimate of at least 50 ms, choose ' + setting + ' ms or more.' };
   }
-
-  return {
-    total,
-    wireless,
-    status: 'good',
-    text: `You hear about ${total} ms (${set} ms + ${path}) — in the useful range.`,
-  };
+  return { total, wireless, status: 'good', text: lead };
 }
 
-// ── Output routing ────────────────────────────────────────────────────────
-//
-// Why Bluetooth headphones can go completely silent while DAF is running:
-//
-// Holding a live getUserMedia track puts the device's audio into *communication*
-// mode. On Android that means output goes out the VOICE_COMMUNICATION stream,
-// which reaches Bluetooth only over HFP/SCO — the call profile. A2DP, the music
-// profile, does not carry it. iOS does the same thing via the PlayAndRecord
-// audio session category.
-//
-// So headphones that only expose A2DP (plenty of "music" headphones, most BT
-// transmitters, earbuds sitting in music mode) are not a valid destination at
-// all while the mic is open. The audio does not go to them quietly or badly —
-// it does not go to them. It lands on the phone speaker or nowhere.
-//
-// `echoCancellation` makes this much more likely, since AEC all but requires
-// the communication path. That is why it defaults off in this app.
-//
-// What a web page can actually do about it is limited: `setSinkId` where the
-// browser implements it (desktop Chrome/Edge), and otherwise an honest
-// explanation. Android Chrome does not enumerate output devices at all.
-
-/** True when this AudioContext lets a page choose its output device. */
 export function supportsOutputSelection(audioCtx) {
   return typeof audioCtx?.setSinkId === 'function';
 }
@@ -199,12 +106,7 @@ export function browserSupportsOutputSelection(globalObj = globalThis) {
   return typeof Ctor?.prototype?.setSinkId === 'function';
 }
 
-/**
- * Explain a silent output and say whether the page can fix it.
- *
- * Ordered by how actionable the lead is, not by likelihood: echo cancellation
- * is the one cause the user can toggle off and immediately retest.
- */
+// Offer checks the user can try without guessing the active audio route.
 export function diagnoseSilentOutput({
   canSelectSink = false,
   outputDeviceCount = 0,
@@ -214,9 +116,7 @@ export function diagnoseSilentOutput({
     return {
       cause: 'echo-cancellation',
       canFix: true,
-      text: 'Echo cancellation is on. It forces audio into call mode, which Bluetooth '
-        + 'headphones in music mode cannot receive — that alone can silence them. '
-        + 'Turn it off in Settings → Microphone and start again.',
+      text: 'Echo cancellation is on. Some devices may use call mode. Check your headphone output if the sound is missing.',
     };
   }
 
@@ -224,8 +124,7 @@ export function diagnoseSilentOutput({
     return {
       cause: 'sink-selectable',
       canFix: true,
-      text: 'Pick your headphones in the Output list below. If they are missing there, '
-        + 'the system is not offering them as a playback device.',
+      text: 'Choose your headphones as the output before enabling monitoring.',
     };
   }
 
@@ -241,9 +140,7 @@ export function diagnoseSilentOutput({
   return {
     cause: 'no-sink-control',
     canFix: false,
-    text: 'This browser cannot choose an output device. While the mic is open, audio goes '
-      + 'out the call path, and Bluetooth headphones that only do music (A2DP) get nothing. '
-      + 'Wired or USB-C headphones will work.',
+    text: 'Use your device settings to select headphones. Wired or USB-C headphones are another option if Bluetooth audio is missing.',
   };
 }
 
@@ -307,6 +204,7 @@ export class DafEngine {
     this.gain.gain.value = 0;
     this.gain.gain.setTargetAtTime(DAF_OUTPUT_GAIN, ctx.currentTime, timeConstant(DAF_FADE_SEC));
 
+    this.source = sourceNode;
     sourceNode.connect(this.input);
     this.input.connect(this.delay);
     this.delay.connect(this.filter);
@@ -319,6 +217,8 @@ export class DafEngine {
   /** Fade out, then disconnect. Safe to call when already stopped. */
   stop() {
     const ctx = this.ctx;
+    const source = this.source;
+    this.source = null;
     const nodes = [this.input, this.delay, this.filter, this.limiter, this.gain];
     const gain = this.gain;
     this.input = null;
@@ -329,6 +229,10 @@ export class DafEngine {
     this.ctx = null;
 
     const teardown = () => {
+      // Remove only this branch. The analyzer shares the microphone.
+      if (source && nodes[0]) {
+        try { source.disconnect(nodes[0]); } catch { /* source already disconnected */ }
+      }
       for (const n of nodes) {
         if (n) { try { n.disconnect(); } catch (e) { /* context already closed */ } }
       }
@@ -352,11 +256,11 @@ export class DafEngine {
    * Move playback to a specific output device. Resolves false when the browser
    * has no setSinkId, so the caller can say so rather than silently no-op.
    */
-  async setOutputDevice(deviceId) {
-    if (!supportsOutputSelection(this.ctx)) return false;
+  async setOutputDevice(deviceId, context = this.ctx) {
+    if (!supportsOutputSelection(context)) return false;
     try {
       // '' is the spec's "system default"; a real id selects that device.
-      await this.ctx.setSinkId(deviceId || '');
+      await context.setSinkId(deviceId || '');
       return true;
     } catch (e) {
       return false;

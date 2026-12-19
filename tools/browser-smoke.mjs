@@ -413,6 +413,54 @@ async function checkInputCancellation(browser) {
 }
 
 // Exercise the real session buttons and audio graph without requiring mic access.
+async function checkMonitoring(p) {
+  // The connected test mic is silent. Substitute only the output selector
+  // so cancellation and changes of route exercise the real audio graph.
+  await p.click('#toolsBtn');
+  await p.click('#dafBtn');
+  await p.waitForSelector('#dafPanel.show');
+  await p.evaluate(async () => {
+    const g = window.voxGame;
+    const toggle = document.getElementById('dafEnableToggle');
+    const ctx = g.analyzer.audioCtx;
+    if (g.dafActive || toggle.checked || toggle.disabled) throw new Error('unexpected initial monitor state');
+    let output = '';
+    const calls = [];
+    Object.defineProperty(ctx, 'sinkId', { configurable: true, get: () => output });
+    let finish;
+    Object.defineProperty(ctx, 'setSinkId', { configurable: true, value: async id => {
+      calls.push(id);
+      if (id === 'missing') throw new Error('test output unavailable');
+      if (id === 'slow') await new Promise(resolve => { finish = resolve; });
+      output = id;
+    } });
+    g.dafOutputDeviceId = 'missing';
+    if (await g.delayPanel.start() || g.dafEnabled || g.dafActive || toggle.checked)
+      throw new Error('a missing device let monitoring start');
+    g.dafOutputDeviceId = 'slow';
+    const cancelled = g.delayPanel.start();
+    toggle.click();
+    g.dafOutputDeviceId = '';
+    const replacement = g.delayPanel.start();
+    if (g.dafActive || calls.join() !== 'missing,slow') throw new Error('overlapping output switches');
+    finish();
+    if (await cancelled || !await replacement || output !== '' || !g.dafActive ||
+        calls.join() !== 'missing,slow,') throw new Error('cancelled output still connected');
+    g.currentSpeech = {};
+    g._syncReviewAudio();
+    if (g.dafActive || !toggle.checked) throw new Error('monitoring continued during a spoken cue');
+    g.currentSpeech = null;
+    g._syncReviewAudio();
+    if (!g.dafActive) throw new Error('monitoring did not resume');
+    navigator.mediaDevices.dispatchEvent(new Event('devicechange'));
+    if (g.dafActive || g.dafEnabled || toggle.checked) throw new Error('monitoring continued on device change');
+    toggle.click();
+    if (!g.dafActive) throw new Error('monitoring did not restart on request');
+  });
+  await p.keyboard.press('Escape');
+  await p.waitForFunction(() => document.activeElement.id === 'toolsBtn');
+}
+
 async function checkSessionTransitions(browser) {
   const p = await browser.newPage();
   try {
@@ -473,6 +521,7 @@ async function checkSessionTransitions(browser) {
     await click('calCloseBtn');
     await p.waitForFunction(() => document.activeElement.id === 'settingsBtn' &&
       !window.voxGame.calibrationWizard.isWizardLoopActive);
+    await checkMonitoring(p);
     // Exercise both a camera in use and permission arriving after leaving.
     // Never request real camera access, even in a headed smoke test.
     await p.evaluate(() => {
@@ -508,6 +557,7 @@ async function checkSessionTransitions(browser) {
     const failures = await p.evaluate(() => {
       const game = window.voxGame;
       const errors = [];
+      if (game.dafEnabled || game.dafActive) errors.push('Monitoring resumed without permission');
       if (!game.analyzer.noiseSpectralProfile) errors.push('Home lost measured profile');
       if (game.practice.active || document.getElementById('practicePanel').classList.contains('show'))
         errors.push('Practice remained open');

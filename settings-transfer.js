@@ -3,7 +3,7 @@ import { parseVibrationPreferences, serializeVibrationPreferences } from './vibr
 
 const PORTABLE_KEY_PATTERNS = [
   /^vox:colorMode$/,
-  /^vox:daf:(enabled|delayMs|bassFilter)$/,
+  /^vox:daf:(delayMs|bassFilter)$/,
   /^vox:genderCue:[A-Za-z0-9_-]+$/,
   /^vox:goalMode$/,
   /^vox:motionPreference$/,
@@ -21,7 +21,6 @@ const PORTABLE_KEY_PATTERNS = [
 
 const BOOLEAN_KEYS = new Set([
   'vox:alternatePalette',
-  'vox:daf:enabled',
   'vox:daf:bassFilter',
   'vox:echoCancellation',
   'vox:noiseSuppression',

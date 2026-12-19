@@ -22,6 +22,7 @@ test('exports portable preferences without credentials or unrelated storage', ()
     'vox:colorMode': 'gender',
     'vox:bulb:enabled': '1',
     'vox:speechGate': 'true',
+    'vox:daf:enabled': 'true',
     'vox:bulb:hueUser': 'secret-user',
     'vox:bulb:webhookUrl': 'https://example.invalid/private',
     unrelated: 'keep-me',
@@ -51,6 +52,7 @@ test('imports only supported string preferences', () => {
     settings: {
       'vox:goalMode': 'masculinization',
       'vox:daf:delayMs': '9999',
+      'vox:daf:enabled': 'true',
       'vox:colorMode': 'rainbow',
       'vox:speechGate': '1',
       'vox:vibration:v1': '{broken',
@@ -63,6 +65,7 @@ test('imports only supported string preferences', () => {
   assert.equal(storage.getItem('vox:goalMode'), 'masculinization');
   assert.equal(storage.getItem('vox:speechGate'), 'true');
   assert.equal(storage.getItem('vox:daf:delayMs'), null);
+  assert.equal(storage.getItem('vox:daf:enabled'), null);
   assert.equal(storage.getItem('vox:colorMode'), null);
   assert.equal(storage.getItem('vox:vibration:v1'), null);
   assert.equal(storage.getItem('vox:bulb:httpUrl'), null);
