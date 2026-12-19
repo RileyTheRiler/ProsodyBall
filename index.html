@@ -98,150 +98,9 @@
       width: 100vw;
     }
 
-    /* The HUD wraps instead of letting its groups overlap: when the title, the primary
-       buttons and the secondary toolbar don't fit on one line (any width below ~1500 px
-       during a session), the secondary toolbar drops to its own line. Before, the groups
-       shrank below their content and painted over each other (DAF under the gear, the
-       title under Stop), and Settings could end up unreachable. */
-    .hud {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px 10px;
-      padding: 10px 14px;
-      background: linear-gradient(180deg, rgba(18, 18, 31, 0.95) 0%, rgba(18, 18, 31, 0.7) 100%);
-      backdrop-filter: blur(12px);
-      z-index: var(--z-hud);
-      border-bottom: 1px solid rgba(255, 255, 255, 0.05);
-      flex-shrink: 0;
-    }
-
-    .hud-controls {
-      display: flex;
-      gap: 8px;
-      align-items: center;
-      min-height: 38px;
-      min-width: 0;
-    }
-
-    .hud-left {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      flex: 0 0 auto;
-      padding-right: 4px;
-    }
-
-    .hud-primary {
-      justify-content: flex-start;
-      flex: 0 1 auto;
-      flex-wrap: wrap;
-      margin-right: auto;
-      gap: 8px;
-    }
-
-    /* Content is start-aligned so a toolbar wider than the screen scrolls to reveal its
-       left end; with flex-end the overflow went off the left edge where no scroll can
-       reach it. The first child's auto margin right-aligns the buttons whenever they do
-       fit (auto margins collapse to 0 on overflow, so they never push anything out). */
-    .hud-secondary {
-      justify-content: flex-start;
-      gap: 6px;
-      flex-wrap: nowrap;
-      overflow-x: auto;
-      scrollbar-width: none;
-      max-width: 100%;
-      margin-left: auto;
-      padding: 4px 6px;
-      border-radius: 10px;
-      background: rgba(255, 255, 255, 0.03);
-      border: 1px solid rgba(255, 255, 255, 0.06);
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
-      flex-shrink: 1;
-    }
-
-    /* Slightly tighter than the global .btn so the whole session toolbar fits on one
-       line at common laptop widths (1440 px and up). */
-    .hud-controls .btn {
-      padding-left: 14px;
-      padding-right: 14px;
-    }
-
     .btn-fill {
       width: 100%;
     }
-
-    .btn-upload {
-      cursor: pointer;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-    }
-
-
-    .hud-setting[hidden] {
-      display: none !important;
-    }
-
-    .hud-secondary::-webkit-scrollbar {
-      display: none;
-    }
-
-    /* (No scroll-snap: snapping the first button to the padding edge left the bar scrolled
-       4 px in at rest, which hid the gear's edge and lit the left scroll cue.) */
-    .hud-secondary > * {
-      flex-shrink: 0;
-    }
-
-    .hud-secondary > :first-child {
-      margin-left: auto;
-    }
-
-    /* Scroll cue: scroll-cue.js sets these when the toolbar is scrolled or has more
-       buttons past an edge, fading that edge so it reads as "there's more". */
-    .hud-secondary.more-right {
-      -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);
-      mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);
-    }
-
-    .hud-secondary.more-left {
-      -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 36px), transparent);
-      mask-image: linear-gradient(to left, #000 calc(100% - 36px), transparent);
-    }
-
-    .hud-secondary.more-left.more-right {
-      -webkit-mask-image: linear-gradient(to right, transparent, #000 36px, #000 calc(100% - 36px), transparent);
-      mask-image: linear-gradient(to right, transparent, #000 36px, #000 calc(100% - 36px), transparent);
-    }
-
-    /* Hide secondary HUD controls on the main menu; only show gear icon */
-    .hud-secondary > *:not(#settingsBtn) {
-      display: none;
-    }
-
-    /* On the start menu the toolbar holds only the gear: keep it compact on the first line
-       (the tablet/landscape rules size the toolbar for a session, which left a whole empty
-       row or bar around a lone gear) and keep everything else hidden — the phone rules that
-       re-show the teleprompter controls have higher specificity than the rule above. */
-    #app:not(.playing) .hud-secondary {
-      flex: 0 0 auto;
-      width: auto;
-    }
-
-    #app:not(.playing) .hud-secondary > :not(#settingsBtn) {
-      display: none;
-    }
-
-    /* Reveal all secondary controls once a session starts */
-    #app.playing .hud-secondary > * {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 6px;
-    }
-
-
 
     .ball-only {
       display: none;
@@ -972,22 +831,6 @@
       }
     }
 
-    /* Session timer in HUD */
-    .session-timer {
-      font-family: 'Space Mono', monospace;
-      font-size: 0.82rem;
-      color: rgba(255, 255, 255, 0.35);
-      margin-left: 10px;
-      letter-spacing: 0.05em;
-      white-space: nowrap;
-      font-variant-numeric: tabular-nums;
-      display: none;
-    }
-
-    .session-timer.active {
-      display: inline;
-    }
-
     /* Session summary overlay */
     .summary-overlay {
       position: absolute;
@@ -1283,48 +1126,6 @@
     }
 
     @media (max-width: 1024px) and (min-width: 601px) {
-      .hud {
-        flex-wrap: wrap;
-        gap: 8px;
-      }
-
-      .hud-left {
-        flex: 0 1 auto;
-        min-width: 0;
-      }
-
-      .session-timer {
-        margin-left: 4px;
-        white-space: nowrap;
-      }
-
-      .hud-primary {
-        flex: 1 1 auto;
-        min-width: 0;
-        flex-wrap: wrap;
-        justify-content: flex-start;
-      }
-
-      .hud-primary .btn,
-      .hud-primary .btn-upload {
-        flex-shrink: 0;
-      }
-
-
-      /* Tablets have the height to show every button, so the toolbar wraps onto a
-         second line rather than scrolling. */
-      .hud-secondary {
-        flex: 1 1 100%;
-        max-width: 100%;
-        flex-wrap: wrap;
-        justify-content: flex-start;
-        overflow: visible;
-      }
-
-      .hud-secondary > :first-child {
-        margin-left: 0;
-      }
-
       .meters-bar {
         display: grid;
         grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
@@ -2059,104 +1860,6 @@
         font-size: 0.78rem;
       }
 
-      .session-timer {
-        font-size: 0.78rem;
-      }
-
-      .session-timer.active {
-        display: inline;
-      }
-
-      /* --- HUD HEADER: 2-row layout (logo+button row / controls row) --- */
-      .hud {
-        padding: 6px 10px;
-        padding-top: max(6px, env(safe-area-inset-top, 0px));
-        flex-direction: row;
-        flex-wrap: wrap;
-        align-items: center;
-        gap: 4px 6px;
-        position: sticky;
-        top: 0;
-        z-index: 15;
-      }
-
-      .hud-left {
-        min-width: 0;
-        gap: 6px;
-        flex: 0 0 auto;
-        flex-direction: row;
-        align-items: center;
-      }
-
-      .hud-title {
-        font-size: 1rem;
-        white-space: nowrap;
-      }
-
-      #app.playing .hud-title {
-        position: absolute;
-        width: 1px;
-        height: 1px;
-        overflow: hidden;
-        clip-path: inset(50%);
-        white-space: nowrap;
-      }
-
-      .hud-left .session-timer {
-        margin-left: 0;
-      }
-
-      .hud-controls {
-        gap: 6px;
-        flex-wrap: wrap;
-        justify-content: flex-start;
-        width: 100%;
-      }
-
-      /* Primary controls: compact, same row as hud-left */
-      .hud-primary {
-        flex: 0 0 auto;
-        width: auto;
-        flex-wrap: nowrap;
-        justify-content: flex-start;
-      }
-
-      .hud-controls .btn {
-        font-size: 0.85rem;
-        padding: 8px 12px;
-        min-height: 40px;
-        border-radius: 10px;
-      }
-
-      .btn-start {
-        flex: 0 0 auto;
-        justify-content: center;
-        font-size: 0.9rem;
-        padding: 8px 14px;
-        white-space: nowrap;
-      }
-
-      /* Secondary controls: full-width second row, horizontal scroll */
-      .hud-secondary {
-        flex: 0 0 100%;
-        max-width: 100%;
-        flex-wrap: nowrap;
-        overflow-x: auto;
-        overflow-y: hidden;
-        -webkit-overflow-scrolling: touch;
-        background: rgba(255, 255, 255, 0.03);
-        border: 1px solid rgba(255, 255, 255, 0.06);
-        box-shadow: none;
-        padding: 4px 6px;
-        border-radius: 10px;
-        gap: 6px;
-        scrollbar-width: none;
-      }
-
-      .hud-secondary::-webkit-scrollbar {
-        display: none;
-      }
-
       /* --- METERS BAR: grid layout so nothing overflows --- */
       .meters-bar {
         display: grid;
@@ -2177,47 +1880,8 @@
         display: none;
       }
 
-      .hud-secondary .btn {
-        flex-shrink: 0;
-        min-height: 44px;
-        min-width: 44px;
-      }
-
-      .btn-help {
-        display: none;
-      }
-
-      /* All icon buttons: consistent 44px touch targets */
-      .hud-secondary .btn-cb,
-      .hud-secondary .btn-vib,
-      .hud-secondary .btn-perf {
-        min-height: 44px;
-        min-width: 44px;
-        padding: 8px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-      }
-
       .theme-select {
         display: none;
-      }
-
-      /* Keep teleprompter controls visible on mobile */
-      #teleprompterModeSelect.theme-select {
-        display: inline-block;
-        flex: 1;
-        min-width: 130px;
-        min-height: 44px;
-        font-size: 16px;
-      }
-
-      #teleprompterCustomBtn.btn-help {
-        display: inline-flex;
-        min-height: 44px;
-        min-width: 44px;
-        align-items: center;
-        justify-content: center;
       }
 
       /* Teleprompter: in-flow above game-area on mobile (not an overlay).
@@ -2270,53 +1934,6 @@
 
       .teleprompter-hint {
         display: none;
-      }
-
-      /* --- SCROLL FADE INDICATORS: show more content exists --- */
-      .mobile-scroll-fade {
-        position: relative;
-        --fade-color: var(--bg-deep, #0a0a12);
-      }
-
-      /* Contextual fade colors for different backgrounds */
-      .hud .mobile-scroll-fade {
-        --fade-color: rgba(18, 18, 31, 0.95);
-      }
-
-      .mobile-scroll-fade::before,
-      .mobile-scroll-fade::after {
-        content: '';
-        position: absolute;
-        top: 0;
-        bottom: 0;
-        width: 24px;
-        pointer-events: none;
-        z-index: 2;
-        opacity: 0;
-        transition: opacity 0.2s ease;
-      }
-
-      .mobile-scroll-fade::before {
-        left: 0;
-        background: linear-gradient(to right, var(--fade-color) 0%, transparent 100%);
-      }
-
-      .mobile-scroll-fade::after {
-        right: 0;
-        background: linear-gradient(to left, var(--fade-color) 0%, transparent 100%);
-      }
-
-      .mobile-scroll-fade.fade-right::after {
-        opacity: 1;
-      }
-
-      .mobile-scroll-fade.fade-left::before {
-        opacity: 1;
-      }
-
-      .mobile-scroll-fade.fade-both::before,
-      .mobile-scroll-fade.fade-both::after {
-        opacity: 1;
       }
 
       /* --- GAME AREA: guaranteed visible space for the ball --- */
@@ -2483,10 +2100,6 @@
 
 
 
-
-      .btn-recordings span:first-child {
-        display: none;
-      }
 
       .btn-clear-all {
         min-height: 36px;
@@ -2766,22 +2379,6 @@
     /* ====== SMALL PHONE STYLES (≤420px) ====== */
     @media (max-width: 420px) {
 
-      .hud-title {
-        font-size: 0.88rem;
-        letter-spacing: 0;
-      }
-
-      .hud-controls .btn {
-        padding: 8px 10px;
-        font-size: 0.82rem;
-        min-height: 44px;
-      }
-
-      .btn-start {
-        flex: 0 0 auto;
-        justify-content: center;
-      }
-
       /* Meters: 2-column grid, pitch spans full width */
       .meters-bar {
         grid-template-columns: 1fr 1fr;
@@ -2837,86 +2434,6 @@
       #app {
         height: 100svh;
         min-height: -webkit-fill-available;
-      }
-
-      /* HUD: ultra-compact single row */
-      .hud {
-        padding: 4px 12px;
-        padding-left: max(12px, env(safe-area-inset-left, 0px));
-        padding-right: max(12px, env(safe-area-inset-right, 0px));
-        gap: 6px;
-        flex-wrap: nowrap;
-        align-items: center;
-      }
-
-      .hud-title {
-        font-size: 0.85rem;
-      }
-
-      /* Visually hidden, not display:none: it is the page's <h1>. */
-      #app.playing .hud-title {
-        position: absolute;
-        width: 1px;
-        height: 1px;
-        overflow: hidden;
-        clip-path: inset(50%);
-        white-space: nowrap;
-      }
-
-      .hud-left .session-timer {
-        margin-left: 0;
-      }
-
-      .hud-controls {
-        width: auto;
-        flex-wrap: nowrap;
-        gap: 4px;
-      }
-
-      /* One line: the title and session buttons keep their size and the toolbar takes
-         what is left, scrolling (with the edge-fade cue) for the rest. Before, the toolbar
-         kept its full width too and painted over Stop/Play/DAF, and Settings could not be
-         clicked at all. */
-      .hud-left,
-      .hud-primary {
-        flex: 0 0 auto;
-      }
-
-      .hud-secondary {
-        flex: 1 1 0;
-        min-width: 0;
-        /* Undo the tablet rule (601-1024 px also matches here): end-aligned content in a
-           scroller pushes the overflow off the left edge, out of reach. */
-        justify-content: flex-start;
-      }
-
-      /* Sized by its longest option (~290 px), the dropdown filled most of the bar. */
-      #teleprompterModeSelect {
-        max-width: 170px;
-      }
-
-      .hud-controls .btn {
-        padding: 5px 10px;
-        font-size: 0.8rem;
-        min-height: 32px;
-      }
-
-      .hud-secondary {
-        flex-wrap: nowrap;
-        overflow-x: auto;
-        gap: 4px;
-        padding: 2px 4px;
-        scrollbar-width: none;
-      }
-
-      .hud-secondary::-webkit-scrollbar {
-        display: none;
-      }
-
-      .hud-secondary .btn {
-        min-height: 32px;
-        min-width: 32px;
-        padding: 4px 6px;
       }
 
       /* Meters: inline horizontal strip, minimal height */
@@ -3123,33 +2640,6 @@
         opacity: 0.4;
         transform: scale(0.7);
       }
-    }
-
-    /* Recordings drawer */
-    .btn-recordings {
-      display: none;
-      background: rgba(255, 255, 255, 0.06);
-      color: var(--text-muted);
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      position: relative;
-    }
-
-    .btn-recordings.visible {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-    }
-
-    .btn-recordings .badge {
-      font-size: 0.78rem;
-      background: var(--accent-syllable);
-      color: #fff;
-      border-radius: 10px;
-      padding: 1px 6px;
-      min-width: 16px;
-      margin-left: 2px;
-      text-align: center;
-      font-weight: 700;
     }
 
     /* Guided phrase practice panel: shows one phrase at a time; each take is saved
@@ -4602,31 +4092,26 @@
         </h1>
         <span class="session-timer" id="sessionTimer">0:00</span>
       </div>
-      <div class="hud-controls hud-primary" aria-label="Primary session controls">
-        <button class="btn btn-start" id="startBtn">🎙 Start</button>
-        <!-- A real button: the old <label for> wrapper could not take keyboard focus (the
-             file input is display:none), and aria-label is not allowed on a label. -->
-        <button type="button" class="btn btn-help btn-upload" id="audioUploadBtn" title="Play an audio file with the ball" aria-label="Play an audio file with the ball">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
-            stroke-linecap="round" stroke-linejoin="round" style="pointer-events: none;">
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-            <polyline points="17 8 12 3 7 8"></polyline>
-            <line x1="12" y1="3" x2="12" y2="15"></line>
-          </svg>
+      <div class="hud-controls hud-primary" role="group" aria-label="Session controls">
+        <button class="btn" id="startBtn" title="End session and see summary" aria-label="End session">
+          <span class="stop-mark" aria-hidden="true"></span>End
         </button>
-        <input type="file" id="audioUploadInput" accept="audio/*" hidden>
-        <button class="btn btn-voice-rec" id="voiceRecBtn" aria-pressed="false" title="Record your voice" aria-label="Record your voice"><span class="rec-dot"></span><span class="voice-rec-label">Record</span></button>
-        <button class="btn btn-voice-play" id="voicePlayBtn" disabled title="Play your last recording"><span aria-hidden="true">▶</span><span class="voice-play-label">&nbsp;Play</span></button>
-        <button class="btn btn-daf" id="dafBtn" title="Delayed Auditory Feedback" aria-label="DAF: delayed auditory feedback settings" aria-expanded="false" aria-controls="dafPanel">DAF</button>
-        <!-- Legacy recorder button, superseded by #voiceRecBtn. Kept (hidden) because older code
-             paths still toggle its classes; it used to take 73 px of the toolbar at opacity 0, an
-             invisible button that started a recording when clicked. -->
+        <button class="btn btn-voice-rec" id="voiceRecBtn" aria-pressed="false" title="Record your voice (R)" aria-label="Record your voice">
+          <span class="rec-dot" aria-hidden="true"></span><span class="voice-rec-label">Record</span>
+        </button>
+        <button class="btn btn-voice-play" id="voicePlayBtn" disabled title="Play your last clip" aria-label="Play your last clip">
+          <span class="play-mark" aria-hidden="true"></span><span class="voice-play-label">Play</span>
+        </button>
+        <!-- The legacy shortcut remains hidden and out of the tab order. -->
         <button class="btn btn-rec" id="recBtn" hidden tabindex="-1" aria-hidden="true"><span class="rec-dot"></span><span class="rec-label">Rec</span></button>
-        <button class="btn btn-recordings" id="recordingsBtn" aria-expanded="false" aria-controls="recordingsDrawer"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+        <button class="btn btn-recordings" id="recordingsBtn" aria-label="Clips" aria-expanded="false" aria-controls="recordingsDrawer"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
             <path d="M4 6v12m5-15v18m5-15v12m5-8v4"/>
           </svg><span class="clips-label">Clips</span><span class="badge" id="recBadge">0</span></button>
       </div>
-      <div class="hud-controls hud-secondary" aria-label="Secondary settings">
+      <div class="hud-controls hud-secondary" role="group" aria-label="Practice and settings">
+        <button class="btn" id="practiceBtn" aria-label="Guided phrase practice" title="Guided phrase practice" aria-expanded="false" aria-controls="practicePanel">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16v12H9l-5 4zM8 8h8M8 12h5"/></svg>Practice
+        </button>
         <button class="btn btn-cb" id="settingsBtn" title="Open Settings" aria-label="Open Settings" aria-expanded="false" aria-controls="settingsPanel">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
             stroke-linecap="round">
@@ -4636,47 +4121,61 @@
           </svg>
           <span class="settings-label-hud">Settings</span>
         </button>
-        <select id="teleprompterModeSelect" class="theme-select" aria-label="Teleprompter mode">
-          <option value="off" selected>Teleprompter: Off</option>
-          <option value="rainbow">Teleprompter: Rainbow Passage</option>
-          <option value="custom">Teleprompter: Custom Text</option>
-        </select>
-        <button class="btn btn-help" id="teleprompterCustomBtn" aria-label="Edit Text for the custom teleprompter" title="Edit the custom teleprompter text">Edit Text</button>
-        <button class="btn btn-help" id="practiceBtn" aria-label="Guided phrase practice" title="Guided phrase practice" aria-expanded="false" aria-controls="practicePanel">Practice</button>
-
-        <button class="btn btn-cb" id="cbToggle" aria-label="Toggle colorblind mode" title="Colorblind mode">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
-            stroke-linecap="round">
-            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8S1 12 1 12z" />
-            <circle cx="12" cy="12" r="3" />
-          </svg>
+        <button class="btn hud-setting" hidden id="helpBtn" aria-label="Help" title="Help" aria-expanded="false" aria-controls="helpTooltip">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.4 9a2.65 2.65 0 1 1 4.15 2.2C12.7 11.8 12 12 12 13.3M12 16.5h.01"/></svg><span>Help</span>
         </button>
-        <button class="btn btn-vib hud-setting" hidden id="vibToggle" aria-label="Vibration alerts" title="Vibration alerts" aria-expanded="false" aria-controls="vibPanel">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
-            stroke-linecap="round">
-            <rect x="8" y="4" width="8" height="16" rx="2" />
-            <path d="M4 8v8" />
-            <path d="M20 8v8" />
-            <path d="M2 10v4" />
-            <path d="M22 10v4" />
-          </svg>
-        </button>
-        <button class="btn btn-cb hud-setting" hidden id="cameraBtn" title="Camera Mirror" aria-label="Camera Mirror" aria-expanded="false" aria-controls="cameraModal">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
-            stroke-linecap="round" stroke-linejoin="round">
-            <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
-            <circle cx="12" cy="13" r="4"></circle>
-          </svg>
-        </button>
-        <button class="btn btn-help hud-setting" hidden id="helpBtn" aria-expanded="false" aria-controls="helpTooltip">How to Play</button>
-        <button class="btn btn-help hud-setting" hidden id="homeBtn" title="Return to Main Menu" aria-label="Return to Main Menu">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
-            stroke-linecap="round">
-            <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-            <polyline points="9 22 9 12 15 12 15 22" />
-          </svg>
-          Menu
-        </button>
+        <button class="btn" id="toolsBtn" aria-controls="sessionTools" aria-expanded="false">Tools <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9l8 7 8-7"/></svg></button>
+      </div>
+      <div id="sessionTools" role="group" aria-label="Session tools" hidden>
+        <label for="teleprompterModeSelect">Teleprompter</label>
+        <div class="prompter-controls">
+          <select id="teleprompterModeSelect" class="theme-select">
+            <option value="off" selected>Off</option>
+            <option value="rainbow">Rainbow Passage</option>
+            <option value="custom">Custom text</option>
+          </select>
+          <button class="btn" id="teleprompterCustomBtn" aria-label="Edit text for the teleprompter">Edit text</button>
+        </div>
+        <div class="tool-grid">
+          <button type="button" class="btn btn-help btn-upload" id="audioUploadBtn" title="Play an audio file with the ball" aria-label="Play a file with the ball">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+              stroke-linecap="round" stroke-linejoin="round" style="pointer-events: none;">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="17 8 12 3 7 8"></polyline>
+              <line x1="12" y1="3" x2="12" y2="15"></line>
+            </svg>Play a file</button>
+          <input type="file" id="audioUploadInput" accept="audio/*" hidden>
+          <button class="btn btn-cb hud-setting" hidden id="cameraBtn" title="Camera Mirror" aria-label="Camera Mirror" aria-expanded="false" aria-controls="cameraModal">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+              stroke-linecap="round" stroke-linejoin="round">
+              <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+              <circle cx="12" cy="13" r="4"></circle>
+            </svg>Camera mirror</button>
+          <button class="btn btn-daf" id="dafBtn" aria-label="Audio delay (DAF)" title="Delayed auditory feedback" aria-expanded="false" aria-controls="dafPanel">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14v-2a8 8 0 0 1 16 0v2M4 14h4v6H6a2 2 0 0 1-2-2zM20 14h-4v6h2a2 2 0 0 0 2-2z"/></svg>Audio delay
+          </button>
+          <button class="btn btn-vib hud-setting" hidden id="vibToggle" aria-label="Vibration alerts" title="Vibration alerts" aria-expanded="false" aria-controls="vibPanel">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+              stroke-linecap="round">
+              <rect x="8" y="4" width="8" height="16" rx="2" />
+              <path d="M4 8v8" />
+              <path d="M20 8v8" />
+              <path d="M2 10v4" />
+              <path d="M22 10v4" />
+            </svg>Vibration alerts</button>
+          <button class="btn btn-cb" id="cbToggle" aria-label="Colorblind mode" title="Colorblind mode">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+              stroke-linecap="round">
+              <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8S1 12 1 12z" />
+              <circle cx="12" cy="12" r="3" />
+            </svg>Colorblind mode</button>
+          <button class="btn btn-help hud-setting" hidden id="homeBtn" title="Return to Main Menu" aria-label="Return to menu">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+              stroke-linecap="round">
+              <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+              <polyline points="9 22 9 12 15 12 15 22" />
+            </svg>Return to menu</button>
+        </div>
       </div>
     </header>
 

@@ -31,7 +31,6 @@ import {
 import { ModalFocusManager } from './ui-dialog-manager.js';
 import { exportPortableSettings, importPortableSettings, resetPortableSettings } from './settings-transfer.js';
 import { SessionWakeLock, registerPwa } from './pwa.js';
-import { attachScrollCue } from './scroll-cue.js';
 import {
   RECORDING_LIMITS,
   RecordingAttempt,
@@ -4104,7 +4103,6 @@ export class VoxBallGame {
     window.addEventListener('pagehide', onPageHide);
     this._disposables.push(() => window.removeEventListener('pagehide', onPageHide));
     this._updateHelpContent();
-    this._setupMobile();
     this._setupInfoPopups();
   }
 
@@ -4138,114 +4136,6 @@ export class VoxBallGame {
       trigger.addEventListener('blur', hide);
     });
   }
-
-  /** Mobile-only UX enhancements (no-op on desktop/tablet) */
-  _setupMobile() {
-    const mobileQuery = window.matchMedia('(max-width: 600px) and (pointer: coarse)');
-    if (!mobileQuery.matches) return;
-
-    // 1. Close drawers/panels when tapping outside on mobile
-    const onMobilePointerDown = (e) => {
-      if (!mobileQuery.matches || this.review?.active) return;
-      const vibPanel = document.getElementById('vibPanel');
-      const vibToggle = document.getElementById('vibToggle');
-      if (vibPanel?.classList.contains('show') && !vibPanel.contains(e.target) && e.target !== vibToggle) {
-        vibPanel.classList.remove('show');
-        vibToggle?.setAttribute('aria-expanded', 'false');
-        vibToggle?.classList.remove('active');
-        if (vibToggle) vibToggle.setAttribute('aria-expanded', 'false');
-        vibToggle?.setAttribute('aria-expanded', 'false');
-      }
-      const recDrawer = document.getElementById('recordingsDrawer');
-      const recBtn = document.getElementById('recordingsBtn');
-      if (recDrawer?.classList.contains('show') && !recDrawer.contains(e.target) && e.target !== recBtn && !recBtn?.contains(e.target)) {
-        recDrawer.classList.remove('show');
-        if (recBtn) recBtn.setAttribute('aria-expanded', 'false');
-        recBtn?.setAttribute('aria-expanded', 'false');
-      }
-      const helpTooltip = document.getElementById('helpTooltip');
-      const helpBtn = document.getElementById('helpBtn');
-      if (helpTooltip?.classList.contains('show') && !helpTooltip.contains(e.target) && e.target !== helpBtn) {
-        helpTooltip.classList.remove('show');
-        if (helpBtn) helpBtn.setAttribute('aria-expanded', 'false');
-        helpBtn?.setAttribute('aria-expanded', 'false');
-      }
-    };
-    document.addEventListener('pointerdown', onMobilePointerDown);
-    this._disposables.push(() => document.removeEventListener('pointerdown', onMobilePointerDown));
-
-    // 2. Prevent rubber-band bounce on iOS when scrolling at boundaries
-    const appEl = document.getElementById('app');
-    if (appEl) {
-      appEl.style.overscrollBehavior = 'contain';
-    }
-
-    // 3. Add active state feedback for mobile tap via event delegation
-    const mobileActiveSelector = '.btn, .rec-btn, .help-tab';
-    const onTouchStart = (e) => {
-      const el = e.target.closest(mobileActiveSelector);
-      if (el) el.classList.add('mobile-active');
-    };
-    const onTouchEnd = (e) => {
-      const el = e.target.closest(mobileActiveSelector);
-      if (el) el.classList.remove('mobile-active');
-    };
-    document.addEventListener('touchstart', onTouchStart, { passive: true });
-    document.addEventListener('touchend', onTouchEnd, { passive: true });
-    document.addEventListener('touchcancel', onTouchEnd, { passive: true });
-    this._disposables.push(
-      () => document.removeEventListener('touchstart', onTouchStart),
-      () => document.removeEventListener('touchend', onTouchEnd),
-      () => document.removeEventListener('touchcancel', onTouchEnd)
-    );
-
-    // 4. Inject mobile active state CSS (visual feedback on tap)
-    const mobileStyle = document.createElement('style');
-    mobileStyle.textContent = `
-      @media (max-width: 600px) and (pointer: coarse) {
-        .mobile-active {
-          opacity: 0.85;
-          transform: scale(0.97) !important;
-        }
-      }
-    `;
-    document.head.appendChild(mobileStyle);
-
-    // 5. Scroll fade indicators on horizontally-scrollable areas
-    this._initScrollFades();
-  }
-
-  /** Attach scroll-fade edge indicators to horizontal scroll containers */
-  _initScrollFades() {
-    const scrollables = [
-      document.querySelector('.hud-secondary'),
-    ].filter(Boolean);
-
-    const updateFade = (el) => {
-      const { scrollLeft, scrollWidth, clientWidth } = el;
-      const threshold = 4;
-      const canScrollLeft = scrollLeft > threshold;
-      const canScrollRight = scrollLeft + clientWidth < scrollWidth - threshold;
-      el.classList.toggle('fade-left', canScrollLeft && !canScrollRight);
-      el.classList.toggle('fade-right', canScrollRight && !canScrollLeft);
-      el.classList.toggle('fade-both', canScrollLeft && canScrollRight);
-      if (!canScrollLeft && !canScrollRight) {
-        el.classList.remove('fade-left', 'fade-right', 'fade-both');
-      }
-    };
-
-    scrollables.forEach(el => {
-      el.classList.add('mobile-scroll-fade');
-      // Initial check (deferred to ensure layout is computed)
-      requestAnimationFrame(() => updateFade(el));
-      el.addEventListener('scroll', () => updateFade(el), { passive: true });
-      // Re-check when children change (e.g. mode cards appearing)
-      const resizeObs = new ResizeObserver(() => updateFade(el));
-      resizeObs.observe(el);
-      this._disposables.push(() => resizeObs.disconnect());
-    });
-  }
-
 
   _applyMotionPreferences() {
     const lowMotion = this.userMotionPreference === 'low' || (this.userMotionPreference === 'auto' && this.reducedMotion);
@@ -5097,7 +4987,9 @@ export class VoxBallGame {
       recBtn.classList.toggle('recording', !!this.isRecording);
       recBtn.setAttribute('aria-pressed', String(!!this.isRecording));
       const label = recBtn.querySelector('.voice-rec-label');
-      if (label) label.textContent = this.isRecording ? 'Stop' : 'Record';
+      if (label) label.textContent = this.isRecording ? 'Done' : 'Record';
+      recBtn.setAttribute('aria-label', this.isRecording ? 'Done recording' : 'Record your voice');
+      recBtn.title = this.isRecording ? 'Done recording (R)' : 'Record your voice (R)';
     }
     const playBtn = document.getElementById('voicePlayBtn');
     if (playBtn) {
@@ -5109,7 +5001,9 @@ export class VoxBallGame {
       // Keep the practice panel's Record/Done button in sync however recording was toggled.
       if (this.practice?.active) this._renderPractice();
       const plabel = playBtn.querySelector('.voice-play-label');
-      if (plabel) plabel.textContent = playingLast ? ' Stop' : ' Play';
+      if (plabel) plabel.textContent = playingLast ? 'Stop' : 'Play';
+      playBtn.title = playingLast ? 'Stop playback' : 'Play your last clip';
+      playBtn.setAttribute('aria-label', playBtn.title);
     }
   }
 
@@ -5565,7 +5459,7 @@ export class VoxBallGame {
     const clearAllBtn = document.getElementById('clearAllRecs');
 
     badge.textContent = this.recordings.length;
-    recBtn.setAttribute('aria-label', 'Clips, ' + this.recordings.length + ' saved');
+    recBtn.setAttribute('aria-label', 'Clips ' + this.recordings.length + ' saved in this tab');
     const summaryReview = document.getElementById('summaryReviewBtn');
     if (summaryReview) summaryReview.hidden = !this.recordings.some(clip => clip.sessionId === this.session.startTimeId);
     recBtn.classList.toggle('visible', this.recordings.length > 0);
@@ -6059,50 +5953,62 @@ export class VoxBallGame {
     };
 
 
-    // Camera Mirror Logic
+    // A permission prompt can outlive the session that requested the camera.
     let cameraStream = null;
-
+    let cameraRequest = 0;
     const stopCamera = () => {
-      if (cameraStream) {
-        cameraStream.getTracks().forEach(track => track.stop());
-        cameraStream = null;
-      }
-      if (cameraVideo) {
-        cameraVideo.srcObject = null;
-      }
+      ++cameraRequest;
+      cameraStream?.getTracks().forEach(track => track.stop());
+      cameraStream = null;
+      if (cameraVideo) cameraVideo.srcObject = null;
       cameraModal?.classList.remove('show');
       cameraBtn?.setAttribute('aria-expanded', 'false');
       cameraBtn?.classList.remove('active');
-      if (cameraBtn) cameraBtn.setAttribute('aria-expanded', 'false');
-      cameraBtn?.setAttribute('aria-expanded', 'false');
+      if (cameraBtn) cameraBtn.disabled = false;
     };
 
     const toggleCamera = async () => {
-      if (cameraModal?.classList.contains('show')) {
+      if (!this.isRunning || cameraStream) {
         stopCamera();
         return;
       }
-
+      const request = ++cameraRequest;
+      cameraBtn.disabled = true;
       try {
-        cameraStream = await navigator.mediaDevices.getUserMedia({
+        const stream = await navigator.mediaDevices.getUserMedia({
           video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }
         });
-        if (cameraVideo) {
-          cameraVideo.srcObject = cameraStream;
+        if (request !== cameraRequest || !this.isRunning) {
+          stream.getTracks().forEach(track => track.stop());
+          return;
         }
-        cameraModal?.classList.add('show');
-        cameraBtn?.setAttribute('aria-expanded', 'true');
-        cameraBtn?.classList.add('active');
-        if (cameraBtn) cameraBtn.setAttribute('aria-expanded', 'true');
-        cameraBtn?.setAttribute('aria-expanded', 'true');
-      } catch (e) {
-        showError('📷 Camera access denied or not available.');
-        console.error('Camera error:', e);
+        cameraStream = stream;
+        for (const track of stream.getTracks()) {
+          track.addEventListener('ended', () => {
+            if (stream === cameraStream) stopCamera();
+          }, { once: true });
+        }
+        cameraVideo.srcObject = stream;
+        cameraModal.classList.add('show');
+        cameraBtn.setAttribute('aria-expanded', 'true');
+        cameraBtn.classList.add('active');
+      } catch {
+        if (request === cameraRequest) {
+          stopCamera();
+          showError('Camera access is unavailable. Check your browser permissions.');
+        }
+      } finally {
+        if (request === cameraRequest) cameraBtn.disabled = false;
       }
     };
 
     cameraBtn?.addEventListener('click', toggleCamera);
     cameraClose?.addEventListener('click', stopCamera);
+    window.addEventListener('pagehide', stopCamera);
+    this._disposables.push(() => {
+      window.removeEventListener('pagehide', stopCamera);
+      stopCamera();
+    });
 
     // Zoom Logic
     cameraZoom?.addEventListener('input', (e) => {
@@ -6171,7 +6077,32 @@ export class VoxBallGame {
       }
     });
 
-    attachScrollCue(document.querySelector('.hud-secondary'));
+    const toolsBtn = document.getElementById('toolsBtn');
+    const sessionTools = document.getElementById('sessionTools');
+    const toggleTools = (open, returnFocus = false) => {
+      sessionTools.hidden = !open;
+      sessionTools.parentElement.classList.toggle('tools-open', open);
+      toolsBtn.setAttribute('aria-expanded', String(open));
+      if (open) sessionTools.scrollTop = 0;
+      if (returnFocus) toolsBtn.focus({ preventScroll: true });
+    };
+    toolsBtn.addEventListener('click', () => toggleTools(sessionTools.hidden));
+    const dismissTools = (event) => {
+      if (!sessionTools.hidden && !sessionTools.contains(event.target) && !toolsBtn.contains(event.target)) {
+        toggleTools(false);
+      }
+    };
+    document.addEventListener('pointerdown', dismissTools);
+    document.addEventListener('focusin', dismissTools);
+    sessionTools.addEventListener('click', (event) => {
+      const action = event.target.closest('button');
+      if (action && action.id !== 'cbToggle') toggleTools(false, true);
+    }, true);
+    sessionTools.addEventListener('change', () => toggleTools(false, true));
+    this._disposables.push(() => {
+      document.removeEventListener('pointerdown', dismissTools);
+      document.removeEventListener('focusin', dismissTools);
+    });
 
     // Show/hide HUD secondary controls (hidden on main menu, visible during play)
     const setHudSettingsVisible = (visible) => {
@@ -6538,8 +6469,7 @@ export class VoxBallGame {
       helpTooltip.classList.remove('show');
       vibPanel.classList.remove('show');
       recordingsDrawer.classList.remove('show');
-      startBtn.textContent = '⏹ Stop Ball';
-      startBtn.classList.add('active');
+      startBtn.focus({ preventScroll: true });
       recBtn.classList.add('visible');
       this.isRunning = true;
       if (result.audioElement?.ended || audioTracks.some(track => track.readyState === 'ended')) {
@@ -6561,6 +6491,8 @@ export class VoxBallGame {
     };
 
     const stopGame = async (showSummary = true) => {
+      stopCamera();
+      toggleTools(false);
       this.review?.close();
       // Clear any pending timeouts from the game session
       for (const id of this._pendingTimeouts) clearTimeout(id);
@@ -6581,8 +6513,6 @@ export class VoxBallGame {
       this.session.roomSpeechSuspected = this.analyzer.noiseCalibrationSpeechSuspected;
       this.analyzer.stop();
       cleanupPhoneMic();
-      startBtn.textContent = '🎙 Start';
-      startBtn.classList.remove('active');
       recBtn.classList.remove('visible');
 
       // Hide session timer
@@ -6656,6 +6586,11 @@ export class VoxBallGame {
     // Keyboard shortcuts
     document.addEventListener('keydown', (e) => {
       if (e.defaultPrevented || this.review?.active || e.altKey || e.ctrlKey || e.metaKey) return;
+      if (e.code === 'Escape' && !sessionTools.hidden) {
+        e.preventDefault();
+        toggleTools(false, true);
+        return;
+      }
       // Don't capture when typing in inputs
       const tag = (e.target.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'select' || tag === 'textarea') return;
@@ -6948,6 +6883,7 @@ export class VoxBallGame {
         this.colorblindMode = !this.colorblindMode;
         document.documentElement.classList.toggle('colorblind', this.colorblindMode);
         cbBtn.classList.toggle('active', this.colorblindMode);
+        cbBtn.setAttribute('aria-pressed', String(this.colorblindMode));
       });
     }
 
@@ -7237,7 +7173,7 @@ export class VoxBallGame {
 
     vibCloseBtn?.addEventListener('click', () => {
       setSimplePanelVisibility(vibPanel, vibBtn, false);
-      vibBtn?.focus({ preventScroll: true });
+      toolsBtn.focus({ preventScroll: true });
     });
 
     const persistVibrationPreferences = () => {

@@ -116,6 +116,16 @@ async function checkResonanceSpanNotice(page) {
 // where no scroll reaches (at 768 and 740 px a click on it simply timed out).
 async function checkHudLayout(page, width, height, mobile) {
   await page.setViewport({ width, height, deviceScaleFactor: 1, isMobile: mobile, hasTouch: mobile });
+  // Switching emulation modes reloads the page. Recreate the in-session
+  // toolbar after that reload or the phone pass only exercises the menu.
+  await page.waitForFunction(() => !!window.voxGame);
+  await page.evaluate(async () => {
+    document.getElementById('app').classList.add('playing');
+    document.getElementById('welcomeOverlay').classList.add('hidden');
+    for (const el of document.querySelectorAll('.hud-setting')) { el.hidden = false; el.style.display = ''; }
+    document.getElementById('sessionTimer').classList.add('active');
+    await document.fonts.ready;
+  });
   const result = await page.evaluate(() => {
     const visible = (el) => {
       const r = el.getBoundingClientRect();
@@ -155,6 +165,27 @@ async function checkHudLayout(page, width, height, mobile) {
   if (result.overlaps.length || result.unreachable.length || result.legacyRecRendered || result.timerHeight > 28) {
     throw new Error(`top bar broken at ${width}x${height}: ${JSON.stringify(result)}`);
   }
+  // Keep the core session controls within one tap. All other tools should be
+  // reachable even when a short screen requires scrolling the disclosure.
+  const errors = await page.evaluate(() => {
+    const problems = [];
+    const testTarget = (id, mayScroll) => {
+      const el = document.getElementById(id);
+      if (mayScroll) el.scrollIntoView({ block: 'nearest' });
+      const r = el.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      if (r.top < -1 || r.left < -1 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1 ||
+          r.height < 43 || r.width < 43 || !hit || !el.contains(hit)) problems.push(id);
+    };
+    for (const id of ['startBtn', 'voiceRecBtn', 'voicePlayBtn', 'recordingsBtn', 'settingsBtn',
+      'practiceBtn', 'toolsBtn', 'helpBtn']) testTarget(id, false);
+    document.getElementById('toolsBtn').click();
+    for (const id of ['teleprompterModeSelect', 'teleprompterCustomBtn', 'audioUploadBtn',
+      'vibToggle', 'cameraBtn', 'dafBtn', 'cbToggle', 'homeBtn']) testTarget(id, true);
+    document.getElementById('toolsBtn').click();
+    return problems;
+  });
+  if (errors.length) throw new Error(`missing or undersized controls at ${width}x${height}: ${errors.join(', ')}`);
 }
 
 async function checkMobileLayout(page, width, height) {
@@ -302,6 +333,23 @@ async function checkSessionTransitions(browser) {
       { timeout: 8000 });
     await click('calSkipBtn');
     await running();
+    // Exercise both a camera in use and permission arriving after leaving.
+    // Never request real camera access, even in a headed smoke test.
+    await p.evaluate(() => {
+      const mic = navigator.mediaDevices.getUserMedia;
+      navigator.mediaDevices.getUserMedia = async options => {
+        if (!options.video) return mic(options);
+        const canvas = document.createElement('canvas');
+        const stream = canvas.captureStream();
+        const previous = window.testCamera;
+        window.testCamera = stream.getVideoTracks()[0];
+        if (previous) await new Promise(resolve => { window.allowCamera = resolve; });
+        return stream;
+      };
+    });
+    await p.click('#toolsBtn');
+    await p.click('#cameraBtn');
+    await p.waitForSelector('#cameraModal.show', { timeout: 3000 });
     await click('practiceBtn');
     await p.evaluate(() => {
       const game = window.voxGame;
@@ -310,8 +358,13 @@ async function checkSessionTransitions(browser) {
     });
     await click('homeBtn');
     await p.waitForFunction(() => !window.voxGame.isRunning);
+    if (!await p.evaluate(() => window.testCamera.readyState === 'ended' &&
+        !document.getElementById('cameraVideo').srcObject)) throw new Error('camera still running on Home');
     await click('playBtn');
     await running();
+    await p.click('#toolsBtn');
+    await p.click('#cameraBtn');
+    await p.waitForFunction(() => !!window.allowCamera, { timeout: 3000 });
     const failures = await p.evaluate(() => {
       const game = window.voxGame;
       const errors = [];
@@ -325,6 +378,9 @@ async function checkSessionTransitions(browser) {
       return errors;
     });
     await p.waitForSelector('#summaryOverlay.show');
+    await p.evaluate(() => window.allowCamera());
+    await p.waitForFunction(() => window.testCamera.readyState === 'ended' &&
+      !document.querySelector('#cameraModal.show'), { timeout: 3000 });
     if (!await p.$eval('#summaryNote', el => el.textContent.includes('heard talking')))
       failures.push('lost calibration warning');
     if (failures.length) throw new Error(failures.join(', '));
@@ -656,14 +712,12 @@ try {
     throw new Error('Recordings drawer did not close on the second click');
   }
 
-  await page.evaluate(() => {
-    for (const el of document.querySelectorAll('.hud-setting')) { el.removeAttribute('hidden'); el.style.display = ''; }
-    document.getElementById('sessionTimer').classList.add('active');
-  });
-  for (const [width, height, mobile] of [[1440, 900, false], [1366, 768, false], [1024, 768, false], [768, 1024, true], [740, 360, true], [390, 844, true], [360, 640, true]]) {
+  for (const [width, height, mobile] of [[1440, 900, false], [1366, 768, false], [1024, 768, false], [768, 1024, true], [740, 360, true], [568, 320, true], [390, 844, true], [360, 640, true], [320, 568, true], [280, 653, true]]) {
     await checkHudLayout(page, width, height, mobile);
   }
   await page.evaluate(() => {
+    document.getElementById('welcomeOverlay').classList.remove('hidden');
+    document.getElementById('app').classList.remove('playing');
     for (const el of document.querySelectorAll('.hud-setting:not(#helpBtn)')) { el.setAttribute('hidden', ''); el.style.display = 'none'; }
     document.getElementById('sessionTimer').classList.remove('active');
   });
