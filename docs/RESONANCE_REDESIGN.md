@@ -2037,3 +2037,33 @@ that the ring now has a **third state**: a reading, no reading, and the transiti
 (§5's Phase 4 entry). Answering this question properly needs the Phase 5 validation to say which
 of the internals is trustworthy enough to earn a place, and inventing a 2D map before that would
 be drawing a picture of numbers nobody has validated on a real voice.
+
+## Follow-up: the ring follows a brighter voice
+
+**Finding.** On LibriSpeech sentences shifted with Praat's "Change gender" (formants only, pitch
+kept), the ring under-reported brightening: a +16% formant shift moved the shown scale by only
+~7.3%, and one bright female voice read *darker*. Two causes were measured. The analysis ceiling
+stays at 5.5 kHz for the whole session (the background recheck needs ~25 minutes to decide), and
+`_resonanceLPC` has fixed limits (poles ≤ 5000 Hz, F3 ≤ 4500 Hz, F4 ≤ 4800 Hz), so a raised F3/F4
+falls out of its slot and the fit leans on the lower formants. Moving the limits alone does little;
+the ceiling has to move with them.
+
+**Change.** The ring gets its own formant pass, run on frames already accepted for the scale pool.
+Its ceiling is `5.11 × pooled ΔF` (5512.5 Hz at the reference 1078 Hz, clamped 4.5–7 kHz) and its
+pole, F3 and F4 limits are 95% of that ceiling. Its frames feed a separate pool whose ΔF drives
+`formantScaleHz`, `apparentVtlV2Cm` and `resonanceAbsolute` (the ring). Vowel naming, `f2Position`
+and `formantPattern` keep the fixed pass, so their outputs are unchanged.
+
+| Measure | Before | After |
+|---|---|---|
+| +16% shift, ring ratio (16 utterances) | 1.073 | 1.112 |
+| +16% shift, Rainbow passage (regression test) | 1.086 | 1.105 |
+| +32% shift, Rainbow passage | 1.160 | 1.200 |
+| Hillenbrand shown ΔF p90 \|error\| (calibrated) | 5.0% (5.2%) | 4.5% (4.6%) |
+| Hillenbrand naming, frames / tokens | 52.5 / 61.9% | 52.5 / 61.9% |
+| Natural speech vs Praat, sentence p90 | 4.2 pts | 4.7 pts |
+| Cost per frame | 1.49 ms | 1.52 ms |
+
+The extra solve runs only on pooled frames and is not counted in `_lpcSolveCount`, which tracks
+the naming path's once-per-frame discipline. Still open: whether F4 being present or absent
+changes the fit (median 1.2%, p10–p90 −6% to +8.5%), and the remaining ~20% under-tracking at +16%.
