@@ -8,9 +8,9 @@ import { parseArgs } from 'node:util';
 import { analyzeRecording, REVIEW_SAMPLE_RATE as RATE } from '../recording-analysis.js';
 import { fitFormantScale, resonanceAbsoluteV2 } from '../dsp-utils.js';
 import { resonanceControl } from '../resonance-metric.js';
-import { measuredPitch, measuredResonance } from '../live-feedback.js';
-import { readPcm16, resample } from './real-audio-benchmark.mjs';
-import { addNoise, analyzerFor } from './frame-validity.mjs';
+import { quantile, replayLive } from './replay-live.mjs';
+import { readPcm16 } from './real-audio-benchmark.mjs';
+import { addNoise } from './frame-validity.mjs';
 
 const { values } = parseArgs({ options: {
   root: { type: 'string', default: '.cache/h95-recordings' },
@@ -42,13 +42,6 @@ const rhotic = { tokens: 0, eligible: 0, emitted: 0, outside: 0 };
 const control = hz => resonanceControl(resonanceAbsoluteV2(hz));
 const groupOf = id => Number(id.slice(1)) % 4 === 1 ? 'dev' : 'holdout';
 
-function quantile(values, q = 0.5) {
-  const numbers = values.filter(Number.isFinite).sort((a, b) => a - b);
-  if (!numbers.length) return null;
-  const x = q * (numbers.length - 1), lo = Math.floor(x);
-  return numbers[lo] + (numbers[Math.ceil(x)] - numbers[lo]) * (x - lo);
-}
-
 function error(estimate, reference) {
   return estimate > 0 && reference > 0 ? Math.abs(estimate / reference - 1) * 100 : null;
 }
@@ -61,35 +54,6 @@ function stats(errors) {
     medianErrorPct: quantile(values), p90ErrorPct: quantile(values, 0.9),
     within5OfEmittedPct: values.length ? 100 * within5 / values.length : null,
     within5OfAllPct: errors.length ? 100 * within5 / errors.length : null,
-  };
-}
-
-// Keep word boundaries invisible to the analyzer. Feed the exact same
-// signals as in recorded mode, upsampled to the live capture rate.
-async function replayLive({ signal, calibrationNoise }) {
-  const rate = 44100;
-  const room = calibrationNoise && resample(calibrationNoise, RATE, rate);
-  const { a, advance, sampleRate, window, hop } = await analyzerFor(room, { capture: true });
-  if (sampleRate !== rate) throw new Error('Unexpected capture replay rate');
-  const audio = resample(signal, RATE, rate);
-  const pitchTrack = [], spacingTrack = [];
-  const stepSec = hop / rate;
-  for (let i = 0; i + window <= audio.length; i += hop) {
-    advance(audio, i, stepSec);
-    // Read the indicators at the instant this frame was delivered. A
-    // held position on screen does not supply a new measurement.
-    pitchTrack.push(measuredPitch(a, a.lastAnalysisAt));
-    spacingTrack.push(measuredResonance(a, a.lastAnalysisAt) == null ? null : a.formantScaleHz);
-  }
-  const voiced = pitchTrack.filter(hz => hz > 0).length;
-  const spacing = spacingTrack.filter(hz => hz > 0);
-  return {
-    pitchTrack, spacingTrack, stepSec,
-    // Nominal centers of the two input windows. Do not subtract any
-    // additional time for tracking or pooling once a fit is made.
-    startSec: window / (2 * rate), pitchStartSec: window / rate - 0.014,
-    coverage: voiced ? spacing.length / voiced : 0,
-    resonance: { spacingHz: quantile(spacing) },
   };
 }
 
