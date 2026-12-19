@@ -247,6 +247,11 @@ async function checkMeterLayout(page, width, height) {
     if (main.length !== 3 || Math.abs(main[0].clientWidth - main[1].clientWidth) > 1) errors.push('meter widths');
     toggle.click();
     main.forEach(check);
+    const experimental = document.getElementById('showTone');
+    const tone = panel.querySelector('[data-metric="weight"]');
+    if (!experimental.checked && !tone.hidden) errors.push('experimental tone visible by default');
+    const restore = !experimental.checked;
+    if (restore) experimental.click();
     const more = panel.querySelector('details');
     more.open = true;
     if (panel.scrollWidth > panel.clientWidth + 1 || panel.clientHeight < 90) errors.push('chart area');
@@ -255,6 +260,7 @@ async function checkMeterLayout(page, width, height) {
       if (el.clientHeight < panel.clientHeight) check(el);
     }
     more.open = false;
+    if (restore) experimental.click();
     panel.scrollTop = 0;
     game._sizeExpandedCanvases();
     game._updateExpandedMetrics();
@@ -667,6 +673,11 @@ async function checkSessionTransitions(browser) {
     await click('summaryAgainBtn');
     await p.waitForSelector('#calibrationOverlay.show', { timeout: 5000 });
     await p.keyboard.press('Escape');
+    await p.waitForFunction(() => !window.voxGame._isStarting && !window.voxGame.isRunning &&
+      !window.voxGame.analyzer.audioCtx && !document.querySelector('#calibrationOverlay.show'));
+    await click('playBtn');
+    await p.waitForSelector('#calibrationOverlay.show');
+    await click('calSkipBtn');
     await running();
     await click('recalibrateBtn');
     await p.waitForSelector('#calibrationOverlay.show');

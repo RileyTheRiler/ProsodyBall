@@ -254,7 +254,7 @@ export class LpcEstimator {
     // averaging. Adapt ITU-T G.729 §3.2.1, Eq. 6 to this LPC sample rate.
     // At the highest pitches keep the lag window narrow compared to
     // the harmonic spacing to avoid merging neighboring formants.
-    const lagHz = (1 - blend) * (averaged ? 60 : 0) + blend * Math.min(60, steadyPitch / 8);
+    const lagHz = (1 - blend) * (averaged ? 60 : 0) + blend * Math.min(60, steadyPitch / 16);
     const lagFactor = 0.5 * (2 * Math.PI * lagHz / dsRate) ** 2;
     const raw = this._getBuffer('raw', Float64Array, order + 1);
     const R = this._getBuffer('R', Float64Array, order + 1);
