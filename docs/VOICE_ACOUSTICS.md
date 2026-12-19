@@ -150,11 +150,20 @@ needs a timed window. A single pitch has no range to report.
   continuity, model fit and noise exposure. A fresh fit requires upper-formant
   evidence from F3 or F4. An r-colored vowel can lower F3 enough to mislead
   the fit, so detected rhotic frames add no new spacing evidence.
+- **Widely spaced harmonics.** On a steady higher pitch, a strong harmonic
+  can take the place of a formant in the model. The live and guided vowel
+  paths use a lighter version of the [weighted prediction](../pulse-weighting.js)
+  described below. They require a reliable pitch and a repeating waveform
+  at both one and four periods. The effect ramps up from 160 to 225 Hz.
+  At full strength the fit uses 75% of the recording model’s attenuation
+  and a Gaussian lag window with a width of one eighth of the pitch,
+  capped at 60 Hz. These are engineering settings. The live analyzer
+  searches for roots of just one polynomial at the selected ceiling.
 - **Noise conditioning.** When the 2–4.8 kHz band is less than 10 dB above
   calibrated room power, a reliable pitch can enable an extra check. If the
   waveform repeats over up to four periods, the solver lowers the low-pass
   cutoff before downsampling. A second check lets it average up to five
-  aligned cycles, reduce pre-emphasis and apply a 60 Hz Gaussian window to
+  aligned cycles, reduce pre-emphasis and apply a Gaussian window of up to 60 Hz to
   the autocorrelations, adapted from [G.729, equation 6](https://course.ece.cmu.edu/~ece796/documents/g729.pdf#page=13).
   After averaging, the original spectrum must also support harmonics near
   each accepted upper formant.

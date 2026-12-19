@@ -4,6 +4,8 @@ import {
   averageVoicedCycles, periodicEvidence, supportedFormantBand, LpcEstimator,
 } from './formant-estimator.js';
 import { gaussianNoise } from './tools/frame-validity.mjs';
+import { synthVowel } from './tools/synth-vowel.mjs';
+import { fitFormantScale } from './dsp-utils.js';
 
 test('pitch-assisted LPC is limited to reliably pitched audio with a measured noisy upper band', () => {
   const pitch = { hz: 176, confidence: 0.95 };
@@ -65,6 +67,41 @@ test('pitch conditioning changes only repeating signals, including when the rece
     const moving = lpc.measure(glide, sampleRate, 5512.5, f0);
     assert.equal(moving.averaged, false);
     assert.deepEqual(moving, plain);
+    assert.deepEqual(lpc.measure(glide, sampleRate, 5512.5, 0, f0), plain);
     assert.deepEqual(lpc.measure(hold, sampleRate, 5512.5, f0), first);
+  }
+});
+
+test('live pitch weighting resolves separated peaks on stable higher-pitched vowels', () => {
+  const lpc = new LpcEstimator();
+  const f0 = 260;
+  for (const sampleRate of [22050, 44100, 48000, 96000]) {
+    for (const formants of [[530, 1840, 2480].map(f => f * 1.12), [270, 2290, 3010], [640, 1190, 2390]]) {
+      const target = fitFormantScale(formants).deltaF;
+      const td = synthVowel({ f0, formants, seconds: .5, sampleRate }).subarray(4000, 8096);
+      const original = td.slice();
+      const result = lpc.measure(td, sampleRate, 5512.5, 0, f0);
+      assert.ok(result.converged);
+      assert.equal(result.averaged, false);
+      assert.deepEqual(td, original);
+      const scale = fitFormantScale(result.measured).deltaF;
+      assert.ok(Math.abs(scale / target - 1) < .03, `${sampleRate} Hz, ${formants}: ${scale} vs ${target}`);
+      for (const i of [1, 2]) assert.ok(Math.abs(result.measured[i] / formants[i] - 1) < .06);
+    }
+  }
+});
+
+test('lower pitches and an inconsistent pitch hint leave live prediction unchanged', () => {
+  const lpc = new LpcEstimator();
+  const sampleRate = 48000;
+  for (const f0 of [110, 150, 280]) {
+    const td = synthVowel({ f0, seconds: .4, sampleRate }).subarray(1200, 5296);
+    const plain = lpc.measure(td, sampleRate);
+    const hints = [0, null, NaN, Infinity, -f0, 670, 237];
+    if (f0 <= 150) hints.push(f0);
+    hints.push(2 * f0);
+    for (const hint of hints) {
+      assert.deepEqual(lpc.measure(td, sampleRate, undefined, 0, hint), plain);
+    }
   }
 });

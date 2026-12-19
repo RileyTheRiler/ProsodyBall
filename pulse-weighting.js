@@ -1,4 +1,4 @@
-// Recorded-only adaptation of attenuated main excitation (Alku et al.,
+// Adaptation of attenuated main excitation (Alku et al.,
 // Interspeech 2012). The strongest local prediction error is a timing
 // proxy for a pulse. We do not measure glottal closure. Fit the quieter
 // part of each cycle more strongly so a harmonic is less likely to take
@@ -72,8 +72,9 @@ function solve(matrix, order, coefficients, floor) {
 export class PulseWeighting {
   // Refit a[1..order] in place. x and R are reusable workspaces, so
   // only x[0..n-1] and R[0..order] belong to this frame and ceiling.
-  refit(x, n, order, period, R, a) {
-    if (!(period >= 8 && period <= n / 2 && n >= 4 * order && R[0] > 0)) return null;
+  refit(x, n, order, period, R, a, strength = 1) {
+    if (!(period >= 8 && period <= n / 2 && n >= 4 * order && R[0] > 0
+        && strength > 0 && strength <= 1)) return null;
     const stride = order + 1;
     if (!this.energy || this.energy.length < n) {
       this.energy = new Float64Array(n);
@@ -99,13 +100,14 @@ export class PulseWeighting {
     for (let i = order; i < n; i++) {
       if (weights[i] === 1) continue;
       for (let j = 1; j <= order; j++) {
-        const offset = j * stride, factor = (1 - weights[i]) * x[i - j];
+        const offset = j * stride, factor = strength * (1 - weights[i]) * x[i - j];
         for (let k = 0; k <= j; k++) matrix[offset + k] -= factor * x[i - k];
       }
     }
     if (!solve(matrix, order, a, R[0] * 1e-11)) return null;
 
-    // Always score prediction error on the full, unattenuated signal.
+    // Score prediction error using all samples at full weight, retaining
+    // the original lag window if the live solver used one.
     // Expand sum((x[i] - sum(a[j] * x[i-j]))^2) using the original R.
     let error = R[0];
     for (let j = 1; j <= order; j++) {

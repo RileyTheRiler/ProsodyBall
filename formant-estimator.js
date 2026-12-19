@@ -142,10 +142,19 @@ export class LpcEstimator {
     return this._buffers[name];
   }
 
-  measure(td, sampleRate, ceilingHz = LPC_DEFAULT_CEILING_HZ, periodicHz = 0) {
+  measure(td, sampleRate, ceilingHz = LPC_DEFAULT_CEILING_HZ, periodicHz = 0, sourceHz = 0) {
     this._recording = null;
-    const frame = this._prepare(td, sampleRate, ceilingHz, periodicHz);
-    return frame && this._fit(frame, this.reducedOrder, 0);
+    // As harmonics spread apart, reduce their influence gradually. Require
+    // enough audio to verify the fundamental itself and its stability over
+    // four periods. A double-frequency hint can pass the longer lag alone.
+    // A weighted fit still needs only one polynomial root search per frame.
+    const period = sampleRate / sourceHz;
+    const steadyPitch = sourceHz > 160 && sourceHz <= 600 && td.length >= 6 * period
+      && repeatsAtLag(td, td.length, 4 * period, 0.04)
+      && repeatsAtLag(td, td.length, period, 0.04) ? sourceHz : 0;
+    const blend = steadyPitch ? Math.min(1, (steadyPitch - 160) / 65) : 0;
+    const frame = this._prepare(td, sampleRate, ceilingHz, periodicHz, steadyPitch, blend);
+    return frame && this._fit(frame, this.reducedOrder, steadyPitch, blend * 0.75);
   }
 
   // One recording workspace per ceiling. Both orders and both weighting
@@ -161,7 +170,7 @@ export class LpcEstimator {
     };
   }
 
-  _prepare(td, sampleRate, ceilingHz, periodicHz) {
+  _prepare(td, sampleRate, ceilingHz, periodicHz, steadyPitch = 0, blend = 0) {
     const N = td.length;
     // --- Resample to 2·ceiling for proper formant resolution ---
     // The model is asked to describe exactly the band up to the ceiling and nothing above it.
@@ -241,18 +250,21 @@ export class LpcEstimator {
     // Autocorrelation
     // A 60 Hz Gaussian lag window discourages narrow noise peaks after
     // averaging. Adapt ITU-T G.729 §3.2.1, Eq. 6 to this LPC sample rate.
-    const lagFactor = averaged ? 0.5 * (2 * Math.PI * 60 / dsRate) ** 2 : 0;
+    // At the highest pitches keep the lag window narrow compared to
+    // the harmonic spacing to avoid merging neighboring formants.
+    const lagHz = (1 - blend) * (averaged ? 60 : 0) + blend * Math.min(60, steadyPitch / 8);
+    const lagFactor = 0.5 * (2 * Math.PI * lagHz / dsRate) ** 2;
     const R = this._getBuffer('R', Float64Array, order + 1);
     for (let k = 0; k <= order; k++) {
       let sum = 0;
       for (let i = 0; i < dsN - k; i++) sum += windowed[i] * windowed[i + k];
-      R[k] = averaged ? sum * Math.exp(-lagFactor * k * k) : sum;
+      R[k] = lagFactor ? sum * Math.exp(-lagFactor * k * k) : sum;
     }
     if (R[0] < 1e-10) return null;
     return { windowed, dsN, dsRate, cutoffHz, ceilingHz, R, averaged, order };
   }
 
-  _fit(frame, reducedOrder, weightHz) {
+  _fit(frame, reducedOrder, weightHz, strength = 1) {
     const { windowed, dsN, dsRate, cutoffHz, ceilingHz, R, averaged } = frame;
     const order = reducedOrder ? Math.min(20, Math.max(8, Math.round(dsRate / 1000))) : frame.order;
     // Levinson-Durbin
@@ -271,7 +283,7 @@ export class LpcEstimator {
     }
     if (weightHz) {
       this.weighting ??= new PulseWeighting();
-      E = this.weighting.refit(windowed, dsN, order, dsRate / weightHz, R, a);
+      E = this.weighting.refit(windowed, dsN, order, dsRate / weightHz, R, a, strength);
       if (E === null) return null;
     }
     // Normalised LPC residual: the fraction of the frame's energy the all-pole model failed to

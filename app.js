@@ -398,7 +398,7 @@ export class VoiceAnalyzer {
     // the F3 reference. Aged out on the same bound the scale fit uses.
     this._lastValidRef = [0, 0, 0, 0];
     this._lastValidRefAge = [Infinity, Infinity, Infinity, Infinity];
-    this._lpcSolveCount = 0;             // LPC solves this session; tools/estimator-budget.mjs
+    this._lpcSolveCount = 0;             // LPC solves this session; tools/estimator-discipline.mjs
     // Cross-estimator agreement (§3.4). The secondaries never redefine the scale; they produce
     // this one number and nothing else.
     this.crossEstimatorAgreement = null; // null = no check has run yet
@@ -1432,7 +1432,11 @@ export class VoiceAnalyzer {
   // Same detector, level floor and speech gate as detectPitch(). Keep
   // interpolation centered for LPC instead of weighting recent samples.
   _resonanceVoicing() {
-    const td = this.timeDomainData;
+    if (!this.isSpeechFrame) return { hz: 0, confidence: 0 };
+    return this._centeredPitch(this.timeDomainData);
+  }
+
+  _centeredPitch(td) {
     const sr = this.audioCtx.sampleRate;
     const end = Math.min(td.length, (td.length >> 1) + Math.round(RESONANCE_VOICING_HALF_SPAN_S * sr));
     const result = estimatePitchYin(td.subarray(0, end), {
@@ -1440,7 +1444,6 @@ export class VoiceAnalyzer {
       minRms: this.isCalibrated ? Math.max(this.pitchRoomFloor * 1.5, this.noiseFloor * 0.8) : 0.015,
       workspace: this._resonanceVoicingWorkspace,
     });
-    if (!this.isSpeechFrame) return { hz: 0, confidence: 0 };
     return { hz: result.hz, confidence: result.confidence };
   }
 
@@ -1694,7 +1697,6 @@ export class VoiceAnalyzer {
             this.pitchProfile.min = Math.max(50, p05 * 0.85);
             this.pitchProfile.max = Math.min(800, p95 * 1.25);
             this.pitchProfile.isLearned = true;
-            console.log(`[ProsodyBall] Learned User Pitch Range: ${this.pitchProfile.min.toFixed(0)}Hz - ${this.pitchProfile.max.toFixed(0)}Hz`);
           }
         }
       }
@@ -1760,7 +1762,6 @@ export class VoiceAnalyzer {
           this.tiltProfile.min = median - spread * 0.55;
           this.tiltProfile.max = median + spread * 0.45;
           this.tiltProfile.isLearned = true;
-          console.log(`[ProsodyBall] Learned User Tilt Range: ${this.tiltProfile.min.toFixed(1)}dB to ${this.tiltProfile.max.toFixed(1)}dB`);
         }
       }
     }
@@ -1867,17 +1868,13 @@ export class VoiceAnalyzer {
       // three of them mid-session. Every swap is a step in the reported resonance that the
       // speaker did not cause. Hysteresis made the steps rarer; only this makes them stop.
       //
-      // COST, measured rather than assumed (tools/estimator-budget.mjs): the cache below means
-      // an uncalibrated user on `lpc` — which is every current user, every fixture and every
-      // golden test — pays NOTHING, because v1's solve and the canonical solve are the same
-      // call. A second solve appears only for a user who has calibrated a non-default ceiling,
-      // or who has forced a non-LPC estimator for v1. That duplication exists solely because v1
-      // must stay byte-identical while it is still the displayed number; Phase 4 retires v1 and
-      // the second solve goes with it.
+      // Both LPC paths share one polynomial root search, including at a
+      // personal ceiling. The optional background ceiling check is separate.
       this._resFrameSeq++;
       const periodicHz = this.isCalibrated && this._rawSpectrumFrame === this._resFrameSeq
         ? periodicEvidence(this._rawSpectrumMag, this.noiseSpectralProfile, binHz, resVoicing) : 0;
-      const canonical = this._lpcAtCeiling(this.lpcCeilingHz || LPC_DEFAULT_CEILING_HZ, periodicHz);
+      const sourceHz = resVoicing.confidence >= 0.65 ? resVoicing.hz : 0;
+      const canonical = this._lpcAtCeiling(this.lpcCeilingHz || LPC_DEFAULT_CEILING_HZ, periodicHz, sourceHz);
 
       // Shared by v1's steadiness weight and v2's scale pool; reads only the pitch history.
       let pitchDevSt = 0;
@@ -1931,7 +1928,7 @@ export class VoiceAnalyzer {
             // byte-identical. That pin is the whole reason a second LPC solve per frame existed
             // (§5's Phase 3 budget table: 0.994 solves/frame shared, 1.989 when the two ceilings
             // differed). v1 is no longer displayed, so the pin has nothing left to protect and
-            // the duplicate solve goes with it. Measured after: tools/resonance-budget.mjs.
+            // the duplicate solve goes with it. Measured after: tools/resonance-two-scale.mjs.
             //
             // v1 stays COMPUTABLE, which is what migration needs: `resonanceScoreV1` is untouched,
             // its golden vectors are untouched, and for an uncalibrated user — every fixture and
@@ -2430,7 +2427,6 @@ export class VoiceAnalyzer {
     rp.f2Min = f2.min; rp.f2Max = f2.max;
     rp.dispMin = disp.min; rp.dispMax = disp.max;
     rp.isLearned = true;
-    console.log(`[ProsodyBall] Learned User Resonance Range — F1 ${rp.f1Min.toFixed(0)}–${rp.f1Max.toFixed(0)} Hz, F2 ${rp.f2Min.toFixed(0)}–${rp.f2Max.toFixed(0)} Hz, ΔF ${rp.dispMin.toFixed(0)}–${rp.dispMax.toFixed(0)} Hz`);
   }
 
   // ============================================
@@ -2643,20 +2639,21 @@ export class VoiceAnalyzer {
   // Still instrumented only. v1's smoothResonance remains the sole displayed number, and §6's
   // "the user should still see one ring" is not relaxed by any of this.
 
-  // Memoised LPC solve, keyed on (frame, ceiling, periodicHz). The canonical path and v1's `lpc` case share
+  // Memoised LPC solve, keyed on frame, ceiling and pitch inputs. The canonical path and v1's `lpc` case share
   // one solve whenever they want the same ceiling, which is the uncalibrated default — so the
   // common case costs exactly what it cost before Phase 3.
-  _lpcAtCeiling(ceilingHz, periodicHz = 0) {
+  _lpcAtCeiling(ceilingHz, periodicHz = 0, sourceHz = 0) {
     if (this._lpcCacheFrame === this._resFrameSeq && this._lpcCacheCeiling === ceilingHz
-        && this._lpcCachePeriodicHz === periodicHz) {
+        && this._lpcCachePeriodicHz === periodicHz && this._lpcCacheSourceHz === sourceHz) {
       return this._lpcCache;
     }
-    const r = this._resonanceLPC({ ceilingHz, periodicHz });
+    const r = this._resonanceLPC({ ceilingHz, periodicHz, sourceHz });
     this._lpcCacheFrame = this._resFrameSeq;
     this._lpcCacheCeiling = ceilingHz;
     this._lpcCachePeriodicHz = periodicHz;
+    this._lpcCacheSourceHz = sourceHz;
     this._lpcCache = r;
-    this._lpcSolveCount++;      // read by tools/estimator-budget.mjs; §5 requires the cost measured
+    this._lpcSolveCount++;      // read by tools/estimator-discipline.mjs; §5 requires the cost measured
     return r;
   }
 
@@ -3302,13 +3299,14 @@ export class VoiceAnalyzer {
       return { ceiling: { ceilingHz: LPC_DEFAULT_CEILING_HZ, selected: false, reason: 'no-audio', scored: [] } };
     }
     const tracks = [];
+    const pitches = new WeakMap();
     for (const ceilingHz of candidates) {
       const frames = [];
       const evidence = new Map();
       for (const seg of segs) {
         if (!Array.isArray(seg)) continue;
         const valid = [];
-        for (const reading of this._vowelFrames(seg, ceilingHz)) {
+        for (const reading of this._vowelFrames(seg, ceilingHz, pitches)) {
           frames.push(reading);
           if (reading.valid) valid.push(reading.formants);
           yield;
@@ -3329,11 +3327,18 @@ export class VoiceAnalyzer {
 
   // A fresh continuity reference for every vowel. Pass each saved window
   // directly to LPC, without ever replacing the live microphone buffer.
-  * _vowelFrames(seg, ceilingHz) {
+  * _vowelFrames(seg, ceilingHz, pitches = new WeakMap()) {
     const ref = [0, 0, 0, 0];
     const ages = [Infinity, Infinity, Infinity, Infinity];
     for (const frame of seg) {
-      const r = this.lpc.measure(frame, this.audioCtx.sampleRate, ceilingHz);
+      // Match live pulse weighting, computing F0 just once per saved
+      // window across candidate ceilings. Never reuse the current mic's
+      // voicing decision or spectrum to condition an earlier vowel.
+      if (!pitches.has(frame)) {
+        const { hz, confidence } = this._centeredPitch(frame);
+        pitches.set(frame, confidence >= 0.65 ? hz : 0);
+      }
+      const r = this.lpc.measure(frame, this.audioCtx.sampleRate, ceilingHz, 0, pitches.get(frame));
       const v = frameValidity(r?.measured || [0, 0, 0, 0], {
         bandwidths: r?.bandwidths, previous: ref, previousAgeFrames: ages, residual: r?.modelResidual,
       });
@@ -3444,7 +3449,8 @@ export class VoiceAnalyzer {
     }
     const track = this._ceilingTracks[this._ceilingRecheckIdx % this._ceilingTracks.length];
     this._ceilingRecheckIdx++;
-    const r = track.ceilingHz === current ? canonical : this._lpcAtCeiling(track.ceilingHz, canonical?.periodicHz);
+    const r = track.ceilingHz === current ? canonical
+      : this._lpcAtCeiling(track.ceilingHz, canonical?.periodicHz, canonical?.sourceHz);
     const m = (r && r.measured) || [0, 0, 0, 0];
     const v = frameValidity(m, { bandwidths: r.bandwidths, residual: r.modelResidual });
     track.frames.push({ formants: v.accepted, bandwidths: r.bandwidths, valid: v.valid });
@@ -3460,8 +3466,8 @@ export class VoiceAnalyzer {
     this._ceilingTracks = null;
   }
 
-  _resonanceLPC({ ceilingHz = LPC_DEFAULT_CEILING_HZ, periodicHz = 0 } = {}) {
-    const r = this.lpc.measure(this.timeDomainData, this.audioCtx.sampleRate, ceilingHz, periodicHz);
+  _resonanceLPC({ ceilingHz = LPC_DEFAULT_CEILING_HZ, periodicHz = 0, sourceHz = 0 } = {}) {
+    const r = this.lpc.measure(this.timeDomainData, this.audioCtx.sampleRate, ceilingHz, periodicHz, sourceHz);
     if (!r) return { f1: 0, f2: 0, f3: 0, confidence: 0, ceilingHz, periodicHz: 0 };
     const confidence = formantEstimateConfidence({
       structure: r.structure,
@@ -3474,7 +3480,7 @@ export class VoiceAnalyzer {
     const [f1, f2, f3, f4] = r.measured;
     // Require harmonic support only when the cycle average ran. In moving
     // speech, the smoothed FFT can still contain the previous vowel's pitch.
-    return { ...r, f1: f1 || 500, f2: f2 || 1500, f3, f4, confidence,
+    return { ...r, f1: f1 || 500, f2: f2 || 1500, f3, f4, confidence, sourceHz,
       periodicHz: r.averaged ? periodicHz : 0 };
   }
 

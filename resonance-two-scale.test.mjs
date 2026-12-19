@@ -261,6 +261,36 @@ function vowelSetSegments(scale = 1, f0 = 120) {
     });
 }
 
+test('calibration checks pitch once per saved window and shares it across ceilings', async () => {
+  const a = await newAnalyzer();
+  const segments = vowelSetSegments(1.12, 260).map(seg => seg.slice(3, 7));
+  // Silence at the live mic cannot affect the saved vowels.
+  a.timeDomainData.fill(0);
+  a.isSpeechFrame = false;
+  const analyzePitch = a._centeredPitch.bind(a);
+  const measure = a.lpc.measure.bind(a.lpc);
+  const seen = new Map();
+  a._centeredPitch = td => {
+    assert.ok(!seen.has(td));
+    const pitch = analyzePitch(td);
+    assert.ok(Math.abs(pitch.hz - 260) < 3);
+    seen.set(td, pitch.hz);
+    return pitch;
+  };
+  const ceilings = [5000, 5500, 6000];
+  let calls = 0;
+  a.lpc.measure = (td, rate, ceiling, periodic, source) => {
+    calls++;
+    assert.equal(periodic, 0);
+    assert.equal(source, seen.get(td));
+    return measure(td, rate, ceiling, periodic, source);
+  };
+  a.calibrateLpcCeiling(segments, { candidates: ceilings });
+  assert.equal(seen.size, segments.flat().length);
+  assert.equal(calls, seen.size * ceilings.length);
+  assert.ok(a.timeDomainData.every(v => v === 0));
+});
+
 test("the calibration measures the speaker's OWN across-vowel excursion from the holds it already takes", async () => {
   const a = await newAnalyzer();
   const segments = vowelSetSegments();
