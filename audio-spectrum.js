@@ -25,16 +25,20 @@ export function fft(re, im) {
   }
 }
 
+export function blackmanWindow(size) {
+  return Float64Array.from({ length: size }, (_, i) => {
+    const x = 2 * Math.PI * i / size;
+    return 0.42 - 0.5 * Math.cos(x) + 0.08 * Math.cos(2 * x);
+  });
+}
+
 // Reuse the transform for both views of the same frame. Web Audio applies a
 // periodic Blackman window, then smooths linear magnitudes before taking dB.
 export class Spectrum {
   constructor(size) {
     this.re = new Float64Array(size);
     this.im = new Float64Array(size);
-    this.window = Float64Array.from(this.re, (_, i) => {
-      const x = 2 * Math.PI * i / size;
-      return 0.42 - 0.5 * Math.cos(x) + 0.08 * Math.cos(2 * x);
-    });
+    this.window = blackmanWindow(size);
     this.magnitude = new Float64Array(size / 2);
   }
 
@@ -107,4 +111,18 @@ export function realCepstrum(magnitude, workspace = {}) {
   fft(re, im);
   for (let i = 0; i < n / 2; i++) re[i] /= n;
   return re.subarray(0, n / 2);
+}
+
+export function bandPower(magnitude, frequency, radius, binHz) {
+  const lo = Math.max(1, Math.round((frequency - radius) / binHz));
+  const hi = Math.min(magnitude.length - 1, Math.round((frequency + radius) / binHz));
+  let sum = 0;
+  for (let i = lo; i <= hi; i++) sum += magnitude[i] ** 2;
+  return sum;
+}
+
+// Log-parabolic interpolation at a nonzero local maximum.
+export function spectralPeakHz(mag, i, binHz) {
+  const a = Math.log(mag[i-1]), b = Math.log(mag[i]), c = Math.log(mag[i+1]);
+  return binHz * (i + 0.5 * (a - c) / (a - 2*b + c));
 }

@@ -27,6 +27,7 @@ import {
 import { CENTROID_LO_HZ, CENTROID_HI_HZ, SNR_VOICE_BAND_LO_HZ, SNR_VOICE_BAND_HI_HZ } from './dsp-constants.generated.js';
 import { SpeechGate } from './speech-gate.js';
 import { estimatePitchYin } from './pitch-estimator.js';
+import { mainsFilter } from './mains-rejection.js';
 
 // ============================================================
 // DSP TUNING CONSTANTS
@@ -503,6 +504,7 @@ export class VoiceAnalyzer {
     this.noiseCalibrationDuration = 1.0; // seconds — longer for steady noise like fans
     this.noiseCalibrationTimer = 0;
     this.isCalibrated = false;
+    this._mainsRetry = null;
     this.noiseAdaptRate = 0.002; // ongoing adaptation for changing environments
 
     // Per-frame SNR / noise-trust (Layer A feature packet; see docs/DSP_CONTRACT.md).
@@ -870,6 +872,7 @@ export class VoiceAnalyzer {
     this.hfCalibrationSamples = [];
     this.noiseCalibrationTimer = 0;
     this.isCalibrated = false;
+    this._mainsRetry = null;
     this.pitchRoomFloor = 0;
     this.noiseFloor = 0.015;
     this.hfNoiseFloor = 0;
@@ -898,6 +901,7 @@ export class VoiceAnalyzer {
     this.roomContaminated = false;
     this.noiseCalibrationTimer = 0;
     this.isCalibrated = false;
+    this._mainsRetry = null;
     this.noiseSpectralProfile = null;
     this.voiceBandNoisePow = 0;
   }
@@ -955,6 +959,7 @@ export class VoiceAnalyzer {
     this.noiseCalibrationMags = [];
     this.hfCalibrationSamples = [];
     this.waitingForRoomCheck = false;
+    this._mainsRetry = mainsFilter(this.noiseSpectralProfile, this.audioCtx?.sampleRate);
     this.isCalibrated = true;
     console.log(`Room calibration reused: floor=${(this.noiseFloor * 1000).toFixed(1)}mRMS`);
     return true;
@@ -1061,6 +1066,7 @@ export class VoiceAnalyzer {
     }
 
     this.waitingForRoomCheck = false;
+    this._mainsRetry = mainsFilter(this.noiseSpectralProfile, this.audioCtx?.sampleRate);
     this.isCalibrated = true;
   }
 
@@ -1350,16 +1356,26 @@ export class VoiceAnalyzer {
   get currentPitch() { return this.lastPitch; }
   get pitchIsFresh() { return this.currentPitch > 0; }
 
-  detectPitch() {
-    // A personal display range must never limit which pitches we can hear.
-    const result = estimatePitchYin(this.timeDomainData, {
-      sampleRate: this.audioCtx.sampleRate,
-      live: true,
+  _windowPitch(td, live, magnitude) {
+    const sampleRate = this.audioCtx.sampleRate;
+    const end = live ? td.length : Math.min(td.length,
+      (td.length >> 1) + Math.round(RESONANCE_VOICING_HALF_SPAN_S * sampleRate));
+    const estimate = samples => estimatePitchYin(live ? samples : samples.subarray(0, end), {
+      sampleRate, live,
       // The broadband game floor has an artificial lower bound. Require
       // headroom over actual measured room noise without inheriting that clamp.
       minRms: this.isCalibrated ? Math.max(this.pitchRoomFloor * 1.5, this.noiseFloor * 0.8) : 0.015,
-      workspace: this._pitchWorkspace,
+      workspace: live ? this._pitchWorkspace : this._resonanceVoicingWorkspace,
     });
+    const raw = estimate(td);
+    // Only retry a measured period. A live frame cannot borrow future
+    // support for an unvoiced interval as a recorded analysis can.
+    return this._mainsRetry && raw.hz && magnitude
+      ? this._mainsRetry(raw, td, magnitude, estimate) : raw;
+  }
+
+  detectPitch(magnitude) {
+    const result = this._windowPitch(this.timeDomainData, true, magnitude);
     this.pitchConfidence = result.confidence;
     return result.hz;
   }
@@ -1386,14 +1402,8 @@ export class VoiceAnalyzer {
   }
 
   _centeredPitch(td) {
-    const sr = this.audioCtx.sampleRate;
-    const end = Math.min(td.length, (td.length >> 1) + Math.round(RESONANCE_VOICING_HALF_SPAN_S * sr));
-    const result = estimatePitchYin(td.subarray(0, end), {
-      sampleRate: sr,
-      minRms: this.isCalibrated ? Math.max(this.pitchRoomFloor * 1.5, this.noiseFloor * 0.8) : 0.015,
-      workspace: this._resonanceVoicingWorkspace,
-    });
-    return { hz: result.hz, confidence: result.confidence };
+    // Buffered analysis windows have no corresponding current spectrum.
+    return this._windowPitch(td, false, td === this.timeDomainData ? this._rawSpectrumMag : null);
   }
 
   update(dt) {
@@ -1485,7 +1495,8 @@ export class VoiceAnalyzer {
       return;
     }
 
-    let pitch = this.detectPitch();
+    const raw = this._currentMagnitude(currentSpectrum);
+    let pitch = this.detectPitch(raw);
     // --- Slow ongoing noise floor adaptation (for changing environments) ---
     if (rms < this.noiseFloor * 1.5 && !pitch) {
       this.noiseFloor += (rms * 1.2 - this.noiseFloor) * this.noiseAdaptRate;
@@ -1543,7 +1554,6 @@ export class VoiceAnalyzer {
     const profileRate = rms < this.noiseFloor * 1.5 && !(pitch > 0 && this.pitchConfidence > 0.35)
       ? NOISE_PROFILE_UPDATE_RATE : 0;
     const profiled = this.isCalibrated && this.noiseSpectralProfile;
-    const raw = this._currentMagnitude(currentSpectrum);
     this._rawSpectrumMag = raw;
     this._rawSpectrumFrame = this._resFrameSeq + 1;
     if (profiled) {

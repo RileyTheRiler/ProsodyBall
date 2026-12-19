@@ -542,3 +542,21 @@ export class LpcEstimator {
     return { rootsRe, rootsIm, converged };
   }
 }
+
+// A few widely spaced lines can have an excellent F0 and generate several
+// convincing poles. Ask for a neighboring pair of lower harmonics too.
+export function adjacentHarmonics(magnitude, pitch, noise, binHz) {
+  let previous = false;
+  for (let k = 1; k <= 6; k++) {
+    // With a background profile, check the actual line. A strong
+    // harmonic one pitch away can spill into a wide formant band.
+    const snr = noise
+      ? formantBandSnrDb(magnitude, noise, k * pitch, binHz, Math.min(0.22 * pitch, 25))
+      : Infinity;
+    const current = snr === Infinity
+      ? supportedFormantBand(magnitude, k * pitch, pitch, binHz) : snr >= 6;
+    if (current && previous) return true;
+    previous = current;
+  }
+  return false;
+}

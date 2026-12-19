@@ -11,6 +11,7 @@ import { resonanceControl } from '../resonance-metric.js';
 import { quantile, replayLive } from './replay-live.mjs';
 import { readPcm16 } from './real-audio-benchmark.mjs';
 import { addNoise } from './frame-validity.mjs';
+import { mixMains } from './mains-fixture.mjs';
 
 const { values } = parseArgs({ options: {
   root: { type: 'string', default: '.cache/h95-recordings' },
@@ -31,7 +32,10 @@ if (!Number.isInteger(rotation) || rotation < 0 || rotation >= 12) throw new Err
 if ((gapSec !== 0.2 || rotation) && split !== 'dev') throw new Error('Order and pause experiments use the development speakers');
 if (!['dev', 'holdout', 'all'].includes(split)) throw new Error('Use --split=dev, holdout or all');
 if (values.snr !== 'clean' && !Number.isFinite(snr)) throw new Error('Use --snr=clean or a number in dB');
-if (!['white', 'pink'].includes(color)) throw new Error('Use --color=white or pink');
+if (!['white', 'pink', 'hum50', 'hum60'].includes(color)) throw new Error('Use --color=white, pink, hum50 or hum60');
+const mainsHz = color.startsWith('hum') ? Number(color.slice(3)) : 0;
+if (mainsHz && (split !== 'dev' || !Number.isFinite(snr))) throw new Error('Use --split=dev and a finite --snr for hum');
+const pauses = { frames: 0, pitch: 0, spacing: 0 };
 const corpus = JSON.parse(readFileSync(new URL('../fixtures/hillenbrand-1995.json', import.meta.url)));
 const labels = JSON.parse(readFileSync(join(root, 'timing.json')));
 const tokens = [], summaries = [];
@@ -80,8 +84,22 @@ for (const speaker of corpus.speakers) {
   const signal = new Float32Array(length);
   for (const word of words) signal.set(word.data, word.offset);
   const seed = 53 + id.charCodeAt(0) + Number(id.slice(1));
-  const noisy = addNoise(signal, snr, seed, color);
+  const noisy = mainsHz ? mixMains(signal, RATE, mainsHz, seed, snr) : addNoise(signal, snr, seed, color);
   const result = live ? await replayLive(noisy) : await analyzeRecording(noisy.signal);
+  // Score only frames whose complete audio window lies in an inserted
+  // pause. Keep the source word boundaries out of both analyzers.
+  if (mainsHz) {
+    for (const end of [...words.map(w => w.offset), signal.length]) {
+      const start = (end - gap) / RATE;
+      const first = Math.ceil((start + 0.05 - result.startSec) / result.stepSec);
+      const last = Math.floor((end / RATE - 0.05 - result.startSec) / result.stepSec);
+      for (let i = first; i <= last; i++) {
+        pauses.frames++;
+        if (result.pitchTrack[i] > 0) pauses.pitch++;
+        if (result.spacingTrack[i] > 0) pauses.spacing++;
+      }
+    }
+  }
   const reference = [];
   for (const { file, offset, timing } of words) {
     const vowel = corpus.vowelMap[file.slice(3)].ipa;
@@ -134,7 +152,7 @@ function tokenStats(group) {
 }
 const summary = {
   mode: live ? 'live' : 'recording',
-  gapSec, rotation, rhotic,
+  gapSec, rotation, rhotic, pauses: mainsHz ? pauses : undefined,
   split, condition: Number.isFinite(snr) ? values.snr + ' dB ' + color : 'clean',
   speakers: summaries.length, ...tokenStats(tokens),
   takes: stats(summaries.map(s => s.spacing)),
@@ -155,6 +173,7 @@ else {
     '90th percentile ' + pct(s.p90ErrorPct),
   ].join(' · ');
   console.log(summary.mode, split, summary.speakers, 'speakers ·', summary.condition);
+  if (mainsHz) console.log('Hum-only pauses', pauses);
   if (rotation || gapSec !== 0.2) console.log('Development variant, gap', gapSec, 's, rotation', rotation);
   console.log('Pitch at center       ', line(summary.pitch));
   console.log('Spacing at center     ', line(summary.spacing));

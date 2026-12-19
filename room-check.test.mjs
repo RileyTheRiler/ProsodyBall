@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import { analyzerFor, gaussianNoise } from './tools/frame-validity.mjs';
 import { synthVowel } from './tools/synth-vowel.mjs';
+import { mainsNoise } from './tools/mains-fixture.mjs';
 import { measuredResonance } from './live-feedback.js';
 
 // Installs the Web Audio mock (serves the real spectrum of the current audio chunk).
@@ -94,6 +95,36 @@ async function roomCheck(audio) {
   }
   return a;
 }
+
+test('a live mains correction belongs to the current room and keeps measured low notes', async () => {
+  const rate = 44100;
+  const settings = { gain: 0.0075, level: 0.1 };
+  const room = mainsNoise(rate, rate, 60, 4923, settings);
+  const { a, advance, sampleRate, hop, window } = await analyzerFor(room, { capture: true });
+  assert.equal(sampleRate, rate);
+  const snapshot = a.exportRoomCalibration();
+  assert.ok(snapshot);
+  assert.equal(typeof a._mainsRetry, 'function');
+  assert.ok(!Object.values(snapshot).some(value => typeof value === 'function'));
+  a.resetCalibration();
+  assert.equal(a._mainsRetry, null);
+  assert.ok(a.restoreRoomCalibration(snapshot));
+  for (const f0 of [57, 60, 125, 150, 240]) {
+    const x = mainsNoise(2 * rate, rate, 60, 137 + f0, settings);
+    const v = synthVowel({ f0, sampleRate, seconds: 1, formants: [570, 1710, 2850, 3990] });
+    for (let i = 0; i < v.length; i++) x[rate / 2 + i] += 0.18 * v[i];
+    let accurate = 0;
+    for (let i = 0; i + window <= x.length; i += hop) {
+      advance(x, i, hop / rate);
+      const t = (i + window / 2) / rate;
+      if (t < 0.35 || t > 1.65) assert.equal(a.currentPitch, 0);
+      if (t > 0.65 && t < 1.45 && Math.abs(a.currentPitch / f0 - 1) <= 0.05) accurate++;
+    }
+    assert.ok(accurate >= 45, String(f0) + ' Hz, ' + accurate + ' accurate frames');
+  }
+  a.stop();
+  assert.equal(a._mainsRetry, null);
+});
 
 test('roomCheckLooksLikeSpeech: needs pitched frames AND a moving level', () => {
   const rms = (n, f) => Array.from({ length: n }, (_, i) => f(i));

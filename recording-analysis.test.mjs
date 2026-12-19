@@ -7,6 +7,7 @@ import { fitFormantScale, LPC_DEFAULT_CEILING_HZ } from './dsp-utils.js';
 import { analyzeRecording, analyzeSection, steadyHoldSummary, REVIEW_SAMPLE_RATE as sr } from './recording-analysis.js';
 import { readMono, checkRecordingSize, reviewAudio, playbackWav } from './recording-review-client.js';
 import { addNoise, gaussianNoise } from './tools/frame-validity.mjs';
+import { mainsNoise } from './tools/mains-fixture.mjs';
 
 const poles = k => [570, 1710, 2850, 3990].map(hz => hz * k);
 const vowel = (f0, k = 1, seconds = 1.2) =>
@@ -61,6 +62,40 @@ test('pure tones at low and high pitch do not acquire formants', async () => {
     assert.ok(Math.abs(result.pitch.medianHz - f0) < 1);
     assert.equal(result.resonance, null);
     assert.equal(result.supportedSec, 0);
+  }
+});
+
+test('isolated mains lines stay quiet while vowels at the same pitches remain measurable', async () => {
+  for (const f0 of [50, 60]) {
+    const empty = await analyzeRecording(tone(f0));
+    assert.equal(empty.pitch, null);
+    assert.equal(empty.resonance, null);
+    const held = await analyzeRecording(vowel(f0));
+    assert.ok(Math.abs(held.pitch.medianHz - f0) < 1);
+    assert.ok(held.voicedSec > 1 && held.supportedSec > 0.8);
+  }
+  const low = await analyzeRecording(vowel(57).map(v => v * 0.02));
+  assert.ok(Math.abs(low.pitch.medianHz - 57) < 1);
+});
+
+test('a recorded pause can identify hum without rewriting samples or supplying new pitch to quiet sections', async () => {
+  for (const [line, f0] of [[50, 125], [60, 150], [60, 240]]) {
+    const x = mainsNoise(3 * sr, sr, line, 14923 + f0, { gain: 0.004, level: 0.2 });
+    const speech = vowel(f0, 1, 1);
+    for (let i = 0; i < speech.length; i++) x[sr + i] += 0.1 * speech[i];
+    const before = x.slice();
+    const result = await analyzeRecording(x);
+    assert.deepEqual(x, before);
+    assert.ok(Math.abs(result.pitch.medianHz - f0) < 2, String(f0));
+    assert.ok(result.voicedSec > 0.85 && result.voicedSec < 1.15);
+    for (const [start, end] of [[0, 0.9], [2.1, 3]]) {
+      const pause = analyzeSection(result, start, end);
+      assert.equal(pause.pitch, null);
+      assert.equal(pause.resonance, null);
+    }
+    const middle = analyzeSection(result, 1.1, 1.9);
+    assert.ok(Math.abs(middle.pitch.medianHz - f0) < 2);
+    assert.ok(middle.coverage > 0.8);
   }
 });
 

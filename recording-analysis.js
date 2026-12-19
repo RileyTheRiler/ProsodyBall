@@ -1,10 +1,11 @@
 // Independent review of decoded mono audio. No microphone, playback clock,
 // UI state, or samples from another take enter this calculation.
 import { clippedWindow } from './audio-capture.js';
-import { Spectrum } from './audio-spectrum.js';
+import { bandPower, Spectrum, spectralPeakHz } from './audio-spectrum.js';
+import { dominantMains, isolatedMains, mainsFilter } from './mains-rejection.js';
 import { estimatePitchYin } from './pitch-estimator.js';
 import {
-  LpcEstimator, F3_FLOOR_HZ, ambiguousUpperAssignment, hasRhoticBand, supportedFormantBand,
+  LpcEstimator, adjacentHarmonics, F3_FLOOR_HZ, ambiguousUpperAssignment, hasRhoticBand, supportedFormantBand,
 } from './formant-estimator.js';
 import {
   fitFormantScale, frameValidity, formantBandSnrDb, LPC_CEILING_CANDIDATES_HZ,
@@ -63,10 +64,10 @@ async function quietSpectrum(samples, frames, spectrum, checkpoint) {
     const { start } = powers[i];
     const { hz } = framePitch(samples.subarray(start, start + FRAME), yin);
     if (!hz) quiet.push(powers[i]);
-    else if (Math.abs(hz - 50) < 1 || Math.abs(hz - 60) < 1) {
+    else if (hz < 70) {
       spectrum.transform(samples, start);
-      // A low voiced vowel has substantial power above the mains harmonics.
-      if (power(spectrum.magnitude, hz, 15) > 10 * powers[i].power) quiet.push(powers[i]);
+      // A strong mains line can itself pass the periodicity test.
+      if (dominantMains(spectrum.magnitude, BIN_HZ)) quiet.push(powers[i]);
     }
   }
   if (quiet.length < 3) return null;
@@ -92,8 +93,7 @@ function framePitch(frame, workspace) {
 function weakSource(mag) {
   for (let i = Math.ceil(85 / BIN_HZ); i <= 400 / BIN_HZ; i++) {
     if (!(mag[i] > 1e-5 && mag[i] >= mag[i-1] && mag[i] > mag[i+1])) continue;
-    const a = Math.log(mag[i-1]), b = Math.log(mag[i]), c = Math.log(mag[i+1]);
-    const f = BIN_HZ * (i + 0.5 * (a - c) / (a - 2*b + c));
+    const f = spectralPeakHz(mag, i, BIN_HZ);
     const fundamental = power(mag, f, 18);
     if (fundamental < 5 * (power(mag, f - 48, 18) + power(mag, f + 48, 18))) continue;
     let count = 0;
@@ -151,29 +151,7 @@ function supportedBand(magnitude, noise, frequency, pitch) {
 }
 
 function power(magnitude, frequency, radius = 170) {
-  const lo = Math.max(1, Math.round((frequency - radius) / BIN_HZ));
-  const hi = Math.min(magnitude.length - 1, Math.round((frequency + radius) / BIN_HZ));
-  let sum = 0;
-  for (let i = lo; i <= hi; i++) sum += magnitude[i] ** 2;
-  return sum;
-}
-
-// A few widely spaced lines can have an excellent F0 and generate several
-// convincing poles. Ask for a neighboring pair of lower harmonics too.
-function adjacentHarmonics(magnitude, pitch, noise) {
-  let previous = false;
-  for (let k = 1; k <= 6; k++) {
-    // With a background profile, check the actual line. A strong
-    // harmonic one pitch away can spill into a wide formant band.
-    const snr = noise
-      ? formantBandSnrDb(magnitude, noise, k * pitch, BIN_HZ, Math.min(0.22 * pitch, 25))
-      : Infinity;
-    const current = snr === Infinity
-      ? supportedFormantBand(magnitude, k * pitch, pitch, BIN_HZ) : snr >= 6;
-    if (current && previous) return true;
-    previous = current;
-  }
-  return false;
+  return bandPower(magnitude, frequency, radius, BIN_HZ);
 }
 
 // At very low power a harmonic can be just the fading tail of a lower
@@ -269,7 +247,7 @@ function fitCeilings(models, pitch, magnitudes, noise, totalPower, reducedOrder,
 }
 
 function estimateScale(solvers, samples, pitch, magnitudes, noise, alreadyWindowed) {
-  if (!adjacentHarmonics(magnitudes, pitch, noise)) return null;
+  if (!adjacentHarmonics(magnitudes, pitch, noise, BIN_HZ)) return null;
   let totalPower = 0;
   for (let i = 1; i < magnitudes.length; i++) totalPower += magnitudes[i] ** 2;
   const models = solvers.map(({ lpc, ceiling }) => lpc.prepareRecording(samples, REVIEW_SAMPLE_RATE, ceiling, { alreadyWindowed }));
@@ -425,19 +403,26 @@ export async function analyzeRecording(samples, {
     .sort((a, b) => Math.abs(a - ceilingHz) - Math.abs(b - ceilingHz)).slice(0, 3)
     .map(ceiling => ({ ceiling, lpc: new LpcEstimator({ multiCeiling: true }) }));
   const noise = await quietSpectrum(samples, frames, spectrum, checkpoint);
+  const retry = mainsFilter(noise, REVIEW_SAMPLE_RATE);
+  const estimatePitch = frame => framePitch(frame, yin);
+  const recovered = [];
   const overloaded = new Uint8Array(frames);
   for (let i = 0; i < frames; i++) {
     if (checkpoint && i % 4 === 0) await checkpoint(0.03 + 0.97 * i / frames);
     const pos = i * HOP;
     const frame = samples.subarray(pos, pos + FRAME);
     if (clippedWindow(frame)) { overloaded[i] = 1; continue; }
-    const { hz, confidence } = framePitch(frame, yin);
+    const raw = estimatePitch(frame);
+    if (!raw.hz && !retry) continue;
+    if (retry || raw.confidence >= 0.5 || raw.hz < 70) spectrum.transform(frame);
+    if (raw.hz < 70 && isolatedMains(spectrum.magnitude, noise, BIN_HZ)) continue;
+    const { hz, confidence } = retry ? retry(raw, frame, spectrum.magnitude, estimatePitch) : raw;
     if (!hz) continue;
+    if (!raw.hz) recovered.push(i);
     pitches[i] = hz;
     if (confidence < 0.5) continue;
-    spectrum.transform(frame);
     // Only condition the model input when background energy could
-    // influence the upper formants. Preserve raw pitch and use the
+    // influence the upper formants. Keep using the
     // original spectrum for every band and harmonic check.
     const noisy = noise && formantBandSnrDb(spectrum.magnitude, noise, 3400, BIN_HZ, 1400) < 15;
     const input = noisy ? spectrum.attenuateBackground(noise) : frame;
@@ -447,6 +432,17 @@ export async function analyzeRecording(samples, {
       hasF4[i] = Number(estimate.hasF4);
     }
   }
+  // A retry that found pitch where the original search found none
+  // needs at least 100 ms of local agreement. Make decisions against
+  // the same unpruned track so the ends of a run cannot cascade.
+  const rejected = recovered.filter(i => {
+    let count = 0;
+    for (let j = Math.max(0, i - 3); j <= Math.min(frames - 1, i + 3); j++) {
+      if (close(pitches[i], pitches[j], 0.05)) count++;
+    }
+    return count < 5;
+  });
+  for (const i of rejected) pitches[i] = scales[i] = hasF4[i] = 0;
   // Retain only sustained agreement across overlapping windows. This
   // second pass requires four independent bands before accepting a hold.
   if (!noise && frames >= 20 && !scales.some(Boolean) && pitches.filter(Boolean).length < frames * 0.5) {
