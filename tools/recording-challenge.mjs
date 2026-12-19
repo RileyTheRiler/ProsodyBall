@@ -123,8 +123,7 @@ if (values.check) {
   for (const r of rows) {
     const label = [r.snr, r.resonators, r.pitch].join(' / ');
     if (r.resonators === 2) {
-      const limit = { clean: 5, 20: 3, 12: 1 }[r.snr];
-      if (r.emitted > limit) failures.push(label + ' false readings > ' + limit);
+      if (r.emitted > 0) failures.push(label + ' unexpected spacing for two resonators');
       continue;
     }
     const group = r.resonators === 3 ? 1 : 0;

@@ -244,6 +244,12 @@ F3 below −50 dB relative to the frame, it needs a fit quality of at least
 0.5. If neither weighted order works, an ordinary three-formant fit needs
 both a background check and agreement across orders within 2.5%.
 
+When a fourth formant is missing, a broad shoulder near a stronger peak can
+be mistaken for an extra resonance. If F1 and F2 are less than twice the
+wider bandwidth apart, each must have a frequency at least three times
+its bandwidth. This is an engineering check on how distinct the peaks are.
+It can also withhold genuine close or broad formants.
+
 For a measured background, the analyzer checks for two adjacent low
 harmonics at least 6 dB above the background in narrow bands. If the
 total power in 2–4.8 kHz is less than 15 dB above background power in
@@ -259,11 +265,11 @@ informed development. These are descriptive results on familiar data.
 
 | Condition | Pitch within 5% of 1,200 targets | Spacing emitted of 913 targets | Spacing within 5% of emitted | Within 5% of all 913 | Whole takes within 5% of emitted |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Original recordings | 1,175 | 898 | 839 (93.4%) | 91.9% | 94 / 100 |
-| 20 dB white noise | 1,174 | 816 | 753 (92.3%) | 82.5% | 92 / 100 |
-| 20 dB pink noise | 1,175 | 855 | 798 (93.3%) | 87.4% | 91 / 100 |
-| 12 dB white noise | 1,175 | 623 | 559 (89.7%) | 61.2% | 85 / 95 |
-| 12 dB pink noise | 1,172 | 733 | 683 (93.2%) | 74.8% | 92 / 100 |
+| Original recordings | 1,175 | 898 | 839 (93.4%) | 91.9% | 93 / 100 |
+| 20 dB white noise | 1,174 | 812 | 751 (92.5%) | 82.3% | 92 / 100 |
+| 20 dB pink noise | 1,175 | 853 | 797 (93.4%) | 87.3% | 91 / 100 |
+| 12 dB white noise | 1,175 | 618 | 557 (90.1%) | 61.0% | 85 / 93 |
+| 12 dB pink noise | 1,172 | 731 | 680 (93.0%) | 74.5% | 92 / 100 |
 
 For clean recordings the median absolute relative error of the emitted
 spacing estimates was 0.73%. At pitches of at least 260 Hz, 59 of the 67
@@ -273,14 +279,18 @@ vowels meet the criterion, the whole-take median can change as different
 parts of the recording become eligible. At 20 dB pink noise, three fewer
 whole takes met the criterion than with the previous version.
 
-On the same synthetic challenge, 141 of 155 emitted clean four- or
+On the same synthetic challenge, 140 of 154 emitted clean four- or
 five-resonator estimates met the criterion, including 85 of 92 above
 250 Hz. Six errors exceeded 10%. Among clean three-resonator clips,
-104 of 118 estimates were within 5%. Two-resonator false readings fell
-to 3 of 180 clean clips, 2 of 180 at 20 dB and zero of 180 at 12 dB.
+103 of 111 estimates were within 5%. The check on broad shoulders
+reduced two-resonator false readings from five to zero in the 540
+fixed-seed examples. On a second seed (`623003`), one of 540 still
+produced a false reading. The same change cost one clean whole-take
+match and one to three accurate word readings in each noise condition.
 Noise can lead to very little usable evidence. At 12 dB just 30 of
 180 four- or five-resonator clips produced a reading.
 
 Run `npm run test:recording-challenge` to check the fixed-seed engineering
-bounds for useful estimates, large errors and false readings. Explore
+bounds for useful estimates, large errors and false readings. This also
+runs in `npm run test:all` and the resonance corpus CI job. Explore
 a different seed with `npm run report:recording-challenge -- --seed=5142`.

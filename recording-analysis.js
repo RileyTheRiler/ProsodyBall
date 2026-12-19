@@ -161,6 +161,12 @@ function fitCeilings(models, pitch, magnitudes, noise, totalPower, reducedOrder,
     // Very wide F1-to-F2 gaps (e.g. a close front vowel) make a
     // three-pole spacing fit particularly sensitive to a missing F4.
     if (!accepted[3] && f2 > 5 * f1) continue;
+    // A broad low-frequency shoulder next to a sharp pole can create a
+    // spurious extra formant, even across several model orders. Without
+    // F4, require the lower pair to be either separated by at least
+    // two of the wider bandwidths, or both reasonably selective (Q ≥ 3).
+    if (!accepted[3] && f2 - f1 < 2 * Math.max(b1, b2)
+        && (3 * b1 > f1 || 3 * b2 > f2)) continue;
     const fit = fitFormantScale(accepted);
     if (!(fit.fitQuality > 0)) continue;
     // Without a room sample or F4, a weighted retry that depends on

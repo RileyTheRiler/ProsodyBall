@@ -17,7 +17,7 @@
     "check:constants": "node tools/gen-dsp-constants.mjs --check",
     "test:all": "npm run test:core && npm run test:resonance-corpus",
     "test:core": "npm run lint && npm run check:constants && npm run test:unit && npm run test:audio-fixtures && npm run test:eval-pipeline && npm run test:pitch",
-    "test:resonance-corpus": "npm run test:resonance-yield && npm run test:resonance-aggregation && npm run test:resonance-discipline && npm run test:resonance-validity && npm run test:resonance-rhotic && npm run test:resonance-ceiling && npm run test:resonance-two-scale && npm run test:resonance-assignment && npm run test:resonance-real-speakers",
+    "test:resonance-corpus": "npm run test:resonance-yield && npm run test:resonance-aggregation && npm run test:resonance-discipline && npm run test:resonance-validity && npm run test:resonance-rhotic && npm run test:resonance-ceiling && npm run test:resonance-two-scale && npm run test:resonance-assignment && npm run test:resonance-real-speakers && npm run test:recording-challenge",
     "test:unit": "node --test *.test.mjs",
     "test:browser-smoke": "node tools/browser-smoke.mjs",
     "test:browser-matrix": "npm run test:browser-smoke && BROWSER=firefox npm run test:browser-smoke",
