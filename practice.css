@@ -586,3 +586,30 @@ button, a, summary, input, select, textarea { -webkit-tap-highlight-color: trans
   #app #liveStatus { font-size: 13px; gap: 7px; }
   #liveMessage { padding-left: 7px; }
 }
+
+#zoomControls {
+  bottom: max(12px, var(--safe-b));
+  right: max(12px, var(--safe-r));
+  gap: 6px;
+}
+#zoomControls .zoom-btn {
+  height: 44px;
+  width: 44px;
+  border-radius: 13px;
+  background: #15192ede;
+  border: 1px solid #525777;
+  color: var(--ink);
+  font: 400 23px/1 Outfit, sans-serif;
+}
+#zoomControls .zoom-btn:hover:enabled { background: #303354; }
+#zoomControls .zoom-btn:disabled { opacity: 0.5; }
+@media (max-height: 480px) {
+  #zoomControls { bottom: 6px; right: max(6px, var(--safe-r)); gap: 4px; }
+}
+@media (max-height: 350px) and (min-width: 460px) {
+  #zoomControls { flex-direction: row; }
+}
+body.low-motion #app *, body.low-motion #app *::before, body.low-motion #app *::after {
+  transition-duration: 0s;
+  animation: none;
+}

@@ -1,3 +1,4 @@
+import { approach, baseRadius, canvasScale, drawGround, drawOrb, drawSky, frameBall, groundHeight, makeSky } from './voice-scene.js';
 import { alertValue, measuredPitch, measuredResonance, LiveGuidance, roomCheckMessage } from './live-feedback.js';
 import { F3_FLOOR_HZ, hasRhoticBand, LpcEstimator, periodicEvidence, supportedFormantBand } from './formant-estimator.js';
 import { attachCapture, clippedWindow, captureSuffix } from './audio-capture.js';
@@ -3750,23 +3751,21 @@ export class VoxBallGame {
     this.ball = {
       x: 0, y: 0, vy: 0,
       radius: 22, baseRadius: 22, targetRadius: 22,
-      rotation: 0, squash: 1, onGround: true
+      squash: 1, onGround: true
     };
 
     this.groundY = 0;
     this.scrollX = 0;
     this.scrollSpeed = 120;
     this.targetScrollSpeed = 120;
-    this.cameraY = 0;       // current camera vertical offset (negative = looking up)
-    this.targetCameraY = 0; // smooth target
+    this.cameraY = 0;
     this.cameraZoom = 1.4;  // current zoom level
-    this.targetZoom = 1.4;  // target zoom (computed from ball height)
+    this.targetZoom = 1.4;
     this.userZoomMultiplier = 1; // manual zoom in/out, applied on top of the dynamic zoom
     this.prosodyScore = 0;  // smoothed composite prosody signal (0=monotone, 1=expressive)
     this.particles = [];
     this.trailPoints = [];
     this.sparkles = [];
-    this.themeMode = 'highcontrast';
     this.colorblindMode = false;
     // Orb color mode: 'pitch' (hue from F0) or 'gender' (hue from perceived vocal gender).
     this.colorMode = safeStorage.getItem('vox:colorMode') || 'pitch';
@@ -3829,16 +3828,6 @@ export class VoxBallGame {
 
     // Guided phrase practice flow state; stage: 'prompt' (read & record) | 'results' (review take)
     this.practice = { active: false, index: 0, stage: 'prompt', takeId: null };
-
-    // Procedural infinite terrain — layered sine waves, no finite array
-    this.terrainLayers = [];
-    for (let i = 0; i < 5; i++) {
-      this.terrainLayers.push({
-        amplitude: 10 + Math.random() * 25,
-        frequency: 0.002 + Math.random() * 0.005,
-        phase: Math.random() * Math.PI * 2
-      });
-    }
 
     this.stars = [];
 
@@ -4139,7 +4128,11 @@ export class VoxBallGame {
   _applyMotionPreferences() {
     const lowMotion = this.userMotionPreference === 'low' || (this.userMotionPreference === 'auto' && this.reducedMotion);
     this.lowMotion = lowMotion;
-    this.baseParticleScale = lowMotion ? 0.15 : 1;
+    this.baseParticleScale = lowMotion ? 0 : 1;
+    if (lowMotion) {
+      this.particles.length = this.sparkles.length = this.trailPoints.length = 0;
+      this._gameArea?.classList.remove('vib-shake');
+    }
     this.particleScale = this.baseParticleScale * this.dynamicQualityScale;
     document.body.classList.toggle('low-motion', lowMotion);
   }
@@ -4179,80 +4172,46 @@ export class VoxBallGame {
   }
 
   resize() {
-    const rect = this.canvas.parentElement.getBoundingClientRect();
-    const dpr = window.devicePixelRatio || 1;
-    this.canvas.width = rect.width * dpr;
-    this.canvas.height = rect.height * dpr;
-    this.canvas.style.width = rect.width + 'px';
-    this.canvas.style.height = rect.height + 'px';
-    // FIX: Reset transform before scaling — prevents compound scaling on multiple resizes
+    const { width, height } = this.canvas.parentElement.getBoundingClientRect();
+    const dpr = canvasScale(width, height, window.devicePixelRatio);
+    if (this.width === width && this.height === height && this._scale === dpr) return;
+    const oldHeight = this.height;
+    const altitude = oldHeight && this.isRunning
+      ? Math.max(0, (this.getGroundHeight(this.scrollX + this.ball.x) - this.ball.y - this.ball.radius) / oldHeight)
+      : 0;
+    this.width = width;
+    this.height = height;
+    this._scale = dpr;
+    this.canvas.width = Math.max(1, Math.round(width * dpr));
+    this.canvas.height = Math.max(1, Math.round(height * dpr));
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    this.width = rect.width;
-    this.height = rect.height;
-    this.groundY = this.height * 0.75;
-    this.ball.y = this.groundY - this.ball.radius;
-
-    // FIX: Generate stars sized to actual canvas dimensions
-    this.stars = [];
-    for (let i = 0; i < 80; i++) {
-      this.stars.push({
-        x: Math.random() * 3000,
-        y: Math.random() * this.height * 0.55,
-        size: Math.random() * 1.5 + 0.5,
-        twinkle: Math.random() * Math.PI * 2
-      });
+    this.groundY = height * 0.73;
+    this.ball.x = width * 0.45;
+    const radius = baseRadius(width, height);
+    this.ball.radius *= radius / this.ball.baseRadius;
+    this.ball.baseRadius = radius;
+    this.ball.y = this.getGroundHeight(this.scrollX + this.ball.x) - this.ball.radius - altitude * height;
+    if (oldHeight) {
+      this.cameraY *= height / oldHeight;
+      this.ball.vy *= height / oldHeight;
     }
-
-    // Generate mountain layers (procedural, infinite via sine sums)
-    if (!this.mountainLayers) {
-      this.mountainLayers = [
-        // Far mountains — slow parallax, taller, lighter
-        {
-          parallax: 0.08, baseY: 0.52, layers: [
-            { amp: 60, freq: 0.0008, phase: 0.0 },
-            { amp: 30, freq: 0.002, phase: 1.2 },
-            { amp: 15, freq: 0.005, phase: 3.7 },
-          ]
-        },
-        // Mid mountains — medium parallax
-        {
-          parallax: 0.18, baseY: 0.58, layers: [
-            { amp: 55, freq: 0.0012, phase: 2.1 },
-            { amp: 25, freq: 0.003, phase: 0.5 },
-            { amp: 12, freq: 0.007, phase: 4.2 },
-          ]
-        },
-        // Near hills — faster parallax, smaller, darker
-        {
-          parallax: 0.35, baseY: 0.65, layers: [
-            { amp: 35, freq: 0.002, phase: 4.5 },
-            { amp: 18, freq: 0.005, phase: 1.8 },
-            { amp: 8, freq: 0.012, phase: 0.3 },
-          ]
-        },
-      ];
-    }
-    // Theme-aware mountain + ground colors
-    const mtnColors = {
-      highcontrast: ['#12122a', '#0e0e22', '#0a0a1a'],
-    };
-    const groundColors = {
-      highcontrast: ['#14142a', '#101024', '#0c0c1e'],
-    };
-    const mc = mtnColors[this.themeMode] || mtnColors.highcontrast;
-    this.mountainLayers[0].color = mc[0];
-    this.mountainLayers[1].color = mc[1];
-    this.mountainLayers[2].color = mc[2];
-    this._groundColors = groundColors[this.themeMode] || groundColors.highcontrast;
+    this.stars = makeSky(width, height);
+    this.trailPoints.length = 0;
+    this.sparkles.length = 0;
+    this.particles.length = 0;
+    this._frameCamera(0);
+    if (this.metersExpanded) this._sizeExpandedCanvases();
+    if (this.metricPopupOpen) this._sizePopupCanvas();
   }
 
-  // FIX: Infinite procedural terrain
+  _frameCamera(dt) {
+    const view = frameBall(this, dt);
+    this.cameraZoom = view.zoom;
+    this.cameraY = view.cameraY;
+  }
+
   getGroundHeight(worldX) {
-    let h = 0;
-    for (const layer of this.terrainLayers) {
-      h += layer.amplitude * Math.sin(worldX * layer.frequency + layer.phase);
-    }
-    return this.groundY + h * 0.4;
+    return groundHeight(worldX, this.height);
   }
 
   // FIX: Helper for proper HSLA color strings
@@ -6388,7 +6347,6 @@ export class VoxBallGame {
       this.scrollSpeed = 120;
       this.scrollX = 0;
       this.cameraY = 0;
-      this.targetCameraY = 0;
       this.cameraZoom = 1.4;
       this.targetZoom = 1.4;
       this.prosodyScore = 0;
@@ -6458,6 +6416,8 @@ export class VoxBallGame {
       document.getElementById('liveStatus').focus({ preventScroll: true });
       recBtn.classList.add('visible');
       this.isRunning = true;
+      this.resize();
+      this._frameCamera(0);
       if (result.audioElement?.ended || audioTracks.some(track => track.readyState === 'ended')) {
         await stopGame();
         return;
@@ -6491,6 +6451,7 @@ export class VoxBallGame {
       document.getElementById('dafPanel')?.classList.remove('show');
       document.getElementById('dafBtn')?.setAttribute('aria-expanded', 'false');
       this.isRunning = false;
+      cancelAnimationFrame(this._gameFrame);
       this.wakeLock.release();
       // Keep this input's room calibration for the next session (stop() resets the analyzer).
       const roomSnap = this.analyzer.exportRoomCalibration();
@@ -6901,12 +6862,13 @@ export class VoxBallGame {
     const ZOOM_STEP = 0.15;
     const ZOOM_MIN = 0.55;
     const ZOOM_MAX = 2.2;
-    zoomInBtn?.addEventListener('click', () => {
-      this.userZoomMultiplier = Math.min(ZOOM_MAX, this.userZoomMultiplier + ZOOM_STEP);
-    });
-    zoomOutBtn?.addEventListener('click', () => {
-      this.userZoomMultiplier = Math.max(ZOOM_MIN, this.userZoomMultiplier - ZOOM_STEP);
-    });
+    const adjustZoom = step => {
+      this.userZoomMultiplier = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, this.userZoomMultiplier + step));
+      zoomInBtn.disabled = this.userZoomMultiplier >= ZOOM_MAX;
+      zoomOutBtn.disabled = this.userZoomMultiplier <= ZOOM_MIN;
+    };
+    zoomInBtn.addEventListener('click', () => adjustZoom(ZOOM_STEP));
+    zoomOutBtn.addEventListener('click', () => adjustZoom(-ZOOM_STEP));
 
     // Metric card click → open popup
     metersExpanded?.querySelectorAll('.metric-card').forEach(card => {
@@ -7788,7 +7750,7 @@ export class VoxBallGame {
     const dt = Math.min(0.05, elapsed);
     this.lastTime = now;
     if (this.analyzer.feedbackPaused) {
-      requestAnimationFrame(() => this.loop());
+      this._gameFrame = requestAnimationFrame(() => this.loop());
       return;
     }
 
@@ -7796,7 +7758,7 @@ export class VoxBallGame {
 
     // The worklet owns capture independently of the visibility of the canvas.
     if (document.hidden) {
-      requestAnimationFrame(() => this.loop());
+      this._gameFrame = requestAnimationFrame(() => this.loop());
       return;
     }
 
@@ -7896,26 +7858,29 @@ export class VoxBallGame {
       ctx.restore();
     }
 
-    requestAnimationFrame(() => this.loop());
+    this._gameFrame = requestAnimationFrame(() => this.loop());
   }
 
   update(dt) {
     const m = this.analyzer.metrics;
-    const gravity = 800;
-
-    const ps = this.prosodyScore;
+    const gravity = Math.max(440, 2.7 * this.height);
+    const now = performance.now();
+    const voiced = measuredPitch(this.analyzer, now) != null;
+    const active = voiced || now - this.analyzer.lastVoicedAt < 180;
+    const ps = active ? this.prosodyScore : 0;
 
     // ==========================================================
     // SCROLL SPEED — prosody + rolling syllable frequency drives movement
     // Monotone: sluggish crawl (20 px/s). High rate: >300 px/s.
     // ==========================================================
-    const nowSec = performance.now() / 1000;
+    const nowSec = now / 1000;
     this.syllableTimes = this.syllableTimes || [];
-    const currentImpulse = this.analyzer.syllableImpulse;
-    if (currentImpulse > 0.9 && !this._hadSyllableTrigger) {
+    const currentImpulse = active ? this.analyzer.syllableImpulse : 0;
+    const newSyllable = currentImpulse > 0.5 && !this._hadSyllableTrigger;
+    if (newSyllable) {
       this.syllableTimes.push(nowSec);
       this._hadSyllableTrigger = true;
-    } else if (currentImpulse <= 0.8) {
+    } else if (currentImpulse <= 0.35) {
       this._hadSyllableTrigger = false;
     }
     this.syllableTimes = this.syllableTimes.filter(t => nowSec - t <= 3.0);
@@ -7923,23 +7888,21 @@ export class VoxBallGame {
     const speedFactor = Math.min(1.0, syllableFreq / 3.0);
     this.syllableSpeedFactor = speedFactor;
 
-    this.targetScrollSpeed = 20 + ps * 150 + speedFactor * 250;
-    this.scrollSpeed += (this.targetScrollSpeed - this.scrollSpeed) * 0.06;
-    this.scrollX += this.scrollSpeed * dt;
+    this.targetScrollSpeed = (active ? 45 : 0) + ps * 145 + speedFactor * 180;
+    this.scrollSpeed = approach(this.scrollSpeed, this.targetScrollSpeed, 4, dt);
+    if (!this.lowMotion) this.scrollX += this.scrollSpeed * dt;
 
     this.ball.x = this.width * 0.45;
     const localGround = this.getGroundHeight(this.scrollX + this.ball.x);
 
     // ==========================================================
-    // SYLLABLE BOUNCE — gated by prosody
-    // Monotone syllables = tiny nudge. Prosodic = BIG bounce.
-    // At ps=0.4 → ~120px height. At ps=0.8 → ~400px height.
-    // ==========================================================
-    const sylImpulse = this.analyzer.syllableImpulse;
-    if (sylImpulse > 0.5) {
-      const bouncePower = 120 + ps * 1800;
+    // One impulse per syllable. Scale the ballistic arc to the stage so
+    // landscape phones need less travel than a large desktop canvas.
+    if (!this.lowMotion && newSyllable) {
+      const rise = this.height * (0.08 + 0.61 * ps);
+      const bouncePower = Math.sqrt(2 * gravity * rise);
       if (this.ball.vy > -bouncePower * 0.5) {
-        this.ball.vy = -bouncePower * sylImpulse;
+        this.ball.vy = -bouncePower * currentImpulse;
         this.ball.onGround = false;
         this.ball.squash = 0.7 - ps * 0.15;
         if (ps > 0.15) {
@@ -7964,18 +7927,29 @@ export class VoxBallGame {
     }
 
     // ==========================================================
-    // CONTINUOUS PITCH LIFT — requires real pitch variation
-    // Stronger force so expressive speech sustains altitude
-    // ==========================================================
-    if (m.bounce > 0.2) {
-      this.ball.vy -= m.bounce * ps * 1200 * dt;
+    // Pitch changes can give a held sound a smaller bounce on their own.
+    if (voiced && m.bounce > 0.2 && !this.lowMotion) {
+      if (this.ball.onGround && m.bounce > 0.38) {
+        this.ball.vy = -Math.sqrt(2 * gravity * this.height * 0.17 * m.bounce);
+        this.ball.onGround = false;
+      }
+      this.ball.vy -= m.bounce * ps * 0.58 * gravity * dt;
     }
-
+    if (this.lowMotion) {
+      this.ball.onGround = true;
+      this.ball.y = localGround - this.ball.radius;
+      this.ball.vy = 0;
+      this.ball.squash = 1;
+    }
     if (!this.ball.onGround) {
+      this.ball.y += this.ball.vy * dt + 0.5 * gravity * dt * dt;
       this.ball.vy += gravity * dt;
     }
-
-    this.ball.y += this.ball.vy * dt;
+    // A flurry of syllables must not send the ball out of reach.
+    if (this.ball.y < -this.height * 0.35) {
+      this.ball.y = -this.height * 0.35;
+      this.ball.vy = Math.max(0, this.ball.vy);
+    }
 
     // Ground collision
     const groundContact = localGround - this.ball.radius;
@@ -8002,49 +7976,24 @@ export class VoxBallGame {
       this.ball.onGround = false;
     }
 
-    this.ball.rotation += (this.scrollSpeed / (this.ball.radius * 2)) * dt;
-    this.ball.squash += (1 - this.ball.squash) * 5 * dt;
+    this.ball.squash = approach(this.ball.squash, 1, 7, dt);
 
-    // Camera Y tracking
-    const upperLimit = this.height * 0.3;
-    const ballScreenY = this.ball.y;
-    if (ballScreenY < upperLimit) {
-      this.targetCameraY = ballScreenY - upperLimit;
-    } else {
-      this.targetCameraY = 0;
-    }
-    const camSpeed = this.targetCameraY < this.cameraY ? 0.18 : 0.06;
-    this.cameraY += (this.targetCameraY - this.cameraY) * camSpeed;
-    this.cameraY = Math.min(0, this.cameraY);
-    const ballScreenY2 = this.ball.y - this.cameraY;
-    if (ballScreenY2 < this.ball.radius * 2) {
-      this.cameraY = this.ball.y - this.ball.radius * 2;
-    }
+    const altitude = Math.max(0, localGround - this.ball.radius - this.ball.y);
+    const heightRatio = Math.min(1, altitude / Math.max(1, this.height * 0.5));
+    const vowel = voiced ? m.vowel : 0;
+    const base = this.ball.baseRadius;
+    this.ball.targetRadius = base * (this.lowMotion ? 1 : 0.88 + 0.25 * ps + 0.44 * vowel);
+    this.ball.radius = approach(this.ball.radius, this.ball.targetRadius, 7, dt);
+    this.targetZoom = (this.lowMotion ? 1.45 : 1.42 - heightRatio * 0.2) * this.userZoomMultiplier;
+    this.cameraZoom = approach(this.cameraZoom, this.targetZoom, 6, dt);
+    this._frameCamera(dt);
 
-    // Dynamic zoom — zoom in when grounded, zoom out when high
-    // Also zoom out slightly at high speed for dramatic effect
-    const heightAboveGround = Math.max(0, localGround - this.ball.radius - this.ball.y);
-    const heightRatio = Math.min(1, heightAboveGround / (this.height * 0.5));
-    const scrollSpeedFactor = Math.min(1, this.scrollSpeed / 300);
-    this.targetZoom = (1.48 - heightRatio * 0.3 - scrollSpeedFactor * 0.08) * this.userZoomMultiplier; // 1.48 → 1.10, scaled by manual zoom
-    this.cameraZoom += (this.targetZoom - this.cameraZoom) * 0.04;
-
-    // ==========================================================
-    // BALL SIZE — monotone: small (16). Prosodic: 22-40.
-    // ==========================================================
-    const prosodyRadius = 16 + ps * 10;
-    const vowelBonus = m.vowel * 14;
-    this.ball.targetRadius = prosodyRadius + vowelBonus;
-    this.ball.radius += (this.ball.targetRadius - this.ball.radius) * 0.1;
-
-    // ==========================================================
-    // VOWEL TRAIL — only with real prosody
-    // ==========================================================
-    if (m.vowel > 0.2 && ps > 0.1) {
+    // The vowel trail is independent of the session's prosody score.
+    if (!this.lowMotion && vowel > 0.2) {
       this.trailPoints.push({
         wx: this.ball.x + this.scrollX,
-        sy: this.ball.y + this.ball.radius,
-        size: this.ball.radius * 0.5 * m.vowel * Math.min(1, ps * 3),
+        sy: this.ball.y,
+        size: this.ball.radius * 0.6 * vowel,
         life: 1.0,
         hue: this.ballHue
       });
@@ -8059,7 +8008,7 @@ export class VoxBallGame {
     // ==========================================================
     // SPARKLES — gated by prosody
     // ==========================================================
-    if (m.articulation > 0.3 && ps > 0.1) {
+    if (!this.lowMotion && active && m.articulation > 0.3 && ps > 0.1) {
       const sparkleCount = Math.floor(m.articulation * ps * 6 * this.particleScale);
       for (let i = 0; i < sparkleCount; i++) {
         const angle = Math.random() * Math.PI * 2;
@@ -8092,10 +8041,10 @@ export class VoxBallGame {
     // ==========================================================
     const pitchHue = this._computeBallHue(dt);
     this.ballHue = pitchHue;
-    this.ballSat = 25 + ps * 75;   // 25% (muted) → 100% (vivid)
+    this.ballSat = 58 + ps * 42;
     this.ballLit = this.colorblindMode
-      ? (40 + ps * 30) + (pitchHue < 100 ? 10 : 0) // extra luminance boost at yellow end
-      : 40 + ps * 30;
+      ? 50 + ps * 16 + (pitchHue < 100 ? 10 : 0)
+      : 58 + ps * 10;
 
     // --- Reliability vividness ---
     // In noise (low SNR trust) desaturate + gently dim the ball, so it visibly reads as
@@ -8115,7 +8064,7 @@ export class VoxBallGame {
     const trust = this.trustVividness;
     this.ballSat *= 0.70 + 0.30 * trust;
     this.ballLit *= 0.70 + 0.30 * trust;
-    this._lowTrustSecs = this.analyzer.metrics.snrTier === 'red'
+    this._lowTrustSecs = active && this.analyzer.metrics.snrTier === 'red'
       ? Math.min(6, this._lowTrustSecs + dt)
       : Math.max(0, this._lowTrustSecs - dt * 2);
   }
@@ -8228,67 +8177,7 @@ export class VoxBallGame {
     const h = this.height;
     if (!w || !h) return;
 
-    // Background — theme-aware
-    const themePresets = {
-      highcontrast: ['#030305', '#080814', '#0c0c1f', '#12122a']
-    };
-    const colors = themePresets[this.themeMode] || themePresets.highcontrast;
-    const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
-    bgGrad.addColorStop(0, colors[0]);
-    bgGrad.addColorStop(0.4, colors[1]);
-    bgGrad.addColorStop(0.7, colors[2]);
-    bgGrad.addColorStop(1, colors[3]);
-    ctx.fillStyle = bgGrad;
-    ctx.fillRect(0, 0, w, h);
-
-    // Stars
-    const time = performance.now() / 1000;
-    for (const star of this.stars) {
-      const sx = ((star.x - this.scrollX * 0.05) % (w + 100) + w + 100) % (w + 100);
-      const twinkle = 0.4 + 0.6 * Math.sin(time * 2.2 + star.twinkle + prosodyGlow * 2);
-      ctx.globalAlpha = twinkle * 0.6;
-      ctx.fillStyle = '#e8e6f0';
-      ctx.beginPath();
-      ctx.arc(sx, star.y, star.size, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-
-    // Mountain ranges — parallax layers for speed perception
-    if (this.mountainLayers) {
-      for (const mtn of this.mountainLayers) {
-        const baseY = h * mtn.baseY;
-        const scrollOffset = this.scrollX * mtn.parallax;
-        ctx.beginPath();
-        ctx.moveTo(-20, h);
-        for (let x = -20; x <= w + 20; x += 3) {
-          const worldX = x + scrollOffset;
-          let my = 0;
-          for (const l of mtn.layers) {
-            my += l.amp * Math.sin(worldX * l.freq + l.phase);
-          }
-          ctx.lineTo(x, baseY - Math.abs(my));
-        }
-        ctx.lineTo(w + 20, h);
-        ctx.closePath();
-        ctx.fillStyle = mtn.color;
-        ctx.fill();
-        // Subtle top edge highlight
-        ctx.beginPath();
-        for (let x = -20; x <= w + 20; x += 3) {
-          const worldX = x + scrollOffset;
-          let my = 0;
-          for (const l of mtn.layers) {
-            my += l.amp * Math.sin(worldX * l.freq + l.phase);
-          }
-          const gy = baseY - Math.abs(my);
-          if (x === -20) ctx.moveTo(x, gy); else ctx.lineTo(x, gy);
-        }
-        ctx.strokeStyle = 'rgba(255,255,255,0.03)';
-        ctx.lineWidth = 1;
-        ctx.stroke();
-      }
-    }
+    drawSky(ctx, this, performance.now() / 1000);
 
     // === Camera transform — zoom + vertical follow ===
     ctx.save();
@@ -8299,34 +8188,7 @@ export class VoxBallGame {
     ctx.translate(-zoomPivotX, -zoomPivotY);
     ctx.translate(0, -this.cameraY);
 
-    // Ground fill — extend bottom well past viewport for camera shifts + zoom
-    const groundFillBottom = h / this.cameraZoom + Math.abs(this.cameraY) + 200;
-    // Ground fill with extended range for zoom
-    const margin = w * 0.3; // extra margin for zoom edges
-    ctx.beginPath();
-    ctx.moveTo(-margin, groundFillBottom);
-    for (let x = -margin; x <= w + margin; x += 4) {
-      ctx.lineTo(x, this.getGroundHeight(this.scrollX + x));
-    }
-    ctx.lineTo(w + margin, groundFillBottom);
-    ctx.closePath();
-    const groundGrad = ctx.createLinearGradient(0, this.groundY - 40, 0, groundFillBottom);
-    const gc = this._groundColors || ['#1e1e3a', '#191932', '#121228'];
-    groundGrad.addColorStop(0, gc[0]);
-    groundGrad.addColorStop(0.2, gc[1]);
-    groundGrad.addColorStop(1, gc[2]);
-    ctx.fillStyle = groundGrad;
-    ctx.fill();
-
-    // Ground line — brighter for visibility
-    ctx.beginPath();
-    for (let x = -margin; x <= w + margin; x += 4) {
-      const gy = this.getGroundHeight(this.scrollX + x);
-      if (x === -margin) ctx.moveTo(x, gy); else ctx.lineTo(x, gy);
-    }
-    ctx.strokeStyle = 'rgba(255,255,255,0.28)';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
+    if (!this.lowMotion) drawGround(ctx, this);
 
     // Trail
     for (const tp of this.trailPoints) {
@@ -8341,7 +8203,7 @@ export class VoxBallGame {
     ctx.globalAlpha = 1;
 
     // Speed lines — horizontal streaks when moving fast
-    if (this.scrollSpeed > 150) {
+    if (!this.lowMotion && this.scrollSpeed > 150) {
       const speedIntensity = Math.min(1, (this.scrollSpeed - 150) / 200); // 0→1 from 150→350 px/s
       const lineCount = Math.floor(3 + speedIntensity * 8);
       ctx.strokeStyle = `rgba(255, 255, 255, ${0.04 + speedIntensity * 0.12})`;
@@ -8372,7 +8234,7 @@ export class VoxBallGame {
     const shadowDist = groundAtBall - (this.ball.y + this.ball.radius);
     const shadowAlpha = Math.max(0, 0.3 - shadowDist * 0.002);
     const shadowScale = Math.max(0.3, 1 - shadowDist * 0.003);
-    if (shadowAlpha > 0.01) {
+    if (!this.lowMotion && shadowAlpha > 0.01) {
       ctx.globalAlpha = shadowAlpha;
       ctx.fillStyle = '#000';
       ctx.beginPath();
@@ -8381,134 +8243,7 @@ export class VoxBallGame {
       ctx.globalAlpha = 1;
     }
 
-    // Ball
-    ctx.save();
-    ctx.translate(this.ball.x, this.ball.y + this.ball.radius * (1 - this.ball.squash) * 0.5);
-    ctx.scale(1 + (1 - this.ball.squash) * 0.3, this.ball.squash);
-
-    // Ball glow — boosted for visibility against dark scene. When SNR trust is low the
-    // glow shrinks and breathes with a calm slow pulse (never a strobe), so an unreliable
-    // reading looks unsettled rather than confidently bright.
-    const trust = this.trustVividness;
-    const glowPulse = trust > 0.85 ? 1 : 0.82 + 0.18 * Math.sin(time * 2.2);
-    const glowSize = this.ball.radius * (2.2 + prosodyGlow * 1.5) * (0.7 + 0.3 * trust);
-    const glowGrad = ctx.createRadialGradient(0, 0, this.ball.radius * 0.2, 0, 0, glowSize);
-    glowGrad.addColorStop(0, this.getBallColor(0.35 * glowPulse));
-    glowGrad.addColorStop(0.4, this.getBallColor(0.12 * glowPulse));
-    glowGrad.addColorStop(0.7, this.getBallColor(0.04 * glowPulse));
-    glowGrad.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = glowGrad;
-    ctx.beginPath();
-    ctx.arc(0, 0, glowSize, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Ball body — bright with rim light
-    const ballGrad = ctx.createRadialGradient(
-      -this.ball.radius * 0.25, -this.ball.radius * 0.25, 0,
-      0, 0, this.ball.radius
-    );
-    ballGrad.addColorStop(0, '#fff');
-    ballGrad.addColorStop(0.12, this.getBallColor());
-    ballGrad.addColorStop(0.85, this.getBallColor());
-    ballGrad.addColorStop(1, '#222');
-    ctx.fillStyle = ballGrad;
-    ctx.beginPath();
-    ctx.arc(0, 0, this.ball.radius, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Rim light — subtle bright edge
-    ctx.strokeStyle = this.getBallColor(0.4);
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(0, 0, this.ball.radius - 0.5, 0, Math.PI * 2);
-    ctx.stroke();
-
-    // Resonance ring — the ONE ring §6 requires. It shows `resonanceControl` and nothing else.
-    // Five internal variables (formantScale, apparentVTL, formantPattern, f2Position,
-    // resonanceConfidence) exist behind it and none of them is drawn: a two-scale metric is not
-    // permission for two meters.
-    //
-    // Cool blue-violet = darker/longer → warm gold = brighter/shorter, on the user's own span
-    // once they have calibrated and on the published population span until then.
-    //
-    // NO READING: the ring relaxes into a neutral listening ring — fixed radius, no hue travel,
-    // no width travel — over RESONANCE_FADE_OUT_SEC. `presence` is the only thing that ramps;
-    // it is not a resonance value and it is never used as one. See the constructor.
-    const presence = this._resPresence;
-    const resValue = this._resDisplayValue;
-    // The CANONICAL confidence, not v1's `formantConfidence`. The ring's vividness is a claim
-    // about how much to trust the number it is drawing, and that number now comes from the
-    // canonical path — reading v1's estimator confidence here would put "which estimator the
-    // room's noise selected" back into the display through the alpha channel, which is exactly
-    // what Phase 3 took out of the value (§5 Phase 3).
-    const resConf = this.analyzer.resonanceConfidenceV2;
-    // The neutral ring is a constant. It encodes nothing, which is the point: a person can tell
-    // "the app is not reading you" from "the app is reading you as very dark" because the two
-    // do not look alike.
-    const NEUTRAL_HUE = 250, NEUTRAL_SAT = 6, NEUTRAL_LIT = 42;
-    const mix = (neutral, value) => neutral + (value - neutral) * presence;
-    // Before the first reading of a session there is no value to relax FROM, so the ring is
-    // simply the neutral one at its resting alpha.
-    const res = resValue != null ? resValue : 0.5;
-    const readingAlpha = (0.10 + res * 0.35 + prosodyGlow * 0.1) * (0.3 + resConf * 0.7);
-    const resAlpha = mix(0.07, readingAlpha);
-    if (resAlpha > 0.04) {
-      // F2 ring (primary): colorblind = blue(220)→yellow(55), normal = blue(240)→gold(45)
-      let resHue, resSat, resLit;
-      if (this.colorblindMode) {
-        resHue = mix(NEUTRAL_HUE, 220 - res * 165); // 220 (blue) → 55 (yellow)
-        resSat = mix(NEUTRAL_SAT, 70 + res * 30);
-        resLit = mix(NEUTRAL_LIT, 45 + res * 35);   // darker blue → brighter yellow
-      } else {
-        resHue = mix(NEUTRAL_HUE, 240 - res * 195);
-        resSat = mix(NEUTRAL_SAT, 60 + res * 40);
-        resLit = mix(NEUTRAL_LIT, 50 + res * 30);
-      }
-      const ringRadius = this.ball.radius + mix(6, 4 + res * 6 + prosodyGlow * 3);
-      ctx.strokeStyle = `hsla(${resHue}, ${resSat}%, ${resLit}%, ${resAlpha})`;
-      ctx.lineWidth = mix(1, 1.5 + res * 2);
-      ctx.beginPath();
-      ctx.arc(0, 0, ringRadius, 0, Math.PI * 2);
-      ctx.stroke();
-      // F2 glow
-      const ringGlow = ctx.createRadialGradient(0, 0, ringRadius - 2, 0, 0, ringRadius + 8 + res * 6);
-      ringGlow.addColorStop(0, `hsla(${resHue}, ${resSat}%, ${resLit}%, ${resAlpha * 0.4})`);
-      ringGlow.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = ringGlow;
-      ctx.beginPath();
-      ctx.arc(0, 0, ringRadius + 8 + res * 6, 0, Math.PI * 2);
-      ctx.fill();
-
-      // F3 outer ring — appears when F3 is high (> 2500 Hz) and confident
-      // Separate visual from F2 ring: thinner, more cyan/white toned
-      const f3Norm = Math.max(0, Math.min(1, (this.analyzer.smoothF3 - 2200) / 1200));
-      // Scaled by presence for the same reason as the main ring: it is a value-bearing mark and
-      // must not keep asserting an F3 on a frame the app declined to read.
-      const f3Alpha = f3Norm * resConf * 0.45 * presence;
-      if (f3Alpha > 0.03) {
-        const f3Radius = ringRadius + 6 + res * 6 + f3Norm * 4;
-        const f3Hue = 200 - f3Norm * 30; // cyan → bright blue-white
-        ctx.strokeStyle = `hsla(${f3Hue}, ${40 + f3Norm * 30}%, ${65 + f3Norm * 25}%, ${f3Alpha})`;
-        ctx.lineWidth = 0.8 + f3Norm * 1.2;
-        ctx.beginPath();
-        ctx.arc(0, 0, f3Radius, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-    }
-
-    // Rotation stripe
-    ctx.save();
-    ctx.rotate(this.ball.rotation);
-    ctx.strokeStyle = 'rgba(255,255,255,0.25)';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(0, 0, this.ball.radius * 0.7, -0.5, 0.5);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(0, 0, this.ball.radius * 0.7, Math.PI - 0.5, Math.PI + 0.5);
-    ctx.stroke();
-    ctx.restore();
-    ctx.restore();
+    drawOrb(ctx, this, this.lowMotion ? 0 : prosodyGlow);
 
     // Sparkles
     for (const s of this.sparkles) {
