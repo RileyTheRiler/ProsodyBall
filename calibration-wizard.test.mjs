@@ -588,3 +588,32 @@ test('Escape settles the current calibration wait and removes both listeners', a
   }
   assert.equal((await pending).outcome, 'cancelled');
 });
+
+test('extended setup groups three rounds by vowel and drops the underlying evidence', async () => {
+  const { wizard, els } = vowelSetup();
+  els.extendedVowels = { checked: true };
+  const analyzer = scriptedAnalyzer();
+  const setStep = wizard._setStep.bind(wizard);
+  wizard._setStep = (title, ...rest) => {
+    if (title.startsWith('Your range')) analyzer.beginPosture();
+    setStep(title, ...rest);
+  };
+  let evidence;
+  analyzer.calibrateVowelsInSteps = async segments => {
+    const ceiling = analyzer.calibrateLpcCeiling(segments);
+    evidence = new Map(segments.map((seg, i) => [seg, Array(VOWEL_MIN_WINDOWS).fill(
+      [300 + Math.floor(i / 5) * 10, 1200 + (i % 5) * 100, 2800, 3900])]));
+    return { ceiling, evidence };
+  };
+  const run = wizard.runVowelSetCalibration(analyzer);
+  els.calNextBtn.click();
+  assert.equal((await run).outcome, 'completed');
+  assert.equal(evidence.size, 0);
+  const { entries } = analyzer.events.find(e => e.kind === 'apply').args.vowelBaseline;
+  assert.deepEqual(Object.keys(entries), ['i', 'ɛ', 'ɑ', 'o', 'u']);
+  for (const row of Object.values(entries)) {
+    assert.equal(row.count, 3 * VOWEL_MIN_WINDOWS);
+    assert.equal(row.logs[0], Math.log(310));
+  }
+  assert.equal(entries.u.logs[1], Math.log(1600));
+});

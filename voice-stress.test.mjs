@@ -57,3 +57,33 @@ test('live quiet-room -36 dBFS vowel supports spacing and linear-magnitude centr
   assert.equal(a.spectralBrightness, expected);
   a.stop();
 });
+
+test('a captured steady vowel can drive the comparison and the LPC chart together', async () => {
+  const { VowelDrill, drawEnvelope } = await import('./vowel-drill.js');
+  const { synthVowel } = await import('./tools/synth-vowel.mjs');
+  const a = new VoiceAnalyzer();
+  await a.start(null, {deviceId:'mock'});
+  a.isCalibrated = true;
+  a.noiseFloor = 0.005;
+  a.hfNoiseFloor = 0.001;
+  const sampleRate = a.audioCtx.sampleRate;
+  const pcm = synthVowel({ f0: 155, formants: [570,1710,2850,3990], sampleRate, seconds: 3.1 });
+  const push = createCaptureReplay(a);
+  const drill = new VowelDrill();
+  drill.start(a);
+  a.onMeasurement = dt => drill.sample(a,dt);
+  for (let i = 0; i + 4096 <= pcm.length; i += Math.round(sampleRate/60)) push(pcm, i, 1/60);
+  assert.ok(drill.reference, drill.describe(a));
+  assert.match(drill.describe(a), /Spacing .* Hz · F2 .* Hz/);
+  let lines = 0;
+  const ctx = { clearRect() {}, moveTo() {}, beginPath() {}, stroke() {}, lineTo(x,y) {
+    lines++;
+    assert.ok(Number.isFinite(x) && Number.isFinite(y));
+  } };
+  const canvas = { width: 800, height: 200, getContext: () => ctx };
+  assert.match(drawEnvelope(canvas, a), /F0 155 Hz/);
+  assert.ok(lines > 241);
+  a.feedbackPaused = true;
+  assert.match(drawEnvelope(canvas, a), /Waiting/);
+  a.stop();
+});

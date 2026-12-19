@@ -58,6 +58,9 @@ test('manual vowel holds reject gaps, require fresh evidence and reset on input 
   assert.ok(drill.reference);
   a.canonicalAccepted = [424,1590,2862,0];
   assert.match(drill.describe(a), /F2 \+90 Hz · Shift \+101 cents/);
+  a.lastPitch = 220;
+  assert.match(drill.describe(a), /Pitch has changed/);
+  a.lastPitch = 160;
   a.inputClipped = true;
   assert.doesNotMatch(drill.describe(a), /Hz/);
   a.audioCtx = {};

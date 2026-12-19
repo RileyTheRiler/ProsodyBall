@@ -1246,7 +1246,7 @@ export class VoiceAnalyzer {
     let [x, v] = filter.x;
     let P = filter.P;
     const Q = filter.Q;
-    
+
     if (!filter.initialized) {
       filter.x = [measurement, 0];
       filter.P = [[10000, 0], [0, 1000]];
@@ -1256,7 +1256,7 @@ export class VoiceAnalyzer {
 
     // x_pred = F * x
     const x_pred = [x + v * dt, v];
-    
+
     // P_pred = F * P * F^T + Q
     const P_pred = [
       [P[0][0] + dt * P[1][0] + dt * (P[0][1] + dt * P[1][1]) + Q[0][0], P[0][1] + dt * P[1][1] + Q[0][1]],
@@ -1266,16 +1266,16 @@ export class VoiceAnalyzer {
     // 2. Update
     // y = z - H * x_pred (H = [1, 0])
     const y = measurement - x_pred[0];
-    
+
     // S = H * P_pred * H^T + R
     const S = P_pred[0][0] + measurementNoise;
-    
+
     // K = P_pred * H^T / S
     const K = [P_pred[0][0] / S, P_pred[1][0] / S];
-    
+
     // x = x_pred + K * y
     filter.x = [x_pred[0] + K[0] * y, x_pred[1] + K[1] * y];
-    
+
     // P = (I - K * H) * P_pred
     filter.P = [
       [(1 - K[0]) * P_pred[0][0], (1 - K[0]) * P_pred[0][1]],
@@ -1690,7 +1690,7 @@ export class VoiceAnalyzer {
     let rawTiltDb = 10 * Math.log10((eHighTilt + eps) / (eLowTilt + eps));
     // Guard against -Infinity/NaN when both bands are near-zero
     if (!isFinite(rawTiltDb)) rawTiltDb = this.spectralTiltSmoothedDb;
-    
+
     // Ambient spectral tilt describes the room, not a calibrated microphone response.
     this.spectralTiltRawDb = rawTiltDb;
     this.hasBandBalance = eLowTilt > eps && eHighTilt > eps;
@@ -1922,7 +1922,7 @@ export class VoiceAnalyzer {
         // Replaces simple EMA/jump-penalty with a 1D constant-velocity model.
         // During pitch slides, velocity tracks the true formant trajectory
         // and rejects harmonic-locked outliers.
-      
+
         const methodTrust = RESONANCE_METHOD_TRUST[effectiveMethod] || RESONANCE_METHOD_TRUST.harmonic;
 
         // Adaptive measurement noise: low confidence = large R (trust prediction more).

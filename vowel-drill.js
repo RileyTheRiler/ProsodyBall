@@ -14,6 +14,8 @@ export class VowelDrill {
     this.active = false;
     this.reference = this.context = null;
     this.frames = [];
+    this.pitches = [];
+    this.pitch = null;
     this.elapsed = this.gap = this.wait = 0;
     this.message = '';
   }
@@ -39,17 +41,19 @@ export class VowelDrill {
       this.gap += dt;
       if (this.gap > 0.15) {
         this.elapsed = 0;
-        this.frames.length = 0;
+        this.frames.length = this.pitches.length = 0;
       }
       return;
     }
     this.gap = 0;
     this.frames.push(a.canonicalAccepted.slice());
+    this.pitches.push(a.lastPitch);
     this.elapsed += Math.min(0.05, dt);
     if (this.elapsed < 2) return;
     const baseline = new VowelBaseline();
     baseline.add('ref', this.frames);
-    this.frames.length = 0;
+    this.pitch = this.pitches.sort((a,b) => a-b)[this.pitches.length >> 1];
+    this.frames.length = this.pitches.length = 0;
     this.reference = baseline;
   }
 
@@ -61,6 +65,9 @@ export class VowelDrill {
     }
     if (!this.reference) return 'Hold one comfortable vowel · ' + (2 - this.elapsed).toFixed(1) + ' s left';
     if (!steady(a)) return 'Baseline ready. Repeat the same vowel at a similar pitch.';
+    if (Math.abs(12 * Math.log2(a.lastPitch / this.pitch)) > 2) {
+      return 'Pitch has changed. Repeat at a similar pitch or set a new comfortable baseline.';
+    }
     const current = a.canonicalAccepted;
     const match = vowelReferencedReading(current, 'ref', 1, this.reference);
     if (!match) return 'Waiting for a clear reading';

@@ -1758,6 +1758,7 @@ export class VoxBallGame extends SessionController {
     // During setup the analyzer keeps running. The user's practice timer,
     // the scene, and delayed playback pause until the same input returns.
     const duringSetup = async run => {
+      this.drill.reset();
       if (!this.isRunning) return run();
       const source = this.analyzer.source;
       const began = performance.now();
