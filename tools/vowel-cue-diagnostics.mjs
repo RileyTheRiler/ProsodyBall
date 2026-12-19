@@ -166,7 +166,7 @@ async function liveDump() {
           if (pass === 0) continue;
           frames.push({
             t: +((i - gap.length) / SR).toFixed(4),
-            voiced: a.lastPitch > 0 && a.pitchConfidence > 0.4 && a.vowelLikelihood > 0.25,
+            voiced: a.resonanceVoiced,
             inside: +(Math.max(0, Math.min(i + W, gap.length + t.audio.length) - Math.max(i, gap.length)) / W).toFixed(3),
             rn: (a.formantPatternNormalized || []).slice(0, 3).map(r4),
             id: a.vowelId, why: a.vowelAbstainReason, rh: a.rhoticFrame,

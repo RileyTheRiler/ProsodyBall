@@ -141,7 +141,7 @@ export async function suppression({ hopSamples = 0 } = {}) {
     for (let i = 0; i + WINDOW <= signal.length; i += hop) {
       a.audioCtx._currentChunk = signal.subarray(i, i + WINDOW);
       a.update(hop / decoded.sampleRate);
-      if (!(a.lastPitch > 0 && a.pitchConfidence > 0.4 && a.vowelLikelihood > 0.25)) continue;
+      if (!a.resonanceVoiced) continue;
       frames++;
       if (a.resonanceSuppressed) {
         suppressed++;

@@ -87,7 +87,7 @@ export async function runStimulus({ vowel, scale, f0, snrDb, mutate, color = NOI
     lastSolve = null;
     a.audioCtx._currentChunk = signal.subarray(i, i + WINDOW);
     a.update(DT);
-    const ran = a.lastPitch > 0 && a.pitchConfidence > 0.4 && a.vowelLikelihood > 0.25;
+    const ran = a.resonanceVoiced;
     let poleList = [];
     if (lastSolve?.poles) {
       const dsRate = 2 * (lastSolve.ceilingHz || 5512.5);

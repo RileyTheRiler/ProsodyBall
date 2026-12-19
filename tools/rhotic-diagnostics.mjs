@@ -77,7 +77,7 @@ export async function runSequence({ f0 = 130, f4Mode = 'hillenbrand', assignment
           a.audioCtx._currentChunk = sig.subarray(i, i + W);
           a.update(DT);
           if (pass === 0) continue;
-          const ran = a.lastPitch > 0 && a.pitchConfidence > 0.4 && a.vowelLikelihood > 0.25;
+          const ran = a.resonanceVoiced;
           if (!ran) continue;
           const solve = lastSolve?.r || a._lpcCache;
           const rw = a._rhoWindow || [];

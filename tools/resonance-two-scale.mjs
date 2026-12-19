@@ -126,7 +126,7 @@ function runPosture(a, k, gain, f0, { collectWindows = false } = {}) {
       a.audioCtx._currentChunk = sig.subarray(i, i + WINDOW);
       a.update(DT);
       if (pass === 0) continue;
-      if (!(a.lastPitch > 0 && a.pitchConfidence > 0.4 && a.vowelLikelihood > 0.25)) continue;
+      if (!a.resonanceVoiced) continue;
       out.frames++;
       out.v1.push(a.smoothResonance);
       // v1's own guided-calibration inputs, so the BEFORE arm can run the flow this phase
@@ -318,7 +318,7 @@ export async function passageReport({ method = 'auto', hop = null, fps = null, n
   for (let i = 0; i + WINDOW <= audio.length; i += hop) {
     a.audioCtx._currentChunk = audio.subarray(i, i + WINDOW);
     a.update(dt);
-    if (!(a.lastPitch > 0 && a.pitchConfidence > 0.4 && a.vowelLikelihood > 0.25)) continue;
+    if (!a.resonanceVoiced) continue;
     speechFrames++;
     v1.push(a.smoothResonance);
     presentSeq.push(a.resonancePresent ? 1 : 0);

@@ -172,7 +172,7 @@ export async function collect({ snrDb = Infinity, color = 'white' } = {}) {
         for (let i = 0; i + WINDOW <= signal.length; i += HOP) {
           a.audioCtx._currentChunk = signal.subarray(i, i + WINDOW);
           a.update(DT);
-          const analyzerRan = a.lastPitch > 0 && a.pitchConfidence > 0.4 && a.vowelLikelihood > 0.25;
+          const analyzerRan = a.resonanceVoiced;
           const raw = a.canonicalRaw;
           const rawDeltaF = analyzerRan && raw && raw.filter((x) => x > 0).length >= 2
             ? fitFormantScale(raw).deltaF : 0;
@@ -391,7 +391,7 @@ export async function report() {
   for (let i = 0; i + WINDOW <= audio.length; i += hop) {
     a.audioCtx._currentChunk = audio.subarray(i, i + WINDOW);
     a.update(hop / decoded.sampleRate);
-    if (!(a.lastPitch > 0 && a.pitchConfidence > 0.4 && a.vowelLikelihood > 0.25)) continue;
+    if (!a.resonanceVoiced) continue;
     cost.frames++;
     if (!a.frameValid) cost.invalid++;
     for (const gate of GATES) if (fires({ reasons: a.frameInvalidReasons }, gate)) {

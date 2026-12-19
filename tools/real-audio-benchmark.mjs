@@ -194,7 +194,7 @@ async function newAnalyzer() {
   return a;
 }
 
-const voiced = (a) => a.lastPitch > 0 && a.pitchConfidence > 0.4 && a.vowelLikelihood > 0.25;
+const voiced = (a) => a.resonanceVoiced;
 
 // --- one speaker ---------------------------------------------------------------------------
 export async function runSpeaker(speaker, { condition = 'default', adaptVowels = true, adaptFrom = null } = {}) {
