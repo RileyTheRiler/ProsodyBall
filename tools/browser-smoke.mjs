@@ -1512,15 +1512,18 @@ try {
     await page.waitForFunction(() => !window.voxGame.analyzer.audioCtx);
   }
 
-  // Reproduce the deployment policy on a fresh page and exercise file input
-  // all the way to automatic EOF. Use a generated file so no microphone is needed.
+  // Confirm the server applied the deployment policy, then exercise
+  // generated file input all the way to automatic EOF.
   const filePage = await browser.newPage();
   filePage.on('pageerror', error => console.error('FILE PAGE ERROR:', error.message));
   await filePage.goto(baseUrl, { waitUntil: 'domcontentloaded' });
   const policy = readFileSync(new URL('../_headers', import.meta.url), 'utf8')
-    .match(/Content-Security-Policy: (.*)/)[1];
+    .match(/Content-Security-Policy: (.*)/)[1].trim();
+  const delivered = await filePage.evaluate(async () =>
+    (await fetch(location.href, { method: 'HEAD' })).headers.get('Content-Security-Policy'));
+  if (delivered !== policy) throw new Error('Missing or stale file review policy');
   await filePage.click('body', { offset: { x: 1, y: 1 } });
-  await filePage.evaluate(policy => {
+  await filePage.evaluate(() => {
     const game = window.voxGame;
     game.analyzer.applyResonanceProfile({ span: { min: 0.42, max: 0.6 }, spanId: 'saved-range', ceilingHz: 5000 });
     const level = game.analyzer.sustainedThreshold;
@@ -1529,10 +1532,6 @@ try {
     numbers.dispatchEvent(new Event('change'));
     if (game.analyzer.resonanceSpanId !== 'saved-range' || game.analyzer.sustainedThreshold !== level ||
         document.getElementById('avgWindowSelect').value !== '5') throw new Error('Display preference altered analysis or lost sync');
-    const meta = document.createElement('meta');
-    meta.httpEquiv = 'Content-Security-Policy';
-    meta.content = policy;
-    document.head.appendChild(meta);
     const rate = 44100;
     const x = Int16Array.from({ length: rate * 2 }, (_, i) => 5000 * Math.sin(2 * Math.PI * 220 * i / rate));
     const file = new File([window.voxGame._encodeWAV([x], rate)], 'tone.wav', { type: 'audio/wav' });
@@ -1541,7 +1540,7 @@ try {
     const input = document.getElementById('audioUploadInput');
     input.files = files.files;
     input.dispatchEvent(new Event('change'));
-  }, policy);
+  });
   await filePage.waitForFunction(() => window.voxGame.isRunning && window.voxGame.session.pitchCount > 0,
     { timeout: 8000 });
   if (!await filePage.evaluate(() => {

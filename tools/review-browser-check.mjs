@@ -208,6 +208,9 @@ export async function checkRecordingReview(page, { offline = false } = {}) {
   if (!offline) await page.click('#reviewRetain');
   await page.evaluate(() => window.reviewFile());
   await ready();
+  if (!await page.$eval('#reviewReferenceNote', el => el.textContent.includes('same recorder'))) {
+    throw new Error('Missing advice about comparing separate audio files');
+  }
   await page.click('#reviewMatch');
   const difference = await page.$eval('#reviewDifference', el => el.textContent);
   if (!difference.includes('spacing 0 Hz')) throw new Error('Comparison failed: ' + difference);
@@ -270,6 +273,7 @@ export async function checkRecordingReview(page, { offline = false } = {}) {
       document.getElementById('reviewStart').valueAsNumber === .9 &&
       document.getElementById('reviewEnd').valueAsNumber === 2 &&
       document.getElementById('reviewOtherSection').hidden &&
+      !document.getElementById('reviewReferenceNote').textContent.includes('same recorder') &&
       document.activeElement.id === 'reviewStart' && !document.getElementById('reviewMark').hidden;
   })) throw new Error('The suggested section overlapped the reference or changed it without confirmation');
   await page.click('#reviewApply');

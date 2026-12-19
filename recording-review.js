@@ -621,6 +621,9 @@ export class RecordingReview {
     if (compare && !available) this.el('ReferenceNote').textContent += ' Only measurements were kept.';
     this.listeningState();
     const mismatch = ref?.phrase && current.phrase && ref.phrase !== current.phrase;
+    if (compare && ref.id !== current.id && !mismatch) {
+      this.el('ReferenceNote').textContent += ' Use the same recorder and file type when you can. Compression can change spacing readings.';
+    }
     this.el('MatchLabel').hidden = !compare || !!mismatch;
     const show = compare && (mismatch || this.el('Match').checked);
     this.el('HoldLabel').hidden = this.el('HoldHint').hidden = !show || !!mismatch;
