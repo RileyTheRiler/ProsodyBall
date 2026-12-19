@@ -1,27 +1,32 @@
-# Vox Ball 🎙
+# Vox Ball
 
-A gamified voice training game — train pitch, resonance, articulation, and prosody through real-time voice control of a bouncing ball. **Vox Ball** (aka the Prosody Bowl) teaches the 5 rules of expressive prosody:
+Vox Ball is a browser-based voice practice tool. Follow pitch and resonance
+while speaking, listen to recordings and compare matched takes. Choose changes
+that fit your own goals. Start with [Voice acoustics for practice and review](docs/VOICE_ACOUSTICS.md).
 
-1. **Bounciness** — Pitch variation controls bounce height
-2. **Tempo Variance** — Speech rate changes control ball speed
-3. **Vowel Elongation** — Sustained sounds create glowing trails
-4. **Articulation** — Crisp consonants create sparkle effects
-5. **Syllable Separation** — Distinct syllables trigger individual bounces
+## Quick start
 
-## How It Works
+- **Start live practice** uses the microphone. Do the room check in quiet.
+  Try changing pitch, holding a vowel, or making a crisp consonant.
+- **Record** and **Done** save a take in this tab. **Clips** lets you listen,
+  review, download or delete. Use **Practice** for a phrase prompt.
+- **Review a recording** opens a file directly, without a mic. The
+  [recording guide](docs/RECORDING_REVIEW.md) covers comparisons, gaps,
+  measurement limitations and the reproducible speech benchmark.
+- **Play a file with the ball** gives feedback as an audio file plays.
 
-- Voice analysis happens locally in your browser; microphone recordings are not uploaded for analysis
-- Recording clips stay in memory for the current tab: 10 minutes per clip, up to 20 clips or
-  256 MiB total. Download a clip before deleting it or closing/reloading the tab.
-- Optional phone relay sends audio peer-to-peer and uses PeerJS signaling; third-party fonts and scripts make normal asset requests
-- Uses Web Audio API for real-time voice analysis
-- Sample-clocked YIN pitch detection with a [pitch and voicing benchmark](docs/PITCH_ACCURACY_PHASE_2.md)
-- Spectral analysis for articulation detection
-- Energy envelope tracking for syllable and tempo analysis
+## Privacy and storage
 
-## Usage
+Voice analysis runs locally in the browser. Recordings are held in memory
+for the current tab, up to 10 minutes and 64 MiB each, with up to 20 clips
+or 256 MiB total. Download a clip before deleting it, reloading or closing.
+Settings and calibrations can persist on this device. Check them before
+using a shared device with another client.
 
-Click **Start Speaking** and allow microphone access. Then speak expressively — Vox Ball responds to your voice in real time!
+The main app includes its fonts locally. The optional phone microphone sends
+audio between devices and uses PeerJS signaling. The
+[pitch and voicing benchmark](docs/PITCH_ACCURACY_PHASE_2.md) describes the
+live pitch detector.
 
 ## Improvement backlog
 
@@ -31,7 +36,6 @@ See [`IMPROVEMENT_SUGGESTIONS.md`](./IMPROVEMENT_SUGGESTIONS.md) for a prioritiz
 
 - Pitch detection via YIN analysis on time-domain audio data
 - High-frequency bandpass filtering (3kHz+) for consonant/articulation detection
-- RMS energy tracking with history buffer for tempo variance analysis
 - Energy envelope zero-crossing detection for syllable segmentation
 - Sustained voicing duration tracking for vowel elongation measurement
 
@@ -83,25 +87,16 @@ substantially between gender groups, and ASHA is explicit that there is no singl
 definition of voice feminization. See
 [`docs/RESONANCE_REDESIGN.md`](./docs/RESONANCE_REDESIGN.md) for the evidence and the plan.
 
-**What the number on the ring is, as of Phase 4.** One measurement with two views. The ring, the
-meter, the bulb and the haptics show **`resonanceControl`** — where you are inside a *span*: the
-published adult range until you run the guided resonance setup, your own demonstrated range
-afterwards. Everything that compares across people, sessions or devices reads
-**`resonanceAbsolute`** instead, which is never personally normalised. You still see one ring;
-the split is behind it.
+**How to read the ring.** The ring, resonance marker and vibration rules use
+`resonanceControl`, the position inside a default reference range or a range
+measured in guided setup. The ring fades during a gap. Window averages can
+briefly retain earlier measurements. The recording comparison uses spacing
+in Hz across similar takes.
 
-Two consequences worth knowing:
-
-- **The ring can go quiet.** The old score was a running average that could never be absent, so
-  it always showed a number — including on frames where the microphone gave it nothing to work
-  with. The new one declines to read those frames: the ring relaxes to a neutral "listening" ring
-  and the readout blanks. On clean read speech that is about 11% of frames, and measured, they
-  arrive in stretches of a tenth of a second to half a second rather than as flicker.
-- **Existing resonance alerts are paused, not converted.** A "buzz below 30" you set before this
-  change was set against a different measurement, and there is no honest way to translate it. The
-  threshold you typed is kept exactly as it is, the alert stops firing, and the vibration settings
-  offer one button to confirm it once you have watched the live number on the new scale. Pitch,
-  energy and every other alert are untouched.
+**Alerts.** A change in the resonance measurement or calibration can pause
+an existing threshold. Confirm the threshold on the current scale before use.
+Pitch and resonance alerts require a current signal. Tempo alerts are inactive
+because the analyzer currently has no tempo-variation measurement.
 
 See [`docs/DSP_CONTRACT.md`](./docs/DSP_CONTRACT.md) for the measured per-estimator accuracy
 table and the cross-port golden-vector status.

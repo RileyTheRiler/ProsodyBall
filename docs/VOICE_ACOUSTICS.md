@@ -74,6 +74,9 @@ or default span and clips it to 0–100%. Changing the span can change the
 percentage for identical audio. Compare spacing in Hz across matched takes.
 Zero is a valid meter position. Missing readings remain separate.
 
+See [Recording review](RECORDING_REVIEW.md) for file limits, the comparison workflow
+and the speech recording benchmark.
+
 ## Reproduce a live check
 
 Run from the repository root after installing dependencies.
