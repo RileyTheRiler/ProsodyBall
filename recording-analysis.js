@@ -226,6 +226,10 @@ function fitCeilings(models, pitch, magnitudes, noise, totalPower, reducedOrder,
     // two of the wider bandwidths, or both reasonably selective (Q ≥ 3).
     if (!accepted[3] && f2 - f1 < 2 * Math.max(b1, b2)
         && (3 * b1 > f1 || 3 * b2 > f2)) continue;
+    // Two nearby poles can model the two shoulders of a single broad
+    // resonance. A remote third pole alone cannot disambiguate that split.
+    if (!noise && !accepted[3] && f2 - f1 < 2 * Math.max(b1,b2)
+        && f3 - f2 > 3 * (f2 - f1)) continue;
     const fit = fitFormantScale(accepted);
     if (!(fit.fitQuality > 0)) continue;
     // Without a room sample or F4, a weighted retry that depends on
