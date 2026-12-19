@@ -6,7 +6,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { analyzeRecording, REVIEW_SAMPLE_RATE as RATE } from '../recording-analysis.js';
-import { fitFormantScale } from '../dsp-utils.js';
+import { fitFormantScale, resonanceAbsoluteV2 } from '../dsp-utils.js';
+import { resonanceControl } from '../resonance-metric.js';
 import { measuredPitch, measuredResonance } from '../live-feedback.js';
 import { readPcm16, resample } from './real-audio-benchmark.mjs';
 import { addNoise, analyzerFor } from './frame-validity.mjs';
@@ -16,17 +17,29 @@ const { values } = parseArgs({ options: {
   split: { type: 'string', default: 'dev' },
   snr: { type: 'string', default: 'clean' },
   color: { type: 'string', default: 'white' },
+  gap: { type: 'string', default: '0.2' },
+  rotation: { type: 'string', default: '0' },
   json: { type: 'boolean', default: false },
   live: { type: 'boolean', default: false },
 } });
 const { root, split, color, json, live } = values;
 const snr = values.snr === 'clean' ? Infinity : Number(values.snr);
+const gapSec = Number(values.gap);
+const rotation = Number(values.rotation);
+if (!(gapSec >= 0 && gapSec <= 2)) throw new Error('Use --gap=seconds between 0 and 2');
+if (!Number.isInteger(rotation) || rotation < 0 || rotation >= 12) throw new Error('Use --rotation=0 through 11');
+if ((gapSec !== 0.2 || rotation) && split !== 'dev') throw new Error('Order and pause experiments use the development speakers');
 if (!['dev', 'holdout', 'all'].includes(split)) throw new Error('Use --split=dev, holdout or all');
 if (values.snr !== 'clean' && !Number.isFinite(snr)) throw new Error('Use --snr=clean or a number in dB');
 if (!['white', 'pink'].includes(color)) throw new Error('Use --color=white or pink');
 const corpus = JSON.parse(readFileSync(new URL('../fixtures/hillenbrand-1995.json', import.meta.url)));
 const labels = JSON.parse(readFileSync(join(root, 'timing.json')));
 const tokens = [], summaries = [];
+// Keep the historical non-rhotic score intact. This separate diagnostic
+// compares the meter against the same formula applied to labeled peaks.
+// Neither value establishes the speaker's anatomy or perceived resonance.
+const rhotic = { tokens: 0, eligible: 0, emitted: 0, outside: 0 };
+const control = hz => resonanceControl(resonanceAbsoluteV2(hz));
 const groupOf = id => Number(id.slice(1)) % 4 === 1 ? 'dev' : 'holdout';
 
 function quantile(values, q = 0.5) {
@@ -84,9 +97,15 @@ for (const speaker of corpus.speakers) {
   const { id } = speaker;
   if (split !== 'all' && groupOf(id) !== split) continue;
   if (labels[id]?.length !== 12) throw new Error('Incomplete preparation for ' + id);
-  const gap = Math.round(RATE * 0.2);
+  const gap = Math.round(RATE * gapSec);
   let length = gap;
-  const words = labels[id].map(({ file, timing }) => {
+  const ordered = labels[id].slice();
+  if (rotation) {
+    const offset = (rotation + Number(id.slice(1)) + id.charCodeAt(0)) % ordered.length;
+    ordered.reverse();
+    ordered.push(...ordered.splice(0, offset));
+  }
+  const words = ordered.map(({ file, timing }) => {
     if (!/^[mwgb]\d{2}[a-z]{2}$/.test(file) || !file.startsWith(id)) throw new Error('Invalid token name');
     const { sampleRate, data } = readPcm16(readFileSync(join(root, file + '.wav')));
     if (sampleRate !== RATE) throw new Error('Stage the audio at ' + RATE + ' Hz');
@@ -112,7 +131,19 @@ for (const speaker of corpus.speakers) {
     };
     const pitch = atCenter(result.pitchTrack, result.pitchStartSec);
     const spacing = atCenter(result.spacingTrack);
-    const complete = vowel !== 'ɝ' && [f1, f2, f3, f4].every(hz => hz > 0);
+    const labeled = [f1, f2, f3, f4].every(hz => hz > 0);
+    if (vowel === 'ɝ') {
+      rhotic.tokens++;
+      if (labeled) {
+        rhotic.eligible++;
+        if (spacing > 0) {
+          rhotic.emitted++;
+          const referenceHz = fitFormantScale([f1, f2, f3, f4]).deltaF;
+          if (Math.abs(control(spacing) - control(referenceHz)) > 0.10) rhotic.outside++;
+        }
+      }
+    }
+    const complete = vowel !== 'ɝ' && labeled;
     const target = complete ? fitFormantScale([f1, f2, f3, f4]).deltaF : null;
     if (complete) reference.push(target);
     const first = Math.ceil((offset / RATE + timing[0] / 1000 - result.startSec) / result.stepSec);
@@ -139,6 +170,7 @@ function tokenStats(group) {
 }
 const summary = {
   mode: live ? 'live' : 'recording',
+  gapSec, rotation, rhotic,
   split, condition: Number.isFinite(snr) ? values.snr + ' dB ' + color : 'clean',
   speakers: summaries.length, ...tokenStats(tokens),
   takes: stats(summaries.map(s => s.spacing)),
@@ -159,10 +191,13 @@ else {
     '90th percentile ' + pct(s.p90ErrorPct),
   ].join(' · ');
   console.log(summary.mode, split, summary.speakers, 'speakers ·', summary.condition);
+  if (rotation || gapSec !== 0.2) console.log('Development variant, gap', gapSec, 's, rotation', rotation);
   console.log('Pitch at center       ', line(summary.pitch));
   console.log('Spacing at center     ', line(summary.spacing));
   console.log('Spacing across vowel  ', line(summary.during));
   console.log('Spacing per recording ', line(summary.takes));
+  console.log('R-colored vowel centers', rhotic.emitted + '/' + rhotic.eligible, 'emitted,',
+    rhotic.outside, 'outside ±0.10 of labeled control,', rhotic.tokens - rhotic.eligible, 'incomplete labels');
   console.log('Median supported share of voiced time', pct(summary.medianTimeCoveragePct));
   for (const [range, data] of Object.entries(summary.byF0)) {
     console.log('Spacing at F0', range + ' Hz', line(data.spacing));

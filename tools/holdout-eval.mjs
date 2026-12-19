@@ -24,6 +24,10 @@ console.log(summary.mode, 'clean replay vs', data.priorCommit);
 for (const [name, stats] of [['pitch',summary.pitch], ['spacing',summary.spacing], ['vowel median',summary.during]]) {
   console.log(name, stats.emitted + '/' + stats.targets, 'emitted,', stats.within5, 'within 5%');
 }
+const { rhotic } = summary;
+console.log('Whole takes', summary.takes.within5 + '/' + summary.takes.targets, 'within 5%');
+console.log('R-colored vowel centers', rhotic.emitted + '/' + rhotic.eligible, 'emitted,',
+  rhotic.outside, 'outside ±0.10 of labeled control,', rhotic.tokens - rhotic.eligible, 'incomplete labels');
 const counts = { pitchWithin5: summary.pitch.within5, spacingEmitted: summary.spacing.emitted,
   spacingWithin5: summary.spacing.within5 };
 for (const [key, minimum] of Object.entries(prior)) {

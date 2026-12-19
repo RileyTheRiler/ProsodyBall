@@ -1,5 +1,6 @@
-// Compare a fixed filter at different fundamental frequencies. Do not
-// substitute an unvoiced gap or an eased display value for a reading.
+// Compare a fixed filter at different fundamental frequencies. Check every
+// supported frame after warm-up, as well as each hold's median. Keep gaps
+// in the coverage denominator. This measures drift, not clinical validity.
 import { analyzerFor } from './frame-validity.mjs';
 import { synthVowel } from './synth-vowel.mjs';
 import { measuredResonance } from '../live-feedback.js';
@@ -28,9 +29,11 @@ async function hold(formants, f0) {
     if (reading != null) readings.push(reading);
   }
   a.stop();
-  return { f0, frames, emitted: readings.length, median: quantile(readings, 0.5) };
+  return { f0, frames, readings, median: quantile(readings, 0.5) };
 }
 
+const check = process.argv.includes('--check');
+const total = { holds: 0, measured: 0, frames: 0, emitted: 0, outside: 0, unscored: 0 };
 const vowels = { 'ʌ': [640,1190,2390], i: [270,2290,3010], u: [300,870,2240], 'ɑ': [730,1090,2440] };
 for (const k of [1,1.17]) {
   for (const [id, peaks] of Object.entries(vowels)) {
@@ -40,12 +43,28 @@ for (const k of [1,1.17]) {
     for (let f0 = 90; f0 <= 400; f0 += 10) holds.push(await hold(formants, f0));
     const ref = holds.find(r => r.f0 === 130).median;
     const measured = holds.filter(r => r.median != null);
-    const failures = ref == null ? null : measured.filter(r => Math.abs(r.median - ref) > 0.10);
-    const range = key => holds.reduce((s,r) => s + r[key],0);
-    console.log(id, k, 'holds', measured.length + '/' + holds.length, 'frames', range('emitted') + '/' + range('frames'),
-      'target', truth.toFixed(3), '130 Hz', ref?.toFixed(3) ?? 'absent', 'outside ±0.10',
-      failures?.map(r => r.f0 + '→' + r.median.toFixed(2)).join(' ') ?? 'unscored');
+    const readings = holds.flatMap(r => r.readings);
+    const frames = holds.reduce((sum, r) => sum + r.frames, 0);
+    const drift = ref == null ? [] : readings.map(x => Math.abs(x - ref));
+    const outside = drift.filter(x => x > 0.10).length;
+    const badHolds = measured.filter(r => ref != null && Math.abs(r.median - ref) > 0.10);
+    total.holds += holds.length;
+    total.measured += measured.length;
+    total.frames += frames;
+    total.emitted += readings.length;
+    total.outside += outside;
+    if (ref == null) total.unscored += holds.length;
+    console.log(id, k, 'holds', measured.length + '/' + holds.length, 'frames', readings.length + '/' + frames,
+      'target', truth.toFixed(3), '130 Hz', ref?.toFixed(3) ?? 'absent',
+      'max drift', drift.length ? Math.max(...drift).toFixed(3) : 'unscored',
+      'outside ±0.10', ref == null ? 'unscored' : outside + ' frames, ' + badHolds.length + ' medians');
+    if (badHolds.length) console.log('Affected medians', badHolds.map(r => r.f0 + '→' + r.median.toFixed(2)).join(' '));
   }
+}
+console.log('Total', total.measured + '/' + total.holds, 'holds,', total.emitted + '/' + total.frames,
+  'frames,', total.outside, 'outside ±0.10,', total.unscored, 'holds without a 130 Hz reference');
+if (check && (total.unscored || total.outside || total.measured !== total.holds || total.emitted !== total.frames)) {
+  process.exitCode = 1;
 }
 console.log('Timed capture steps after warm-up', ms.length, 'median', quantile(ms,0.5).toFixed(2),
   'ms, p95', quantile(ms,0.95).toFixed(2), 'ms');
