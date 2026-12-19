@@ -252,7 +252,7 @@ async function checkMeterLayout(page, width, height) {
     if (!experimental.checked && !tone.hidden) errors.push('experimental tone visible by default');
     const restore = !experimental.checked;
     if (restore) experimental.click();
-    const more = panel.querySelector('details');
+    const more = panel.querySelector('.meter-options-more');
     more.open = true;
     if (panel.scrollWidth > panel.clientWidth + 1 || panel.clientHeight < 90) errors.push('chart area');
     for (const el of panel.querySelectorAll('select,summary,.metric-card')) {
