@@ -22,12 +22,27 @@ export async function drawPairingCode(canvas, url) {
 
 export class PhonePairing {
   constructor() {
+    this.confirm = document.getElementById('phoneConfirm');
     this.panel = document.getElementById('phonePairing');
     this.title = document.getElementById('inputTitle');
     this.status = document.getElementById('inputStatus');
     this.code = document.getElementById('pairingCode');
     this.address = document.getElementById('pairingAddress');
     this.qr = document.getElementById('pairingQr');
+  }
+
+  ask(label, title, text, accept) {
+    this.clear();
+    this.title.textContent = title;
+    this.status.textContent = text;
+    this.confirm.textContent = label;
+    this.confirm.hidden = false;
+    this.confirm.onclick = () => {
+      this.clear();
+      this.status.textContent = 'Connecting to phone audio…';
+      document.getElementById('cancelInput').focus();
+      accept();
+    };
   }
 
   async show(room, prefs) {
@@ -55,6 +70,8 @@ export class PhonePairing {
   }
 
   clear() {
+    this.confirm.hidden = true;
+    this.confirm.onclick = null;
     this.link = null;
     this.panel.hidden = this.qr.hidden = true;
     this.qr.width = this.qr.height = 1;

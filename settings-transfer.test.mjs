@@ -84,3 +84,17 @@ test('an open-ended practice preference survives export and import', () => {
   importPortableSettings(target, exportPortableSettings(source));
   assert.equal(target.getItem('vox:goalMode'), 'explore');
 });
+
+test('device IDs and obsolete cues stay local and oversized maps fail atomically', () => {
+  const storage = new MemoryStorage({
+    'vox:micDeviceId': 'private-device', 'vox:genderCue:example': 'true',
+    'vox:bulb:hueLightId': '1/other', 'vox:bulb:bleServiceUuid': 'invalid',
+    'vox:bulb:bleWriteUuid': 'FEED',
+  });
+  const bundle = exportPortableSettings(storage);
+  assert.deepEqual(bundle.settings, { 'vox:bulb:bleWriteUuid': 'feed' });
+  bundle.settings['vox:bulb:hueLightId'] = '125';
+  assert.equal(importPortableSettings(storage, bundle), 2);
+  for (let i = 0; i < 60; i++) bundle.settings['vox:genderCue:' + i] = 'true';
+  assert.throws(() => importPortableSettings(storage, bundle), /Too many/);
+});

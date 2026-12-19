@@ -346,3 +346,21 @@ test('set() ignores non-finite numbers instead of persisting NaN', () => {
   ctrl.set('throttleMs', 'not-a-number');
   assert.equal(ctrl.config.throttleMs, 150, 'bad numeric input leaves the prior value intact');
 });
+
+test('Hue validates addresses and device paths before dispatch', async () => {
+  const { HueTransport } = await import('./bulb-controller.js');
+  const config = { hueBridge: '192.168.1.4', hueUser: 'a/b', hueLightId: '13' };
+  const t = new HueTransport({ getConfig: () => config });
+  assert.equal(t._url(), 'http://192.168.1.4/api/a%2Fb/lights/13/state');
+  config.hueLightId = '5/path';
+  assert.throws(() => t._url());
+});
+
+test('BLE uses advertised capabilities even if browser exposes both write methods', async () => {
+  const { writeCharacteristic } = await import('./ble-write.js');
+  const ch = { properties: { write: true, writeWithoutResponse: false },
+    writeValueWithoutResponse: () => 'fast', writeValueWithResponse: () => 'ack' };
+  assert.equal(writeCharacteristic(ch, []), 'ack');
+  ch.properties.writeWithoutResponse = true;
+  assert.equal(writeCharacteristic(ch, []), 'fast');
+});

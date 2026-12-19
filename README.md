@@ -51,11 +51,12 @@ The main app includes its fonts locally. The
 Open the HTTPS app on a computer, select **Settings → Microphone → Phone
 microphone**, then start live practice. Scan the QR code or use the displayed
 address and code within two minutes. Confirm the code on the phone before
-turning on the mic. Keep the phone page open. **Stop microphone** ends the
+turning on the mic and accept the incoming connection on your computer.
+Hiding the phone page turns off its mic. **Stop microphone** ends the
 connection. Start again on the computer for a new code and room check.
 
 The QR code is generated locally. This feature needs internet access and
-loads the pinned PeerJS client from unpkg. [PeerJS](https://peerjs.com/client/getting-started)
+uses a locally bundled PeerJS client, 0.peerjs.com and Google STUN. [PeerJS](https://peerjs.com/client/getting-started)
 sets up the one-way WebRTC call. Audio travels between devices and may pass
 through a relay. Keep pairing codes private. Network encoding and microphone
 processing can affect acoustic readings. For close comparisons, use one

@@ -430,13 +430,20 @@ async function checkInputCancellation(browser) {
     await p.waitForFunction(() => window.voxGame.isRunning, { timeout: 4000 });
     await p.click('#voiceRecBtn');
     await p.waitForFunction(() => window.voxGame.isRecording, { timeout: 4000 });
-    const released = await p.evaluate(() => {
+    const released = await p.evaluate(async () => {
       const game = window.voxGame;
       const track = game.analyzer.stream.getAudioTracks()[0];
       const ctx = game.analyzer.audioCtx;
       window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
-      return !game.isRunning && !game.isRecording && !game.analyzer.audioCtx &&
-        track.readyState === 'ended' && ctx.state === 'closed';
+      // Track release must be synchronous. The browser finishes AudioContext.close() asynchronously.
+      const snapshot = { running: game.isRunning, recording: game.isRecording,
+        attached: !!game.analyzer.audioCtx, track: track.readyState };
+      const start = performance.now();
+      while (ctx.state !== 'closed' && performance.now() - start < 2000)
+        await new Promise(resolve => setTimeout(resolve, 20));
+      if (snapshot.running || snapshot.recording || snapshot.attached || snapshot.track !== 'ended' || ctx.state !== 'closed')
+        throw new Error('Page exit left active input ' + JSON.stringify({ ...snapshot, context: ctx.state }));
+      return true;
     });
     await p.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
     if (!released || errors.length || !await p.evaluate(() =>
@@ -964,6 +971,8 @@ try {
     ? { browser: 'firefox', headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox'] }
     : { headless: 'new', args: ['--no-sandbox', '--disable-setuid-sandbox'] };
 
+  const localExecutable = process.env['PUPPETEER_' + browserName.toUpperCase() + '_EXECUTABLE_PATH'];
+  if (localExecutable) launchArgs.executablePath = localExecutable;
   browser = await puppeteer.launch(launchArgs);
   await checkInputCancellation(browser);
   await checkPhone(browser, baseUrl);
@@ -1275,7 +1284,7 @@ try {
       const registration = await navigator.serviceWorker.ready;
       return { shortName: manifest.short_name, scope: registration.scope };
     });
-    if (pwaState.shortName !== 'ProsodyBall' || !pwaState.scope) {
+    if (pwaState.shortName !== 'Vox Ball' || !pwaState.scope) {
       throw new Error(`PWA registration failed: ${JSON.stringify(pwaState)}`);
     }
 

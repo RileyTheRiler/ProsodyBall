@@ -1,3 +1,4 @@
+import { writeCharacteristic } from './ble-write.js';
 // BLE companion for the ProsodyBall Necklace (hardware/prosody_necklace).
 //
 // The necklace is a standalone haptic trainer: it decides on its own, on-device, when to
@@ -121,10 +122,7 @@ export class NecklaceController {
     const lo = clamp(Math.round(targetLoHz), 0, 65535);
     const hi = clamp(Math.round(targetHiHz), 0, 65535);
     const pkt = Uint8Array.of(src, thr, lo & 0xff, (lo >> 8) & 0xff, hi & 0xff, (hi >> 8) & 0xff);
-    const write = (data) => (this.calibCh.writeValueWithoutResponse
-      ? this.calibCh.writeValueWithoutResponse(data)
-      : this.calibCh.writeValue(data));
-    await write(pkt);
+    await writeCharacteristic(this.calibCh, pkt, true);
   }
 
   // Manual connection test (mirrors Esp32BleTransport.test()) — connects if needed and

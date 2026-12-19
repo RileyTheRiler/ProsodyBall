@@ -1,3 +1,4 @@
+import { writeCharacteristic } from './ble-write.js';
 // Smart Bulb sync for ProsodyBall.
 //
 // Mirrors the on-screen ball's color onto a real (or simulated) smart lightbulb.
@@ -122,7 +123,11 @@ export class HueTransport {
   _url() {
     const c = this.getConfig();
     if (!c.hueBridge || !c.hueUser) throw new Error('Bridge IP and user required');
-    return `http://${c.hueBridge}/api/${c.hueUser}/lights/${c.hueLightId || '1'}/state`;
+    const light = String(c.hueLightId || '1');
+    if (!/^\d{1,4}$/.test(light) || !/^[a-z0-9.-]+(?::\d{1,5})?$/i.test(c.hueBridge)
+        || /^\.\.?$/.test(c.hueUser)) throw new Error('Check Hue bridge and light settings.');
+    return 'http://' + c.hueBridge + '/api/' + encodeURIComponent(c.hueUser)
+      + '/lights/' + encodeURIComponent(light) + '/state';
   }
   async send({ on, h, s, l }) {
     const { hue, sat, bri } = hslToHueApi(h, s, l);
@@ -231,9 +236,7 @@ export class WebBluetoothTransport {
       if (this.device && this.device.gatt) await this._openGatt(); // reconnect after a drop
       else throw new Error('Not connected — click Connect first.');
     }
-    const write = (ch, data) => (ch.writeValueWithoutResponse
-      ? ch.writeValueWithoutResponse(data)
-      : ch.writeValue(data));
+    const write = writeCharacteristic;
     if (!on) { await write(this.chars.onoff, Uint8Array.of(0)); return; }
     const { x, y, bri } = hslToXy(h, s, l);
     await write(this.chars.onoff, Uint8Array.of(1));
@@ -300,7 +303,8 @@ export class GenericBleTransport {
     const svc = (cfg.bleServiceUuid || '').trim().toLowerCase();
     const wr = (cfg.bleWriteUuid || '').trim().toLowerCase();
     if (!svc || !wr) return null;
-    return { name: 'custom', service: svc, writeChar: wr, encodeColor: trionesColor,
+    const asUuid = v => /^(?:0x)?[0-9a-f]{4}$/.test(v) ? parseInt(v, 16) : v;
+    return { name: 'custom', service: asUuid(svc), writeChar: asUuid(wr), encodeColor: trionesColor,
       powerOn: TRIONES_POWER_ON, powerOff: TRIONES_POWER_OFF };
   }
 
@@ -373,9 +377,7 @@ export class GenericBleTransport {
       if (this.device && this.device.gatt) await this._openGatt(); // reconnect after a drop
       else throw new Error('Not connected — click Connect first.');
     }
-    const write = (data) => (this.writeCh.writeValueWithoutResponse
-      ? this.writeCh.writeValueWithoutResponse(data)
-      : this.writeCh.writeValue(data));
+    const write = data => writeCharacteristic(this.writeCh, data);
     if (!on) {
       this._poweredOn = false;
       if (this.profile.powerOff) { await write(this.profile.powerOff); return; }
@@ -461,9 +463,7 @@ export class Esp32BleTransport {
       if (this.device && this.device.gatt) await this._openGatt(); // reconnect after a drop
       else throw new Error('Not connected — click Connect first.');
     }
-    const write = (data) => (this.colorCh.writeValueWithoutResponse
-      ? this.colorCh.writeValueWithoutResponse(data)
-      : this.colorCh.writeValue(data));
+    const write = data => writeCharacteristic(this.colorCh, data);
     if (!on) { await write(Uint8Array.of(0, 0, 0, 0, 0)); return; }
     const { r, g, b } = hslToRgb(h, s, l);
     const resByte = Math.round(Math.max(0, Math.min(1, res)) * 255);

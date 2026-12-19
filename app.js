@@ -5437,7 +5437,7 @@ export class VoxBallGame {
       inputStatus.textContent = selectedAudioFile ? 'Opening the audio file…' :
         phone ? 'Connecting to phone audio…' : 'Allow microphone access in your browser to start live practice.';
       const pending = setTimeout(() => {
-        if (opening === request && !this.calibrationWizard.isWizardLoopActive) inputDialog.showModal();
+        if (opening === request && !inputDialog.open && !this.calibrationWizard.isWizardLoopActive) inputDialog.showModal();
       }, 400);
       try {
       // A new session owns a fresh analyzer graph. Finish any prior take and release
@@ -5472,9 +5472,21 @@ export class VoxBallGame {
       let result;
       if (phone) {
         try {
+          let proceed;
+          const consent = new Promise(resolve => { proceed = () => resolve(); });
+          pairing.ask('Get pairing code', 'Use your phone as a mic',
+            'Pairing uses 0.peerjs.com and Google STUN. Audio may pass through a PeerJS relay. Only continue if you want to connect over the network.',
+            proceed);
+          inputDialog.showModal();
+          signal.addEventListener('abort', proceed, { once: true });
+          await consent;
+          signal.removeEventListener('abort', proceed);
+          if (signal.aborted) return;
           const { stream, cleanup } = await receivePhone({
             signal,
             ready: code => pairing.show(code, this.micInputPreferences),
+            approve: accept => pairing.ask('Accept phone mic', 'Accept this connection?',
+              'Only accept if you just turned on your phone mic with this code. Otherwise choose Cancel.', accept),
             lost: () => {
               if (signal.aborted || this._stopping || away) return;
               if (opening === request) abortOpening();

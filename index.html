@@ -1340,7 +1340,7 @@
               <option value="phone-mic">Phone microphone</option>
             </select>
             <div id="phoneMicPanel" style="display:none" aria-live="polite">
-              <p>Start live practice to get a pairing code. Your phone sends mic audio to this browser over a network connection. Pairing uses PeerJS. Keep the code private and check the room each time.</p>
+              <p>Start live practice to get a pairing code. Your phone sends mic audio to this browser over a network connection. Pairing uses 0.peerjs.com and Google STUN. Audio may pass through a PeerJS relay. Keep the code private and check the room each time.</p>
             </div>
             <div class="settings-block">
               <h4>Microphone processing</h4>
@@ -1928,6 +1928,7 @@
       </div>
     </section>
     <div class="guest-actions">
+      <button type="button" id="phoneConfirm" hidden></button>
       <button type="button" id="cancelInput" autofocus>Cancel</button>
     </div>
   </dialog>

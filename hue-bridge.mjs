@@ -23,6 +23,7 @@
 //   HUE_GROUP=0                    # which Hue group to drive (0 = all lights, default)
 //   PORT=4793                      # local server port
 
+import os from 'node:os';
 import http from 'node:http';
 import https from 'node:https';
 import fs from 'node:fs';
@@ -33,13 +34,14 @@ import { hslToHueApi } from './bulb-controller.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 4793;
 const GROUP = process.env.HUE_GROUP ?? '0';
-const CREDS_FILE = path.join(__dirname, '.hue-credentials.json');
+const CREDS_FILE = path.join(os.homedir(), '.voxball-hue-credentials.json');
+const LEGACY_FILE = path.join(__dirname, '.hue-credentials.json');
 const DEVICE_TYPE = 'prosodyball#helper';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const MIME = {
-  '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript',
+  '.webmanifest': 'application/manifest+json', '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript',
   '.css': 'text/css', '.json': 'application/json', '.png': 'image/png',
   '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.ico': 'image/x-icon',
   '.woff': 'font/woff', '.woff2': 'font/woff2', '.wav': 'audio/wav', '.mp3': 'audio/mpeg',
@@ -102,14 +104,24 @@ function loadCreds() {
   try { return JSON.parse(fs.readFileSync(CREDS_FILE, 'utf8')); } catch { return null; }
 }
 function saveCreds(creds) {
-  fs.writeFileSync(CREDS_FILE, JSON.stringify(creds, null, 2));
+  const temporary = CREDS_FILE + '.' + process.pid;
+  fs.writeFileSync(temporary, JSON.stringify(creds), { flag: 'wx', mode: 0o600 });
+  fs.renameSync(temporary, CREDS_FILE);
 }
 
 async function ensureConnection() {
+  // Preserve earlier pairings without leaving a secret in the project folder.
+  if (fs.existsSync(LEGACY_FILE)) {
+    if (fs.existsSync(CREDS_FILE) || !fs.lstatSync(LEGACY_FILE).isFile()) {
+      throw new Error('Move the old .hue-credentials.json out of the app folder before starting.');
+    }
+    fs.chmodSync(LEGACY_FILE, 0o600);
+    fs.renameSync(LEGACY_FILE, CREDS_FILE);
+  }
   let creds = loadCreds();
   if (creds?.ip && creds?.username) {
     // Verify the stored credentials still work.
-    const lights = await bridgeRequest(creds.ip, 'GET', `/api/${creds.username}/lights`).catch(() => null);
+    const lights = await bridgeRequest(creds.ip, 'GET', `/api/${encodeURIComponent(creds.username)}/lights`).catch(() => null);
     if (lights && !lights.error && !Array.isArray(lights)) return { ...creds, lights };
     console.log('Stored Hue credentials no longer valid — re-pairing.');
   }
@@ -121,8 +133,8 @@ async function ensureConnection() {
   const username = await pairWithBridge(ip);
   creds = { ip, username };
   saveCreds(creds);
-  console.log('\n✅  Paired! Credentials saved to .hue-credentials.json');
-  const lights = await bridgeRequest(ip, 'GET', `/api/${username}/lights`).catch(() => ({}));
+  console.log('\n✅  Paired! Credentials saved in your home directory');
+  const lights = await bridgeRequest(ip, 'GET', `/api/${encodeURIComponent(username)}/lights`).catch(() => ({}));
   return { ...creds, lights };
 }
 
@@ -130,67 +142,107 @@ async function ensureConnection() {
 async function setColor(creds, { on = true, h = 0, s = 0, l = 50 }) {
   const { hue, sat, bri } = hslToHueApi(h, s, l);
   const action = on ? { on: true, hue, sat, bri, transitiontime: 1 } : { on: false };
-  return bridgeRequest(creds.ip, 'PUT', `/api/${creds.username}/groups/${GROUP}/action`, action);
+  return bridgeRequest(creds.ip, 'PUT', `/api/${encodeURIComponent(creds.username)}/groups/${encodeURIComponent(GROUP)}/action`, action);
 }
 
-function readJsonBody(req) {
-  return new Promise((resolve) => {
-    let buf = '';
-    req.on('data', (c) => { buf += c; });
-    req.on('end', () => { try { resolve(JSON.parse(buf || '{}')); } catch { resolve({}); } });
+async function readJsonBody(req) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    size += chunk.length;
+    if (size > 16384) {
+      req.resume();
+      throw new RangeError('Body too large');
+    }
+    chunks.push(chunk);
+  }
+  const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  if (!body || typeof body.on !== 'boolean' ||
+      (body.on && ![body.h, body.s, body.l].every(Number.isFinite))) throw new TypeError('Invalid color');
+  return body;
+}
+
+function serveStatic(route, res) {
+  let name;
+  try { name = route === '/' ? 'index.html' : decodeURIComponent(route.slice(1)); }
+  catch { res.writeHead(400).end(); return; }
+  // Serve only web assets. Never expose the checkout, caches, settings, or uploads.
+  if (!/^((index|phone)\.html|manifest\.webmanifest|dsp-constants\.generated\.js|[a-z0-9-]+\.(js|css)|vendor\/(peerjs\.min|qrcode-generator)\.js|icons\/[\w-]+\.(png|svg)|fonts\/[\w-]+\.woff2)$/.test(name)) {
+    res.writeHead(403).end();
+    return;
+  }
+  const file = path.join(__dirname, name);
+  fs.realpath(file, (err, actual) => {
+    if (err || actual !== file || path.relative(__dirname, actual) !== path.normalize(name)) {
+      res.writeHead(404).end();
+      return;
+    }
+    fs.readFile(actual, (error, data) => {
+      if (error) { res.writeHead(404).end(); return; }
+      res.writeHead(200, { 'Content-Type': MIME[path.extname(actual)] });
+      res.end(data);
+    });
   });
 }
 
-function serveStatic(req, res) {
-  const urlPath = decodeURIComponent(req.url.split('?')[0]);
-  let rel = urlPath === '/' ? '/index.html' : urlPath;
-  const filePath = path.normalize(path.join(__dirname, rel));
-  if (!filePath.startsWith(__dirname)) { res.writeHead(403); res.end(); return; }
-  fs.readFile(filePath, (err, data) => {
-    if (err) { res.writeHead(404); res.end('Not found'); return; }
-    res.writeHead(200, { 'Content-Type': MIME[path.extname(filePath)] || 'application/octet-stream' });
-    res.end(data);
+export function createHueServer(creds, send = setColor) {
+  const server = http.createServer(async (req, res) => {
+    const port = server.address().port;
+    const hosts = ['localhost:' + port, '127.0.0.1:' + port];
+    const origin = req.headers.origin;
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "script-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'");
+    if (!hosts.includes(req.headers.host) || (origin !== undefined && !hosts.some(host => origin === 'http://' + host))) {
+      res.writeHead(403).end();
+      return;
+    }
+    const route = req.url.split('?')[0];
+    if (route !== '/hue/light' && route !== '/hue/status') {
+      if (req.method !== 'GET' && req.method !== 'HEAD') res.writeHead(405).end();
+      else serveStatic(route, res);
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    if (origin) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+    }
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, { 'Access-Control-Allow-Methods': 'GET, POST', 'Access-Control-Allow-Headers': 'Content-Type' }).end();
+      return;
+    }
+    res.setHeader('Content-Type', 'application/json');
+    if (route === '/hue/status' && req.method === 'GET') {
+      res.end('{"ok":true}');
+      return;
+    }
+    if (route !== '/hue/light' || req.method !== 'POST') { res.writeHead(405).end(); return; }
+    if (!origin || !/^application\/json(?:;|$)/i.test(req.headers['content-type'] || '')) {
+      res.writeHead(origin ? 415 : 403).end();
+      return;
+    }
+    let body;
+    try { body = await readJsonBody(req); }
+    catch (error) {
+      res.writeHead(error instanceof RangeError ? 413 : 400, { Connection: 'close' }).end('{"ok":false}');
+      return;
+    }
+    try {
+      const result = await send(creds, body);
+      if (!Array.isArray(result) || !result.length || result.some(r => !r?.success)) throw new Error();
+      res.end('{"ok":true}');
+    } catch {
+      res.writeHead(502).end('{"ok":false}');
+    }
   });
+  server.requestTimeout = 15000;
+  return server;
 }
 
 async function main() {
   const creds = await ensureConnection();
-  const lightNames = creds.lights && typeof creds.lights === 'object'
-    ? Object.values(creds.lights).map((x) => x?.name).filter(Boolean)
-    : [];
-  if (lightNames.length) console.log(`Lights on this bridge: ${lightNames.join(', ')}`);
-
-  const server = http.createServer(async (req, res) => {
-    // Permissive CORS so the hosted HTTPS site can also reach this local helper
-    // (browsers exempt http://localhost from mixed-content blocking).
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-    if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
-
-    const route = req.url.split('?')[0];
-    if (req.method === 'POST' && route === '/hue/light') {
-      const body = await readJsonBody(req);
-      try {
-        const result = await setColor(creds, body);
-        const errored = Array.isArray(result) && result.some((r) => r.error);
-        res.writeHead(errored ? 502 : 200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: !errored, result }));
-      } catch (err) {
-        res.writeHead(502, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: false, error: String(err && err.message || err) }));
-      }
-      return;
-    }
-    if (req.method === 'GET' && route === '/hue/status') {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: true, ip: creds.ip, lights: lightNames }));
-      return;
-    }
-    serveStatic(req, res);
-  });
-
-  server.listen(PORT, () => {
+  const server = createHueServer(creds);
+  server.listen(PORT, '127.0.0.1', () => {
     const endpoint = `http://localhost:${PORT}/hue/light`;
     console.log(`\n🎈  ProsodyBall + Hue helper running.`);
     console.log(`    Open:            http://localhost:${PORT}`);
@@ -200,7 +252,7 @@ async function main() {
   });
 }
 
-main().catch((err) => {
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main().catch((err) => {
   console.error('\n❌ ' + (err && err.message ? err.message : err));
   process.exit(1);
 });

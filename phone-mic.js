@@ -34,10 +34,10 @@ function finish(session, message, { retry = false, focus = true } = {}) {
 
 async function connect(event) {
   event.preventDefault();
-  if (active) return;
+  if (active || document.hidden) return;
   const target = parsePhoneCode(code.value);
   if (!target) {
-    status('Check the code', 'Enter all six letters or numbers, including the extra digit after the dash if shown.');
+    status('Check the code', 'Enter the full code, including the extra digit after the dash if shown.');
     code.setAttribute('aria-invalid', 'true');
     code.focus();
     return;
@@ -74,7 +74,7 @@ async function connect(event) {
     void wake.request();
     phase = 'network';
     stop.textContent = 'Stop microphone';
-    status('Mic on · connecting', 'Keep this page open while the two devices connect.', 'pending');
+    status('Mic on · connecting', 'Tap Accept on your other device. Keep this page visible.', 'pending');
     session.timer = setTimeout(() => finish(session,
       'The other device didn’t connect. Check the network and get a new code.'), 30000);
     const peer = session.peer = new Peer();
@@ -120,4 +120,7 @@ if (code.value) {
 code.addEventListener('input', () => code.removeAttribute('aria-invalid'));
 form.addEventListener('submit', connect);
 stop.addEventListener('click', () => finish(active, 'Microphone stopped. Use a current code to pair again.'));
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) finish(active, 'The page was hidden, so the microphone stopped. Get a new code to reconnect.', { focus: false });
+});
 window.addEventListener('pagehide', () => finish(active, 'Pairing ended. Get a new code on the other device.', { focus: false }));

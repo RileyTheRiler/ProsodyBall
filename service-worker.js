@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'prosodyball-shell-';
-const CACHE_NAME = `${CACHE_PREFIX}v41`;
+const CACHE_NAME = `${CACHE_PREFIX}v42`;
 const APP_SHELL = [
   './',
   './index.html',
@@ -56,7 +56,9 @@ const APP_SHELL = [
   './calibration-wizard.js',
   './calibration-runner.js',
   './analysis-clock.js',
+  './ble-write.js',
   './bulb-controller.js',
+  './vendor/peerjs.min.js',
   './necklace-controller.js',
   './vibration-preferences.js',
   './ui-dialog-manager.js',

@@ -1,6 +1,6 @@
 {
-  "name": "ProsodyBall — Voice Training Game",
-  "short_name": "ProsodyBall",
+  "name": "Vox Ball — Voice Practice",
+  "short_name": "Vox Ball",
   "description": "Private, local voice-training feedback and practice.",
   "start_url": "./",
   "scope": "./",

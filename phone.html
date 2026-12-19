@@ -28,8 +28,8 @@
       </div>
       <form id="pairForm" autocomplete="off">
         <label for="code">Pairing code</label>
-        <input type="text" id="code" dir="ltr" maxlength="10" spellcheck="false" autocapitalize="characters" autocorrect="off" aria-describedby="notice" autocomplete="off" required>
-        <p id="notice">Connect only to a code you recognize. This sends your mic audio to the other device over the network. Pairing uses PeerJS.</p>
+        <input type="text" id="code" dir="ltr" maxlength="15" spellcheck="false" autocapitalize="characters" autocorrect="off" aria-describedby="notice" autocomplete="off" required>
+        <p id="notice">Connect only to a code you recognize. This sends your mic audio to the other device over the network. Pairing uses 0.peerjs.com and Google STUN. Audio may pass through a PeerJS relay. Hiding this page turns the mic off.</p>
         <button id="connectBtn" type="submit">Turn on mic &amp; connect</button>
       </form>
       <button id="stopBtn" type="button" hidden>Cancel</button>

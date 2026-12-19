@@ -4,11 +4,10 @@ import { parseVibrationPreferences, serializeVibrationPreferences } from './vibr
 const PORTABLE_KEY_PATTERNS = [
   /^vox:colorMode$/,
   /^vox:daf:(delayMs|bassFilter)$/,
-  /^vox:genderCue:[A-Za-z0-9_-]+$/,
   /^vox:goalMode$/,
   /^vox:motionPreference$/,
   /^vox:(pitchDisplay|averageSeconds|alternatePalette|toneDisplay|onsetDisplay)$/,
-  /^vox:(micDeviceId|echoCancellation|noiseSuppression|autoGainControl|speechGate)$/,
+  /^vox:(echoCancellation|noiseSuppression|autoGainControl|speechGate)$/,
   /^vox:vibration:v1$/,
   // The calibrated personal span. It travels with the vibration rules DELIBERATELY: those
   // thresholds are on `resonanceControl` (docs/RESONANCE_REDESIGN.md §7 question 3), so a rule
@@ -42,7 +41,7 @@ function normalizeBoolean(value) {
 
 export function normalizePortableSetting(key, value) {
   if (!isPortableSettingKey(key) || typeof value !== 'string') return null;
-  if (BOOLEAN_KEYS.has(key) || key.startsWith('vox:genderCue:')) return normalizeBoolean(value);
+  if (BOOLEAN_KEYS.has(key)) return normalizeBoolean(value);
 
   if (key === 'vox:colorMode') return new Set(['pitch', 'gender', 'resonance', 'blend']).has(value) ? value : null;
   if (key === 'vox:goalMode') return new Set(['explore', 'feminization', 'masculinization']).has(value) ? value : null;
@@ -58,6 +57,12 @@ export function normalizePortableSetting(key, value) {
   if (key === 'vox:bulb:throttleMs') {
     const delay = Number(value);
     return Number.isInteger(delay) && delay >= 50 && delay <= 5000 ? String(delay) : null;
+  }
+  if (key === 'vox:bulb:hueLightId') return /^\d{1,4}$/.test(value) ? value : null;
+  if (key === 'vox:bulb:bleServiceUuid' || key === 'vox:bulb:bleWriteUuid') {
+    if (!value) return '';
+    if (/^(?:0x)?[0-9a-f]{4}$/i.test(value)) return value.toLowerCase().replace(/^0x/, '');
+    return /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value) ? value.toLowerCase() : null;
   }
   if (key === 'vox:bulb:transport') return BULB_TRANSPORTS.has(value) ? value : null;
   if (key === 'vox:resonance:profile:v1') {
@@ -107,6 +112,7 @@ export function portableEntries(bundle) {
       !bundle.settings || typeof bundle.settings !== 'object' || Array.isArray(bundle.settings)) {
     throw new Error('This is not a supported ProsodyBall settings file.');
   }
+  if (Object.keys(bundle.settings).length > 60) throw new Error('Too many settings in this file.');
   const entries = [];
   for (const [key, value] of Object.entries(bundle.settings)) {
     const normalized = normalizePortableSetting(key, value);

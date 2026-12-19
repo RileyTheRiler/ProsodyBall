@@ -32,8 +32,7 @@ function stubTransport() {
     receive(stream) {
       const call = window.call = new Call();
       this.emit('call', call);
-      if (!call.answered) throw new Error('phone call was not answered');
-      call.emit('stream', stream);
+      if (call.answered) throw new Error('phone call answered without approval');
       return call;
     }
     destroy() { this.destroyed = true; this.close(); }
@@ -96,7 +95,12 @@ export async function checkPhone(browser, base) {
     if (!await page.evaluate(() => document.getElementById('stopBtn').offsetHeight >= 44 &&
         document.body.scrollWidth <= innerWidth + 1 && !document.body.innerText.includes('Raw mic')))
       throw new Error('phone connected screen unusable');
-    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+      delete document.hidden;
+      if (!document.body.innerText.includes('microphone stopped')) throw new Error('missing stop notice');
+    });
     await page.waitForFunction(() => window.input.track.readyState === 'ended' && window.peer.destroyed);
 
     await page.goto(base, { waitUntil: 'domcontentloaded' });
@@ -105,9 +109,19 @@ export async function checkPhone(browser, base) {
       window.voxGame.micInputPreferences.deviceId = 'phone-mic';
       navigator.mediaDevices.getUserMedia = async () => { throw new Error('receiver asked for local microphone'); };
     });
-    for (const step of ['cancel', 'live', 'retry']) {
+    for (const step of ['cancel', 'decline', 'live', 'retry']) {
       await page.click('#playBtn');
+      await page.waitForSelector('#inputDialog[open] #phoneConfirm:not([hidden])');
+      await page.click('#phoneConfirm');
       await page.waitForFunction(() => document.querySelector('#inputDialog[open] #pairingCode')?.textContent);
+      if (!await page.$eval('#pairingCode', el => /^[A-Z2-9]{13}(-[0-7])?$/.test(el.textContent)))
+        throw new Error('wrong pairing code length');
+      if (step === 'decline') {
+        await page.evaluate(() => { window.peer.receive(); });
+        await page.click('#cancelInput');
+        if (!await page.evaluate(() => window.peer.destroyed && !window.call.answered)) throw new Error('unapproved phone');
+        continue;
+      }
       if (step === 'cancel') {
         await page.click('#cancelInput');
         if (!await page.evaluate(() => window.peer.destroyed && !window.voxGame._isStarting &&
@@ -116,7 +130,13 @@ export async function checkPhone(browser, base) {
       }
       await page.evaluate(async () => {
         const input = window.input = await window.synthStream();
-        const call = window.peer.receive(input.stream);
+        window.peer.receive(input.stream);
+      });
+      await page.click('#phoneConfirm');
+      await page.evaluate(() => {
+        const call = window.call;
+        if (!call.answered) throw new Error('approved call did not open');
+        call.emit('stream', window.input.stream);
         if (window.voxGame.analyzer.audioCtx) throw new Error('began measuring before transport was ready');
         call.transition('connected');
       });

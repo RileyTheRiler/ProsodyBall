@@ -139,3 +139,12 @@ test('reconnect returns false when the saved device id is no longer granted', as
   assert.equal(await ctrl.reconnect('some-other-id'), false);
   assert.equal(ctrl.isReady(), false);
 });
+
+test('calibration uses an acknowledged write when both methods are available', async () => {
+  const { writeCharacteristic } = await import('./ble-write.js');
+  const ch = { properties: { write: true, writeWithoutResponse: true },
+    writeValueWithoutResponse: () => 'fast', writeValueWithResponse: () => 'ack' };
+  assert.equal(writeCharacteristic(ch, [], true), 'ack');
+  ch.properties.write = false;
+  assert.equal(writeCharacteristic(ch, [], true), 'fast');
+});

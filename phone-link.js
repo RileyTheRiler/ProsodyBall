@@ -9,7 +9,7 @@ export function phoneCode(room, options) {
 }
 
 export function parsePhoneCode(text) {
-  const match = /^([A-Z0-9]{6})(?:-([0-7]))?$/i.exec(text.trim());
+  const match = /^([A-Z0-9]{13}|[A-Z0-9]{6})(?:-([0-7]))?$/i.exec(text.trim());
   if (!match) return null;
   const preferences = Object.fromEntries(flags.map((name, i) => [name, !!(Number(match[2]) & (1 << i))]));
   return { room: match[1].toUpperCase(), preferences };
@@ -60,7 +60,7 @@ export function loadPhonePeer(signal) {
     const cancel = () => done(signal.reason);
     const timer = setTimeout(() => done(new Error('Phone pairing didn’t load. Check your connection.')), 15000);
     signal.addEventListener('abort', cancel, { once: true });
-    script.src = 'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';
+    script.src = new URL('./vendor/peerjs.min.js', import.meta.url).href;
     script.integrity = 'sha384-nlUQ8ZqCbvStErob+biJNzSgltf6urV3VGqhfIfzhmg9RXmpeRm76ELw0pYnKlTR';
     script.crossOrigin = 'anonymous';
     script.referrerPolicy = 'no-referrer';
@@ -101,11 +101,11 @@ export function watchPhoneCall(call, connected, lost) {
   return close;
 }
 
-export async function receivePhone({ signal, ready, lost }) {
+export async function receivePhone({ signal, ready, approve, lost }) {
   const Peer = await loadPhonePeer(signal);
   if (signal.aborted) throw signal.reason;
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  const bytes = crypto.getRandomValues(new Uint8Array(6));
+  const bytes = crypto.getRandomValues(new Uint8Array(13));
   const code = Array.from(bytes, n => alphabet[n % alphabet.length]).join('');
   return new Promise((resolve, reject) => {
     const peer = new Peer('vox-' + code.toLowerCase());
@@ -163,10 +163,16 @@ export async function receivePhone({ signal, ready, lost }) {
         track.addEventListener('ended', ended, { once: true });
         deliver();
       });
-      try {
-        call.answer();
-        detach = watchPhoneCall(call, () => { connected = true; deliver(); }, ended);
-      } catch { ended(); }
+      // A guessed or reused room ID must not automatically start a session.
+      call.on('close', ended);
+      call.on('error', ended);
+      approve(() => {
+        if (closed || delivered || detach) return;
+        try {
+          call.answer();
+          detach = watchPhoneCall(call, () => { connected = true; deliver(); }, ended);
+        } catch { ended(); }
+      });
     });
   });
 }
