@@ -692,3 +692,20 @@ body.low-motion #app *, body.low-motion #app *::before, body.low-motion #app *::
   }
   #pairingQr { margin-block: 0; }
 }
+
+@media (forced-colors: active) {
+  .welcome-copy h2 span {
+    background: none;
+    color: CanvasText;
+    -webkit-text-fill-color: currentColor;
+  }
+  /* Only the small CSS shapes need explicit fill. Let buttons and
+     labels use the system palette, including the disabled state. */
+  #app .hud :is(.play-mark, .stop-mark, .rec-dot) {
+    forced-color-adjust: none;
+    color: ButtonText;
+  }
+  #app .hud button:disabled .play-mark { color: GrayText; }
+  #app .hud .recording .rec-dot, #app .hud .rec-dot { background: ButtonText; }
+  #app .hud button[aria-pressed=true] { outline: 2px solid Highlight; outline-offset: -4px; }
+}

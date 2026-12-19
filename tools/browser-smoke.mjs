@@ -35,6 +35,42 @@ function assertRectInsideViewport(name, rect, width, height) {
   }
 }
 
+// A light forced palette can erase CSS histograms and the backing of
+// transparent canvases whose pixels have already been painted in light ink.
+async function checkSystemColors(page) {
+  if (browserName !== 'chrome') return;
+  const session = await page.createCDPSession();
+  try {
+    await session.send('Emulation.setEmulatedMedia', {
+      features: [{ name: 'forced-colors', value: 'active' }],
+    });
+    const bad = await page.evaluate(() => {
+      if (!matchMedia('(forced-colors: active)').matches) return ['color emulation'];
+      const failures = [];
+      const style = key => getComputedStyle(document.querySelector(key));
+      const sample = document.createElement('span');
+      document.getElementById('summaryBars').append(sample);
+      const bar = getComputedStyle(sample);
+      if (bar.forcedColorAdjust !== 'none' || bar.backgroundColor === 'rgba(0, 0, 0, 0)') {
+        failures.push('distribution bars');
+      }
+      sample.remove();
+      for (const selector of ['.metric-card-canvas', '#metricPopupCanvas', '#practiceCanvas', '#reviewCanvas']) {
+        const plot = style(selector);
+        if (plot.forcedColorAdjust !== 'none' || plot.backgroundColor === 'rgba(0, 0, 0, 0)') failures.push(selector);
+      }
+      if (style('.welcome-copy h2 span').webkitTextFillColor === 'rgba(0, 0, 0, 0)') failures.push('welcome');
+      if (style('#voicePlayBtn .play-mark').forcedColorAdjust !== 'none') failures.push('play icon');
+      return failures;
+    });
+    if (bad.length) throw new Error('Forced color check failed for ' + bad.join(', '));
+    console.log('Forced-color charts, histogram, heading and playback icon passed');
+  } finally {
+    await session.send('Emulation.setEmulatedMedia', { features: [] });
+    await session.detach();
+  }
+}
+
 // Reload with a seeded localStorage and report what the span notice does.
 async function readSpanNotice(page, seed) {
   await page.evaluate((entries) => {
@@ -1077,6 +1113,7 @@ try {
     await checkHudLayout(page, width, height, mobile);
     await checkMeterLayout(page, width, height);
   }
+  await checkSystemColors(page);
   await page.evaluate(() => {
     document.getElementById('welcomeOverlay').classList.remove('hidden');
     document.getElementById('app').classList.remove('playing');

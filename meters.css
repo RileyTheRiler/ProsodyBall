@@ -241,6 +241,9 @@
 #metricPopup #voiceMapResetBtn { display: none; padding: 12px 16px; align-items: center; margin: 16px auto 0; color: var(--warm); }
 #metricPopup[data-metric=voicemap] #voiceMapResetBtn { display: flex; }
 @media (forced-colors: active) {
+  /* The canvas pixels are drawn in light ink. Keep their backing color
+     with the plot when the OS substitutes a light page background. */
+  .metric-card-canvas, #metricPopupCanvas { forced-color-adjust: none; background: #080b18; }
   .meter-bar-bg { outline: 1px solid CanvasText; }
   .meter-bar-fill { background: Highlight; border-color: CanvasText; }
 }

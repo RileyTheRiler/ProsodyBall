@@ -169,6 +169,10 @@
 #practiceChart > div { margin-top: 10px; position: relative; }
 #practiceCanvas { display: block; width: 100%; height: clamp(78px, 16dvh, 135px); }
 #practiceCursor { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--focus); }
+@media (forced-colors: active) {
+  #practiceCanvas { forced-color-adjust: none; background: #080b18; }
+  #practiceCursor { forced-color-adjust: none; background: #fff; }
+}
 .take-playback { flex-wrap: wrap; padding-block: 16px 8px; }
 .take-playback button { flex: auto; }
 @media (max-width: 660px), (max-height: 700px) {

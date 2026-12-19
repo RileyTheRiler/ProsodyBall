@@ -71,6 +71,10 @@
   border-radius: 4px 4px 0 0;
   background: linear-gradient(to top, #649dd0, #79ecd4);
 }
+@media (forced-colors: active) {
+  #summaryBars span { forced-color-adjust: none; background: CanvasText; }
+  #summaryGrid div { border: 1px solid CanvasText; }
+}
 .summary-axis { display: flex; justify-content: space-between; color: var(--soft); font-size: .88rem; }
 #summaryOverlay #summaryPeak { font-size: .9rem; margin-top: 6px; }
 #summaryOverlay #summaryNote { margin-block: 16px 0; }
