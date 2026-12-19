@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Run the user-facing recording analyzer on whole hVd words. Published
+// Run the recording analyzer or --live capture replay on whole hVd words. Published
 // formants and timing labels are used only after estimating the tracks.
 // See docs/RECORDING_REVIEW.md for protocol, acquisition and limitations.
 import { readFileSync } from 'node:fs';
@@ -7,8 +7,9 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { analyzeRecording, REVIEW_SAMPLE_RATE as RATE } from '../recording-analysis.js';
 import { fitFormantScale } from '../dsp-utils.js';
-import { readPcm16 } from './real-audio-benchmark.mjs';
-import { addNoise } from './frame-validity.mjs';
+import { measuredPitch, measuredResonance } from '../live-feedback.js';
+import { readPcm16, resample } from './real-audio-benchmark.mjs';
+import { addNoise, analyzerFor } from './frame-validity.mjs';
 
 const { values } = parseArgs({ options: {
   root: { type: 'string', default: '.cache/h95-recordings' },
@@ -16,8 +17,9 @@ const { values } = parseArgs({ options: {
   snr: { type: 'string', default: 'clean' },
   color: { type: 'string', default: 'white' },
   json: { type: 'boolean', default: false },
+  live: { type: 'boolean', default: false },
 } });
-const { root, split, color, json } = values;
+const { root, split, color, json, live } = values;
 const snr = values.snr === 'clean' ? Infinity : Number(values.snr);
 if (!['dev', 'holdout', 'all'].includes(split)) throw new Error('Use --split=dev, holdout or all');
 if (values.snr !== 'clean' && !Number.isFinite(snr)) throw new Error('Use --snr=clean or a number in dB');
@@ -49,6 +51,35 @@ function stats(errors) {
   };
 }
 
+// Keep word boundaries invisible to the analyzer. Feed the exact same
+// signals as in recorded mode, upsampled to the live capture rate.
+async function replayLive({ signal, calibrationNoise }) {
+  const rate = 44100;
+  const room = calibrationNoise && resample(calibrationNoise, RATE, rate);
+  const { a, advance, sampleRate, window, hop } = await analyzerFor(room, { capture: true });
+  if (sampleRate !== rate) throw new Error('Unexpected capture replay rate');
+  const audio = resample(signal, RATE, rate);
+  const pitchTrack = [], spacingTrack = [];
+  const stepSec = hop / rate;
+  for (let i = 0; i + window <= audio.length; i += hop) {
+    advance(audio, i, stepSec);
+    // Read the indicators at the instant this frame was delivered. A
+    // held position on screen does not supply a new measurement.
+    pitchTrack.push(measuredPitch(a, a.lastAnalysisAt));
+    spacingTrack.push(measuredResonance(a, a.lastAnalysisAt) == null ? null : a.formantScaleHz);
+  }
+  const voiced = pitchTrack.filter(hz => hz > 0).length;
+  const spacing = spacingTrack.filter(hz => hz > 0);
+  return {
+    pitchTrack, spacingTrack, stepSec,
+    // Nominal centers of the two input windows. Do not subtract any
+    // additional time for tracking or pooling once a fit is made.
+    startSec: window / (2 * rate), pitchStartSec: window / rate - 0.014,
+    coverage: voiced ? spacing.length / voiced : 0,
+    resonance: { spacingHz: quantile(spacing) },
+  };
+}
+
 for (const speaker of corpus.speakers) {
   const { id } = speaker;
   if (split !== 'all' && groupOf(id) !== split) continue;
@@ -66,23 +97,29 @@ for (const speaker of corpus.speakers) {
   const signal = new Float32Array(length);
   for (const word of words) signal.set(word.data, word.offset);
   const seed = 53 + id.charCodeAt(0) + Number(id.slice(1));
-  const audio = addNoise(signal, snr, seed, color).signal;
-  const result = await analyzeRecording(audio);
+  const noisy = addNoise(signal, snr, seed, color);
+  const result = live ? await replayLive(noisy) : await analyzeRecording(noisy.signal);
   const reference = [];
   for (const { file, offset, timing } of words) {
     const vowel = corpus.vowelMap[file.slice(3)].ipa;
     const { f0, f1, f2, f3, f4 } = speaker.tokens[vowel];
     const center = offset / RATE + (timing[2] + timing[3]) / 2000;
-    const i = Math.round((center - result.startSec) / result.stepSec);
-    // Five track positions, 20 ms apart, centered on the mean of the
-    // two judges' steady-state times. Missing neighbors remain gaps.
-    const atCenter = track => quantile(track.slice(i - 2, i + 3).filter(hz => hz > 0));
-    const pitch = atCenter(result.pitchTrack);
+    // Five track positions centered on the mean of the two judges'
+    // steady-state times. Missing neighbors remain gaps.
+    const atCenter = (track, start = result.startSec) => {
+      const i = Math.round((center - start) / result.stepSec);
+      return quantile(track.slice(Math.max(0, i - 2), i + 3).filter(hz => hz > 0));
+    };
+    const pitch = atCenter(result.pitchTrack, result.pitchStartSec);
     const spacing = atCenter(result.spacingTrack);
     const complete = vowel !== 'ɝ' && [f1, f2, f3, f4].every(hz => hz > 0);
     const target = complete ? fitFormantScale([f1, f2, f3, f4]).deltaF : null;
     if (complete) reference.push(target);
-    tokens.push({ vowel, f0, complete, pitch: error(pitch, f0), spacing: error(spacing, target) });
+    const first = Math.ceil((offset / RATE + timing[0] / 1000 - result.startSec) / result.stepSec);
+    const last = Math.ceil((offset / RATE + timing[1] / 1000 - result.startSec) / result.stepSec);
+    const during = quantile(result.spacingTrack.slice(Math.max(0, first), last).filter(hz => hz > 0));
+    tokens.push({ vowel, f0, complete, pitch: error(pitch, f0), spacing: error(spacing, target),
+      during: error(during, target) });
   }
   // Whole-take summary weights supported time. The reference gives each
   // non-rhotic, fully labeled vowel one vote. It is a comparison, not an
@@ -97,9 +134,11 @@ function tokenStats(group) {
   return {
     pitch: stats(group.filter(t => t.f0 > 0).map(t => t.pitch)),
     spacing: stats(group.filter(t => t.complete).map(t => t.spacing)),
+    during: stats(group.filter(t => t.complete).map(t => t.during)),
   };
 }
 const summary = {
+  mode: live ? 'live' : 'recording',
   split, condition: Number.isFinite(snr) ? values.snr + ' dB ' + color : 'clean',
   speakers: summaries.length, ...tokenStats(tokens),
   takes: stats(summaries.map(s => s.spacing)),
@@ -119,9 +158,10 @@ else {
     pct(s.within5OfAllPct) + ' including gaps', 'median error ' + pct(s.medianErrorPct),
     '90th percentile ' + pct(s.p90ErrorPct),
   ].join(' · ');
-  console.log(split, summary.speakers, 'speakers ·', summary.condition);
+  console.log(summary.mode, split, summary.speakers, 'speakers ·', summary.condition);
   console.log('Pitch at center       ', line(summary.pitch));
   console.log('Spacing at center     ', line(summary.spacing));
+  console.log('Spacing across vowel  ', line(summary.during));
   console.log('Spacing per recording ', line(summary.takes));
   console.log('Median supported share of voiced time', pct(summary.medianTimeCoveragePct));
   for (const [range, data] of Object.entries(summary.byF0)) {

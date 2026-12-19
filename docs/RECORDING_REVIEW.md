@@ -134,6 +134,8 @@ python3 tools/prepare-hillenbrand-audio.py .cache/h95-alldata.zip
 node tools/recording-benchmark.mjs --split=dev
 node tools/recording-benchmark.mjs --split=holdout
 node tools/recording-benchmark.mjs --split=holdout --snr=12 --color=white --json
+node tools/recording-benchmark.mjs --live --split=holdout
+node tools/recording-benchmark.mjs --live --split=holdout --snr=20 --color=pink --json
 ```
 
 The development split uses 39 speakers whose numeric speaker ID has remainder 1
@@ -156,6 +158,19 @@ Exclude the r-colored vowel and tokens without all four reference formants
 from that comparison. The per-recording check compares the app's median over
 supported time to a median with one vote per eligible word. The two medians
 use different weighting and different sets of vowels.
+
+The optional `--live` run upsamples the same signal to 44.1 kHz and feeds
+4,096-sample windows to the live capture path at 60 updates per second. For
+added noise it first calibrates on a separate draw of the same noise. It
+reads the pitch and resonance indicators at each update, excluding held
+values. It assigns spacing to the center of the audio window and pitch to
+14 ms before its end, with no correction for subsequent tracking delay.
+The center statistic uses the nearest five positions, 16.7 ms apart.
+Both modes also report a median across the annotated vowel duration. This
+can pick up slower responses that miss the center. It compares with the
+same steady-state reference, which can differ from vowel onsets and ends.
+The live take statistic is a median of fresh spacing estimates for
+benchmarking. Session summaries in the app use confidence-weighted averages.
 
 ### Baseline with the recording analyzer in commit 53beec0
 

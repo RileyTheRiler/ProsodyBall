@@ -87,12 +87,12 @@ const VOWEL_FORMANTS = {
 const SCALES = [0.90, 1.00, 1.12];
 const F0S = [100, 150, 200, 260];
 
-async function analyzerFor(calibrationNoise = null) {
+export async function analyzerFor(calibrationNoise = null, { capture = CAPTURE } = {}) {
   const { VoiceAnalyzer } = await import('../app.js');
   const a = new VoiceAnalyzer();
   await a.start(null, { deviceId: 'mock' });
   a.audioCtx.sampleRate = SAMPLE_RATE;
-  const advance = CAPTURE ? createCaptureReplay(a) : (signal, i, dt) => {
+  const advance = capture ? createCaptureReplay(a) : (signal, i, dt) => {
     a.audioCtx._currentChunk = signal.subarray(i, i + WINDOW);
     a.update(dt);
   };
@@ -119,7 +119,7 @@ async function analyzerFor(calibrationNoise = null) {
     a.micTiltBaselineDb = 0;
   }
   a.resonanceMethod = 'lpc';
-  return { a, advance };
+  return { a, advance, sampleRate: SAMPLE_RATE, window: WINDOW, hop: HOP };
 }
 
 // Additive white noise at a given SNR, so the gates are exercised on frames that are actually
