@@ -28,9 +28,9 @@ test('a missing recording measurement cannot fall back to an unrelated live valu
 });
 
 test('a multichannel clip identifies which voice was measured when reopened', () => {
-  const reviewed = clipSummary({ channels: 2, channel: 1, pitch: { medianHz: 142.2 } });
+  const reviewed = clipSummary({ channels: 2, channelChoice: true, channel: 1, pitch: { medianHz: 142.2 } });
   assert.equal(reviewed.channel, 1);
   assert.match(clipReadout({ reviewed }), /Channel 1 .*142 Hz/);
-  assert.match(clipReadout({ reviewed: clipSummary({ channels: 2, channel: 2 }) }), /Channel 2 .*too little/);
+  assert.match(clipReadout({ reviewed: clipSummary({ channels: 2, channelChoice: true, channel: 2 }) }), /Channel 2 .*too little/);
   assert.ok(!('channel' in clipSummary({ channel: 1, channels: 1 })));
 });

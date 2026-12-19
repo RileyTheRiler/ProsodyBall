@@ -377,7 +377,7 @@ export function analyzeSection(whole, from, to) {
   for (const [key, series] of Object.entries(whole.evidence)) evidence[key] = series.subarray(first, last);
   const result = summarize(evidence, (end - start) / REVIEW_SAMPLE_RATE, whole.ceilingHz, whole.span);
   return {
-    ...result, channel: whole.channel, channels: whole.channels,
+    ...result, channel: whole.channel, channels: whole.channels, channelChoice: whole.channelChoice,
     lowTone: whole.lowTone,
     fromSec: start / REVIEW_SAMPLE_RATE, toSec: end / REVIEW_SAMPLE_RATE,
     startSec: (first * HOP + FRAME / 2 - start) / REVIEW_SAMPLE_RATE,

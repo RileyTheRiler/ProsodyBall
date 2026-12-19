@@ -225,10 +225,23 @@ test('the selected voice channel overrides a louder speaker and never silently f
     getChannelData: i => [left, right][i], copyFromChannel: (dest, i) => dest.set([left, right][i]) };
   assert.deepEqual(readMono(audio).samples, left);
   const chosen = readMono(audio, 2);
+  assert.equal(chosen.channelChoice, true);
   assert.equal(chosen.channel, 2);
   assert.deepEqual(chosen.samples, right);
   assert.notEqual(chosen.samples.buffer, right.buffer);
   for (const invalid of [-1, 0, 1.5, 3, NaN, '2']) assert.throws(() => readMono(audio, invalid), /channel/);
+});
+
+test('an exact dual-mono copy needs no channel controls or replacement player', () => {
+  const channels = [tone(150), tone(150)];
+  const buffer = { length: sr, sampleRate: sr, numberOfChannels: 2, getChannelData: i => channels[i] };
+  const same = readMono(buffer);
+  assert.equal(same.channels, 2);
+  assert.equal(same.channelChoice, false);
+  channels[1][sr - 1] = 0;
+  assert.equal(readMono(buffer).channelChoice, true);
+  channels[1] = channels[0].map(x => -x);
+  assert.equal(readMono(buffer).channelChoice, true, 'opposite-polarity channels must stay separate');
 });
 
 test('review enforces limits and cancels before allocating a decoder', async () => {

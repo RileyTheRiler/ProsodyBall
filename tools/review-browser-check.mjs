@@ -8,8 +8,7 @@ import wav from 'node-wav';
 async function checkVoiceChannel(page) {
   const tone = (hz, gain) => Float32Array.from({ length: 44100 }, (_, i) =>
     gain * Math.sin(2 * Math.PI * hz * i / 22050));
-  const stereo = wav.encode([tone(145, 0.15), tone(221, 0.45)], { sampleRate: 22050, bitDepth: 16 });
-  await page.evaluate(data => {
+  await page.evaluate(() => {
     // The deployment CSP permits playback of blob URLs but blocks fetch
     // on them. Keep the last test blob alongside the actual URL it got.
     const pool = window.voxGame.review.urls;
@@ -19,13 +18,16 @@ async function checkVoiceChannel(page) {
       window.lastReviewAudio = { blob, url };
       return url;
     };
+  });
+  const upload = second => page.evaluate(data => {
     const file = new File([Uint8Array.from(atob(data), c => c.charCodeAt(0))], 'two voices.wav', { type: 'audio/wav' });
     const transfer = new DataTransfer();
     transfer.items.add(file);
     const el = document.getElementById('reviewFileInput');
     el.files = transfer.files;
     el.dispatchEvent(new Event('change'));
-  }, Buffer.from(stereo).toString('base64'));
+  }, Buffer.from(wav.encode([tone(145, 0.15), second], { sampleRate: 22050, bitDepth: 16 })).toString('base64'));
+  await upload(tone(221, 0.45));
   const wait = channel => page.waitForFunction(n =>
     window.voxGame.review.result?.channel === n, { timeout: 15000 }, channel);
   const check = async (hz, ref = false) => {
@@ -79,6 +81,13 @@ async function checkVoiceChannel(page) {
   await page.waitForFunction(() => !!window.voxGame.review.referencePlayer.active?.audio);
   await check(145, true);
   await page.click('#reviewForget');
+  await upload(tone(145, 0.15));
+  await page.waitForFunction(() => window.voxGame.review.result?.channels === 2);
+  if (!await page.evaluate(() => {
+    const view = window.voxGame.review;
+    return !view.pcm && window.lastReviewAudio.blob === view.sourceBlob &&
+      document.getElementById('reviewChannels').hidden && !document.getElementById('reviewChannel').options.length;
+  })) throw new Error('An identical second track added controls or retained another waveform');
   await page.click('#reviewClose');
   await page.evaluate(() => {
     delete window.voxGame.review.urls.create;

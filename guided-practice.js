@@ -175,7 +175,7 @@ export class GuidedPracticeView {
       const spacing = r.resonance
         ? meterRange(r.span) + ' · Resonance available for ' + Math.round(100 * r.coverage) + '% of pitched audio.'
         : 'Too little clear vowel sound to estimate spacing.';
-      el('Support').textContent = (r.channels > 1 ? 'Channel ' + r.channel + ' in Review. ' : '')
+      el('Support').textContent = (r.channelChoice ? 'Channel ' + r.channel + ' in Review. ' : '')
         + r.voicedSec.toFixed(1) + ' s pitched. ' + spacing;
       el('Caption').textContent = 'Pitch in Hz' + (Number.isFinite(feedback.movement)
         ? ' · ' + feedback.movement.toFixed(1) + ' semitones across the middle 80%' : '')

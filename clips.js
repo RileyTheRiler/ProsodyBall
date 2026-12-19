@@ -11,7 +11,7 @@ export function clipSummary(result) {
   return {
     pitch: result.pitch?.medianHz ?? null,
     spacing: result.resonance?.spacingHz ?? null,
-    ...(result.channels > 1 ? { channel: result.channel } : {}),
+    ...(result.channelChoice ? { channel: result.channel } : {}),
     ...(Number.isFinite(result.resonance?.control)
       ? { position: result.resonance.control, range: meterRange(result.span) } : {}),
     coverage: result.coverage,

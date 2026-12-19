@@ -1513,7 +1513,7 @@ export class VoxBallGame extends SessionController {
       },
       onResult: (id, result) => {
         const view = this.practiceView;
-        if (view?.clip && view.clip.id === id && result.channels > 1 && view.result !== result) {
+        if (view?.clip && view.clip.id === id && result.channelChoice && view.result !== result) {
           view.analyze(view.clip, undefined, result);
         } else this.clips?.reviewed(id, result);
       },

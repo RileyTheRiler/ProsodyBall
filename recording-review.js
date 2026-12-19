@@ -34,7 +34,7 @@ export function referenceFor(result, id, phrase, whole = result) {
     holdFourth: result.hold?.useFourth, holdSeconds: result.hold?.supportedSec,
     ceilingHz: result.ceilingHz, version: result.metricVersion,
     fromSec: result.fromSec, toSec: result.toSec,
-    duration: whole.duration, channel: whole.channel, channels: whole.channels,
+    duration: whole.duration, channel: whole.channel, channelChoice: whole.channelChoice,
   };
 }
 
@@ -258,7 +258,7 @@ export class RecordingReview {
     this.el('Channels').addEventListener('submit', e => {
       e.preventDefault();
       const channel = Number(this.el('Channel').value);
-      if (!this.whole || !(channel >= 1 && channel <= this.whole.channels) || channel === this.whole.channel) return;
+      if (!this.whole?.channelChoice || !(channel >= 1 && channel <= this.whole.channels) || channel === this.whole.channel) return;
       this.open({ ...this.current, name: this.el('Name').textContent, blob: this.sourceBlob,
         duration: this.whole.duration, channel });
     });
@@ -422,7 +422,7 @@ export class RecordingReview {
         },
       });
       if (signal.aborted) return;
-      if (result.channels > 1 && !pcm) pcm = await sectionAudio(source.blob, result, signal);
+      if (result.channelChoice && !pcm) pcm = await sectionAudio(source.blob, result, signal);
       if (signal.aborted) return;
       if (this.reference && this.reference.id === source.id && this.reference.channel !== result.channel) {
         this.clearReference();
@@ -430,7 +430,7 @@ export class RecordingReview {
       this.pcm = pcm ?? null;
       this.sourceBlob = source.blob;
       this.whole = this.result = result;
-      if (result.channels > 1) {
+      if (result.channelChoice) {
         // Whole, excerpt and pinned playback must all match the measured
         // voice even if another person is louder on a different channel.
         this.releaseAudio();
@@ -448,7 +448,7 @@ export class RecordingReview {
       this.isPitch = true;
       this.render();
       this.onResult?.(this.current.id, result);
-      if (source.channel && result.channels > 1) this.el('Play').focus();
+      if (source.channel && result.channelChoice) this.el('Play').focus();
     } catch (error) {
       if (signal.aborted) return;
       this.el('Status').textContent = error.message || 'Couldn’t open this audio. Try a WAV or MP3.';
@@ -538,7 +538,7 @@ export class RecordingReview {
 
   playbackFor(result) {
     if (result.toSec) return playbackWav(this.pcm, result.fromSec, result.toSec);
-    return result.channels > 1 ? playbackWav(this.pcm, 0, result.duration) : this.sourceBlob;
+    return result.channelChoice ? playbackWav(this.pcm, 0, result.duration) : this.sourceBlob;
   }
 
   displaySection(result) {
@@ -562,8 +562,7 @@ export class RecordingReview {
     this.el('Focus').hidden = selected;
     this.el('Whole').hidden = this.el('LoopLabel').hidden = !selected;
     const extent = selected ? 'Section ' + interval(r) : formatTime(r.duration) + ' total';
-    this.el('Status').textContent = extent + ' · ' + seconds(r.voicedSec) + ' pitched'
-      + (r.channels > 1 ? ' · Channel ' + r.channel + ' of ' + r.channels : '');
+    this.el('Status').textContent = extent + ' · ' + seconds(r.voicedSec) + ' pitched';
     this.el('Results').hidden = false;
     this.el('Pitch').textContent = r.pitch ? Hz(r.pitch.medianHz) : '—';
     this.el('PitchRange').textContent = r.pitch ? range(r.pitch) : 'No clear pitch';
@@ -596,14 +595,14 @@ export class RecordingReview {
     this.el('Forget').hidden = !ref;
     const canSelect = scope === 'same' && !!otherSection(ref, this.whole.duration);
     this.el('OtherSection').hidden = !canSelect;
-    if (this.whole.channels > 1) {
+    if (this.whole.channelChoice) {
       this.el('ChannelNote').textContent = 'Review plays and measures channel ' + this.whole.channel +
         '. Listen for your voice before comparing.' + (ref?.id === current.id
           ? ' Switching channels clears this recording’s reference.' : this.result.toSec
             ? ' Switching channels returns to the whole recording.' : '');
     }
     const label = (ref?.toSec ? 'Reference ' + interval(ref) : 'Reference')
-      + (ref?.channels > 1 ? ' · Channel ' + ref.channel : '');
+      + (ref?.channelChoice ? ' · Channel ' + ref.channel : '');
     this.el('ReferenceNote').textContent = !ref ? 'Keep these measurements in this tab to compare with another take or section.'
       : scope === 'same' ? label + ' set. ' + (ref.toSec
         ? canSelect ? 'Pick a separate section of this recording or try another take.'
@@ -647,7 +646,7 @@ export class RecordingReview {
       this.referencePlayer.play(this.retainedAudio);
     } else {
       const clip = this.clipAudio(ref.id);
-      if (clip) this.referencePlayer.play(clip, ref.toSec || ref.channels > 1 ? ref : null);
+      if (clip) this.referencePlayer.play(clip, ref.toSec || ref.channelChoice ? ref : null);
       else this.listeningState('Reference audio is no longer available.');
     }
   }

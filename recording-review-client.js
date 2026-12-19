@@ -30,10 +30,22 @@ export function readMono(buffer, channel) {
   if (channel != null && (!Number.isInteger(channel) || channel < 1 || channel > buffer.numberOfChannels)) {
     throw new Error('This channel is unavailable. Open the recording again.');
   }
+  // Some recorders duplicate a mono microphone on two tracks. Leave the
+  // controls and original playback alone when the decoded samples match.
+  let channelChoice = false;
+  if (buffer.numberOfChannels > 1) {
+    const first = buffer.getChannelData(0);
+    for (let c = 1; c < buffer.numberOfChannels && !channelChoice; c++) {
+      const next = buffer.getChannelData(c);
+      for (let i = 0; i < first.length; i++) {
+        if (first[i] !== next[i]) { channelChoice = true; break; }
+      }
+    }
+  }
   let best = (channel ?? 1) - 1, max = -1;
-  if (channel == null && buffer.numberOfChannels > 1) {
-    for (let channel = 0; channel < buffer.numberOfChannels; channel++) {
-      const input = buffer.getChannelData(channel);
+  if (channel == null && channelChoice) {
+    for (let c = 0; c < buffer.numberOfChannels; c++) {
+      const input = buffer.getChannelData(c);
       let sum = 0, squares = 0;
       // A regular stride can land on the same point each period of a
       // sustained vowel or miss a short sound in a long recording.
@@ -45,14 +57,14 @@ export function readMono(buffer, channel) {
       const variance = squares / input.length - (sum / input.length) ** 2;
       if (variance > max) {
         max = variance;
-        best = channel;
+        best = c;
       }
     }
   }
   const samples = new Float32Array(buffer.length);
   if (buffer.copyFromChannel) buffer.copyFromChannel(samples, best);
   else samples.set(buffer.getChannelData(best));
-  return { samples, channel: best + 1, channels: buffer.numberOfChannels };
+  return { samples, channel: best + 1, channels: buffer.numberOfChannels, channelChoice };
 }
 
 async function decode(blob, signal, channel) {
@@ -172,11 +184,11 @@ export async function reviewAudio(blob, {
 } = {}) {
   ensureActive(signal);
   checkRecordingSize(blob, duration);
-  const { samples, channel, channels } = await decode(blob, signal, requested);
+  const { samples, channel, channels, channelChoice } = await decode(blob, signal, requested);
   ensureActive(signal);
   onProgress(0);
   ensureActive(signal);
-  if (channels > 1 && onChannelAudio) onChannelAudio(pcmPreview(samples, true));
+  if (channelChoice && onChannelAudio) onChannelAudio(pcmPreview(samples, true));
   let result;
   if (typeof Worker === 'function') {
     result = await analyzeInWorker(samples, settings, signal, onProgress);
@@ -185,5 +197,5 @@ export async function reviewAudio(blob, {
   if (!result) result = await analyzeLocally(samples, settings, signal, onProgress);
   ensureActive(signal);
   onProgress(100);
-  return { ...result, channel, channels };
+  return { ...result, channel, channels, channelChoice };
 }
