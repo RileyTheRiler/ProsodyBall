@@ -7,7 +7,7 @@ const silence = Object.freeze({ hz: 0, confidence: 0 });
 export function estimatePitchYin(input, {
   sampleRate, minHz = 50, maxHz = 600, minRms = 1e-5,
   threshold = YIN_THRESHOLD, confidenceFactor = PITCH_CONFIDENCE_FACTOR,
-  workspace = {}, live = false,
+  workspace = {}, live = false, filterHum = false,
 } = {}) {
   if (!input?.length || !Number.isFinite(sampleRate) || sampleRate <= 0 ||
       !(minHz > 0 && maxHz > minHz && maxHz < sampleRate / 2)) return silence;
@@ -30,7 +30,7 @@ export function estimatePitchYin(input, {
   const a1 = 2*(t*t - 1)*b, a2 = (1 - Math.SQRT2*t + t*t)*b;
   const warmup = Math.max(0, input.length - n * stride - Math.ceil(0.03 * sampleRate));
   let x1 = input[warmup], x2 = x1, y1 = 0, y2 = 0;
-  for (let i = warmup; i < input.length - n*stride; i++) {
+  for (let i = warmup; filterHum && i < input.length - n*stride; i++) {
     const x = input[i];
     const y = b * (x - 2*x1 + x2) - a1*y1 - a2*y2;
     x2 = x1; x1 = x; y2 = y1; y1 = y;
@@ -42,6 +42,7 @@ export function estimatePitchYin(input, {
     for (let j = 0; j < stride; j++) {
       const v = input[start + j];
       if (i < size) { sourcePower += v * v; sourceMean += v; }
+      if (!filterHum) { sum += v; continue; }
       const y = b * (v - 2*x1 + x2) - a1*y1 - a2*y2;
       x2 = x1; x1 = v; y2 = y1; y1 = y;
       sum += y;
@@ -143,6 +144,13 @@ export function estimatePitchYin(input, {
   // period win. Require a shorter trough AND several strong overtones at
   // that spacing. H2 alone is insufficient (genuine weak fundamentals).
   if (rate / best <= 65 && rate / best >= 48) {
+    // Keep the original broadband result for ordinary speech. Filtering
+    // every frame shifted low-register pitch and harmonic formant tracks.
+    if (!filterHum) {
+      const filtered = estimatePitchYin(input, {sampleRate, minHz, maxHz, minRms,
+        threshold, confidenceFactor, live, filterHum: true, workspace: workspace.hum ??= {}});
+      if (filtered.hz > 1.8 * rate / best) return filtered;
+    }
     const line = hz => {
       let re = 0, im = 0;
       for (let i = 0; i < n; i++) {
@@ -171,22 +179,21 @@ export function estimatePitchYin(input, {
   let lag = refinePeriod(diff, best, high + 1);
   const confidence = Math.max(0, Math.min(1, 1 - cmnd[best] * confidenceFactor));
   if (rate / lag < minHz * .999 || rate / lag > maxHz * 1.001 || !(confidence > 0.35)) return silence;
-  if (live && rate / lag >= 85) {
+  if (live && 2 * lag <= 0.014 * rate) {
     // Only refine the fractional offset of an already accepted trough
-    // Fade in the extra weight between 85 Hz and two cycles per 14 ms.
+    // with at least two periods in 14 ms.
     // Index 0 is the newest sample. Give the newest 14 ms twice the
     // weight of the preceding 6 ms to follow glides a little more closely.
     // Keep the original lag on disagreement. This cannot change voicing,
     // confidence, the selected harmonic, or the centered LPC/clip analysis.
-    const recent = Math.round(Math.min(0.014 * rate, 1.5 * lag));
-    const blend = Math.min(1, (rate / lag - 85) / (2 / 0.014 - 85));
+    const recent = Math.round(0.014 * rate);
     for (let k = best - 1; k <= best + 1; k++) {
       let older = 0;
       for (let i = recent; i < size; ++i) {
         const delta = samples[i] - samples[i + k];
         older += delta * delta;
       }
-      diff[k] -= 0.5 * blend * older;
+      diff[k] -= 0.5 * older;
     }
     const refined = refinePeriod(diff, best, high + 1);
     if (Math.abs(refined - lag) < 0.003 * lag) lag = refined;
