@@ -12,7 +12,7 @@ function session(seconds = 0) {
     resonancePresent: true, resonanceControl: 0.8, resonanceAbsolute: 0.6,
     resonanceConfidenceV2: 1, formantScaleFitQuality: 1, spectralTiltConfidence: 1,
   });
-  a.metrics.attack = 0.5;
+  a.onsetMeasurement = a.metrics.attack = 0.5;
   return Object.assign(Object.create(VoxBallGame.prototype), {
     analyzer: a, isRunning: true, prosodyScore: 0, pitchDisplayMode: 'hz',
     _avgFrame: 0, _avgWindowSecs: seconds, _avgWindowMaxSecs: 10, _avgRefreshSecs: 0,
@@ -35,6 +35,7 @@ test('Live readouts drop missing measurements and recover even within a paint fr
   assert.equal(game._resonanceReadout(), '80%');
   for (const key of Object.keys(game._avgBuffers)) assert.ok(game._avgSummary(key));
   Object.assign(a, { lastPitch: 0, pitchConfidence: 0, resonancePresent: false, spectralTiltConfidence: 0 });
+  a.onsetMeasurement = null;
   a.metrics.attack = 0;
   game._accumulateMeasurement(1 / 60);
   assert.equal(game._pitchReadout(), '— Hz');
@@ -137,4 +138,41 @@ test('the resonance ring fades during gaps rather than renewing a held reading',
   assert.ok(game._resPresence < present);
   for (let i = 0; i < 12; i++) game._updateResonanceDisplay(0.1);
   assert.equal(game._resDisplayValue, null);
+});
+
+test('readout shows physical spacing from the admitted frames only, and labels the full semitone span', () => {
+  const game = session(3);
+  Object.assign(game.analyzer, { formantScaleHz: 1000, lastPitch: 100 });
+  for (let i = 0; i < 5; i++) game._accumulateMeasurement(1 / 60);
+  Object.assign(game.analyzer, { formantScaleHz: 1100, lastPitch: 200 });
+  for (let i = 0; i < 5; i++) game._accumulateMeasurement(1 / 60);
+  Object.assign(game.analyzer, { formantScaleHz: 2000, resonanceHeld: true });
+  game._accumulateMeasurement(1 / 60);
+  assert.equal(game._avgSummary('resonance').n, 10);
+  assert.equal(game._resonanceReadout(true), '80% · ≈1050 Hz spacing');
+  assert.match(game._pitchReadout(true), /12\.0 st span/);
+  game._avgWindowSecs = 0;
+  assert.equal(game._resonanceReadout(true), '—');
+  assert.doesNotMatch(game._pitchReadout(true), /st span/);
+});
+
+test('onset is one event even while the animation decays, and missing harmonics produce no dB value', () => {
+  const game = session(3);
+  game.weightMode = 'h1h2';
+  game._accumulateMeasurement(1 / 60);
+  game.analyzer.onsetMeasurement = null;
+  for (let i = 0; i < 8; i++) {
+    game.analyzer.metrics.attack *= 0.9;
+    game._accumulateMeasurement(1 / 60);
+  }
+  assert.equal(game._avgBuffers.attack.length, 1);
+  assert.equal(game._avgSummary('attack').mean, 0.5);
+  assert.equal(game._weightReadout(), 'H1–H2 · — dB');
+  game.analyzer.onsetMeasurement = 0;
+  game._accumulateMeasurement(1 / 60);
+  assert.equal(game._avgSummary('attack').mean, 0.25);
+  game._avgWindowSecs = 0;
+  assert.equal(game._attackReadout(), 'Last 0% · Gradual');
+  game._avgBuffers.attack.at(-1).t -= 3;
+  assert.equal(game._attackReadout(), '—');
 });

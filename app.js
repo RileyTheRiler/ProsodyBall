@@ -1,10 +1,11 @@
+import { sampleHistory, drawHistory, pitchAxis, sizeChart } from './meter-charts.js';
 import { approach, baseRadius, canvasScale, drawGround, drawOrb, drawSky, frameBall, groundHeight, makeSky } from './voice-scene.js';
 import { alertValue, measuredPitch, measuredResonance, LiveGuidance, roomCheckMessage } from './live-feedback.js';
 import { F3_FLOOR_HZ, hasRhoticBand, LpcEstimator, periodicEvidence, supportedFormantBand } from './formant-estimator.js';
 import { attachCapture, clippedWindow, captureSuffix } from './audio-capture.js';
 import { RecordingReview } from './recording-review.js';
 import { safeStorage } from './safe-storage.js';
-import { computeProsodyScore, computeRawProsody, pitchHzToPosition, getMicDiagnostics, ensureAudioContextRunning, clamp01, computeFrameReliability, normalizeAgainstPercentiles, normalizeAgainstRange, computeWeightTarget, computeAttackHardness, computeGenderScore, genderScoreToHue, computeSpectralCentroid, fitFormantDispersion, formantEstimateConfidence, computeCepstrum, computeCPP, computeGenderScoreMulti, computeModalF0Femininity, computeSibilantFemininity, dispersionToFemininity, cppToFemininity, aPosterioriSnrDb, snrToConfidence, snrTier, adaptiveOverSubtraction, NOISE_PROFILE_UPDATE_RATE, steadyStateWeight, selectResonanceMethod, FEMINIZATION_CUE_WEIGHTS, MASCULINIZATION_CUE_WEIGHTS, pitchHzToLogPosition, semitoneSpread, noiseCalibrationKeepMask, roomCheckLooksLikeSpeech, summarizeVoiceCloud, voiceMapZoneFromRules, fitPersonalRange, rangeFromExtremeSamples, summarizeClipMetrics, summarizePhraseTake, fitFormantScale, formantPatternResiduals, resonanceAbsoluteV2, poolFormantScale, resonanceScoreV1, classifyVowel, f2PositionFromResidual, normalizeResidualScale, VOWEL_TEMPLATE_FORMANTS, VOWEL_TEMPLATES, adaptVowelTemplates, ResonanceAggregator, frameValidity, formantMeasurementNoise, crossEstimatorAgreement, resonanceConfidence, RESONANCE_CONFIDENCE_FLOOR, spectralBrightness, windowHomogeneity, rhoticFromRho, residualScaleFactor, selectLpcCeiling, LPC_DEFAULT_CEILING_HZ, LPC_CEILING_CANDIDATES_HZ, LPC_CEILING_MIN_FRAMES, FORMANT_NOISE_F0_REF_HZ, formantMaskedByNoise, FORMANT_MASK_MIN_SNR_DB } from './dsp-utils.js';
+import { computeProsodyScore, computeRawProsody, getMicDiagnostics, ensureAudioContextRunning, clamp01, computeFrameReliability, normalizeAgainstPercentiles, normalizeAgainstRange, computeWeightTarget, computeAttackHardness, genderScoreToHue, computeSpectralCentroid, fitFormantDispersion, formantEstimateConfidence, computeCepstrum, computeCPP, computeGenderScoreMulti, computeModalF0Femininity, computeSibilantFemininity, dispersionToFemininity, cppToFemininity, aPosterioriSnrDb, snrToConfidence, snrTier, adaptiveOverSubtraction, NOISE_PROFILE_UPDATE_RATE, steadyStateWeight, selectResonanceMethod, FEMINIZATION_CUE_WEIGHTS, MASCULINIZATION_CUE_WEIGHTS, pitchHzToLogPosition, semitoneSpread, noiseCalibrationKeepMask, roomCheckLooksLikeSpeech, summarizeVoiceCloud, voiceMapZoneFromRules, fitPersonalRange, rangeFromExtremeSamples, summarizeClipMetrics, summarizePhraseTake, fitFormantScale, formantPatternResiduals, resonanceAbsoluteV2, poolFormantScale, resonanceScoreV1, classifyVowel, f2PositionFromResidual, normalizeResidualScale, VOWEL_TEMPLATE_FORMANTS, VOWEL_TEMPLATES, adaptVowelTemplates, ResonanceAggregator, frameValidity, formantMeasurementNoise, crossEstimatorAgreement, resonanceConfidence, RESONANCE_CONFIDENCE_FLOOR, spectralBrightness, windowHomogeneity, rhoticFromRho, residualScaleFactor, selectLpcCeiling, LPC_DEFAULT_CEILING_HZ, LPC_CEILING_CANDIDATES_HZ, LPC_CEILING_MIN_FRAMES, FORMANT_NOISE_F0_REF_HZ, formantMaskedByNoise, FORMANT_MASK_MIN_SNR_DB } from './dsp-utils.js';
 import {
   RESONANCE_METRIC_VERSION, RESONANCE_SCALE_ABSOLUTE, RESONANCE_SCALE_CONTROL,
   RESONANCE_POPULATION_SPAN, RESONANCE_PROFILE_KEY,
@@ -494,6 +495,8 @@ export class VoiceAnalyzer {
     this.attackWindowTimer = -1; // <0 = inactive; >=0 = counting up during capture window
     this.attackRiseCeiling = 0.02;
     this.attackImpulse = 0;
+    this.onsetMeasurement = null;
+    this.harmonicDifferenceDb = null;
     this.attackPeakTime = 0;     // time (s) into the onset window at which the rise peaked
     this.attackRiseHardness = 0; // latched per-onset rise-rate hardness (display sub-cue)
     this.attackAbruptness = 0;   // latched per-onset onset abruptness (display sub-cue)
@@ -908,6 +911,8 @@ export class VoiceAnalyzer {
     this.attackWindowTimer = -1;
     this.attackRiseCeiling = 0.02;
     this.attackImpulse = 0;
+    this.onsetMeasurement = null;
+    this.harmonicDifferenceDb = null;
     this.attackPeakTime = 0;
     this.attackRiseHardness = 0;
     this.attackAbruptness = 0;
@@ -1466,6 +1471,8 @@ export class VoiceAnalyzer {
   _analyzeFrame(dt, now) {
     if (this.feedbackPaused) return;
     this.lastAnalysisAt = performance.now();
+    this.onsetMeasurement = null;
+    this.harmonicDifferenceDb = null;
     this.inputClipped = clippedWindow(this.timeDomainData);
     if (this.inputClipped) {
       if (this.captureStats) this.captureStats.clipped++;
@@ -1747,6 +1754,7 @@ export class VoiceAnalyzer {
     
     // Ambient spectral tilt describes the room, not a calibrated microphone response.
     this.spectralTiltRawDb = rawTiltDb;
+    this.hasBandBalance = eLowTilt > eps && eHighTilt > eps;
 
     // EMA smoothing to reduce frame jitter while preserving control latency.
     const tiltAlpha = 0.16;
@@ -1784,9 +1792,8 @@ export class VoiceAnalyzer {
     this.spectralTiltConfidence += (tiltConfidenceGate - this.spectralTiltConfidence) * 0.2;
 
     // ====== H1–H2 (open quotient / breathiness cue for weight) ======
-    // Amplitude of the 1st vs 2nd harmonic (dB). High H1-H2 = open/breathy/light; low or
-    // negative = pressed/heavy. As a ratio of two nearby harmonics it is largely immune to
-    // microphone colouration, complementing the (mic-sensitive) absolute spectral tilt.
+    // The raw difference between harmonic levels also depends on formants,
+    // microphone response and pitch. Show it only when both peaks have energy.
     if (pitch > 0 && this.pitchConfidence > 0.4 && activeF0 > 0) {
       const hSearch = Math.max(1, Math.floor((activeF0 / fftBinHz) * 0.25));
       const harmonicPeakDb = (centerHz) => {
@@ -1800,6 +1807,7 @@ export class VoiceAnalyzer {
       const h1 = harmonicPeakDb(activeF0);
       const h2 = harmonicPeakDb(activeF0 * 2);
       if (isFinite(h1) && isFinite(h2)) {
+        if (Math.min(h1, h2) > -95) this.harmonicDifferenceDb = h1 - h2;
         this.h1h2SmoothedDb += ((h1 - h2) - this.h1h2SmoothedDb) * 0.16;
         this.h1h2Confidence += (clamp01(this.pitchConfidence) - this.h1h2Confidence) * 0.2;
       }
@@ -2322,6 +2330,9 @@ export class VoiceAnalyzer {
         // rise-rate hardness (steepness of the energy onset) vs onset abruptness (timing).
         this.attackRiseHardness = clamp01(this.attackRisePeak / Math.max(1e-6, this.attackRiseCeiling));
         this.attackAbruptness = onsetAbruptness;
+        // Keep one value per voiced onset. The visual impulse decays over
+        // many frames and would count strong onsets more than once.
+        if (pitch > 0 && this.pitchConfidence > 0.35) this.onsetMeasurement = hardness;
         this.attackWindowTimer = -1; // close window
       }
     }
@@ -2422,7 +2433,7 @@ export class VoiceAnalyzer {
     // a gate-rejected frame gets 0 instead, because that floor is what would let a
     // running fan keep nudging the meters all session.
     this.frameConfidence = reliableFrame ? confidenceGate : (this.isSpeechFrame ? 0.15 : 0);
-    this.onMeasurement?.(dt);
+    this.onMeasurement?.(dt, now);
   }
 
   // The Phase-2 session summary (docs/RESONANCE_REDESIGN.md §5), in both aggregation modes.
@@ -3732,7 +3743,7 @@ export class VoxBallGame {
     this.canvas = document.getElementById('gameCanvas');
     this.ctx = this.canvas.getContext('2d');
     this.analyzer = new VoiceAnalyzer();
-    this.analyzer.onMeasurement = dt => this._accumulateMeasurement(dt);
+    this.analyzer.onMeasurement = (dt, end) => this._accumulateMeasurement(dt, end);
     this.analysisClock = new AnalysisClock();
     this.isRunning = false;
     this._isStarting = false; // guard for startGame/stopGame race
@@ -3989,36 +4000,18 @@ export class VoxBallGame {
     // ====== EXPANDED METRICS STATE ======
     this.metersExpanded = false;
     this.metricPopupOpen = null; // null or metric key string
-    this._metricHistoryMax = 120; // ~2 seconds at 60fps (default)
-    this._metricHistoryMaxLong = 600; // ~10 seconds at 60fps (pitch, bounce)
-    this._metricHistory = {
-      pitch: [],       // raw Hz values
-      resonance: [],   // 0-1 resonance score
-      bounce: [],      // 0-1
-      vowels: [],      // 0-1
-      attack: [],      // 0-1 onset hardness
-      weight: [],      // 0-1 perceived heaviness
-    };
+    this._metricHistory = []; // last ten seconds, sampled on the analysis clock
+    this._lastChartPaint = -Infinity;
     this._vowelPlotPoints = []; // {x, y} for F1/F2 scatter
     this._vowelPlotMax = 80;
 
     // ====== VOICE MAP (pitch × resonance constellation) ======
-    // Session-long cloud of confidence-weighted {t, hz, res, score, w} samples on the
-    // pitch(log-Hz) × resonance plane. Sampled ~10×/s inside _pushAvgSamples — which runs
-    // unconditionally every frame — so the cloud accumulates even while the panel is closed;
-    // it is only *rendered* when the Voice Map card or popup is visible.
+    // Recent paired measurements. Color follows resonance position only.
     this._voiceMapPoints = [];
     this._voiceMapMax = 900;      // ≈90 s of confident voicing at 10 samples/s
     this._voiceMapLastPush = 0;
     this._voiceMapStats = null;   // throttled summarizeVoiceCloud output
     this._voiceMapStatsAt = 0;
-    // Background hue-field canvases keyed by size+palette. A Map (not a single slot) because
-    // the card and the focus popup render at different sizes in the same frame — a single
-    // cache would rebuild the field twice per frame while the popup is open.
-    this._voiceMapBgCache = new Map();
-    // Vocal-attack orb animation: condenses gas→solid on each onset at a speed set by the
-    // measured onset hardness, then evaporates. (Weight orb reads m.weight directly.)
-    this._attackOrb = { solidity: 0, prevAttack: 0, hardness: 0, lastT: 0 };
 
     // ====== WHAT THE USER SEES WHEN THERE IS NO READING (§5 Phase 4, §6) ======
     //
@@ -4057,7 +4050,7 @@ export class VoxBallGame {
     // bars/orbs/graphs stay instantaneous. Buffers are TIME-stamped and fed every frame.
     this._avgWindowSecs = 3.0;        // selectable window length; 0 ⇒ "Live" (instantaneous)
     this._avgWindowMaxSecs = 10;      // retain up to this much history so window switches are instant
-    this._avgRefreshSecs = 0.6;       // throttle: only recompute the displayed number this often
+    this._avgRefreshSecs = 0.25;       // throttle: only recompute the displayed number this often
     this._avgBuffers = { pitch: [], resonance: [], attack: [], weight: [] };
     this._avgCache = {};              // last computed summary per metric (or null)
     this._avgLastRefresh = -Infinity;         // performance.now()/1000 of last cache recompute
@@ -4065,7 +4058,7 @@ export class VoxBallGame {
     this._avgLastFrameId = -1;
     // Per-metric display modes (mirrors the Resonance method selector the user likes)
     this.pitchDisplayMode = 'hz';     // 'hz' | 'note' | 'range'
-    this.weightMode = 'combined';     // 'combined' | 'tilt' | 'h1h2'
+    this.weightMode = 'tilt';         // 'tilt' | 'h1h2'
     this.attackMode = 'combined';     // 'combined' | 'rise' | 'abrupt'
 
     this.resize();
@@ -4182,6 +4175,8 @@ export class VoxBallGame {
     this.width = width;
     this.height = height;
     this._scale = dpr;
+    this.canvas.parentElement.classList?.toggle('short-stage', height < 116);
+    this.canvas.parentElement.classList?.toggle('tiny-stage', height < 54);
     this.canvas.width = Math.max(1, Math.round(width * dpr));
     this.canvas.height = Math.max(1, Math.round(height * dpr));
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -6339,7 +6334,7 @@ export class VoxBallGame {
       this._voiceMapStats = null;
       this._voiceMapStatsAt = this._voiceMapLastPush = 0;
       this._vowelPlotPoints.length = 0;
-      for (const history of Object.values(this._metricHistory)) history.length = 0;
+      this._metricHistory.length = 0;
       this._resPresence = 0;
       this._resDisplayValue = this._lastBulbResonance = null;
       this.syllableTimes = [];
@@ -6438,6 +6433,8 @@ export class VoxBallGame {
 
     const stopGame = async (showSummary = true) => {
       stopCamera();
+      if (this.metricPopupOpen) this._closeMetricPopup();
+      if (this.metersExpanded) document.getElementById('metersExpandToggle').click();
       toggleTools(false);
       this.review?.close();
       // Clear any pending timeouts from the game session
@@ -6532,7 +6529,7 @@ export class VoxBallGame {
 
     // Keyboard shortcuts
     document.addEventListener('keydown', (e) => {
-      if (e.defaultPrevented || this.review?.active || e.altKey || e.ctrlKey || e.metaKey) return;
+      if (e.defaultPrevented || this.review?.active || this.metricPopupOpen || e.altKey || e.ctrlKey || e.metaKey) return;
       if (e.code === 'Escape' && !sessionTools.hidden) {
         e.preventDefault();
         toggleTools(false, true);
@@ -6569,11 +6566,6 @@ export class VoxBallGame {
         document.getElementById('voiceRecBtn')?.click();
       }
       if (e.code === 'Escape') {
-        // Close metric popup first if open
-        if (this.metricPopupOpen) {
-          this._closeMetricPopup();
-          return;
-        }
         setSimplePanelVisibility(helpTooltip, helpBtn, false);
         setSimplePanelVisibility(vibPanel, vibBtn, false);
         setSimplePanelVisibility(recordingsDrawer, recordingsBtn, false);
@@ -6710,11 +6702,10 @@ export class VoxBallGame {
       teleprompterCustomBtn.classList.toggle('active', this.teleprompterMode === 'custom');
     });
 
-    // Resonance method is selectable from two places — the compact meters bar (desktop) and the
-    // expanded metrics panel's Resonance card (reachable on mobile). Route both through one apply
-    // that resets the smoothed formants for a clean comparison and keeps the two <select>s in sync.
-    const resMethodSelectIds = ['resMethodSelect', 'resMethodSelectExpanded'];
-    const applyResonanceMethod = (value) => {
+    // This selector controls the vowel plot. The spacing estimate is independent.
+    document.getElementById('resMethodSelect')?.addEventListener('change', (event) => {
+      const value = event.target.value;
+      this._vowelPlotPoints.length = 0;
       this.analyzer.resonanceMethod = value;
       // Reset smoothed values when switching methods for clean comparison
       this.analyzer.smoothF1 = 500;
@@ -6729,31 +6720,31 @@ export class VoxBallGame {
       this.analyzer.formantSteadiness = 1;
       this.analyzer._prevResF1 = 0;
       this.analyzer._prevResF2 = 0;
-      for (const id of resMethodSelectIds) {
-        const el = document.getElementById(id);
-        if (el && el.value !== value) el.value = value;
-      }
-    };
-    for (const id of resMethodSelectIds) {
-      const el = document.getElementById(id);
-      if (!el) continue;
-      el.addEventListener('change', (e) => applyResonanceMethod(e.target.value));
-      // The expanded selector sits inside a metric card whose click opens the focus popup —
-      // stop the tap on the dropdown from also triggering that.
-      el.addEventListener('click', (e) => e.stopPropagation());
-    }
+    });
 
-    // Readout-display mode selectors (mirror the resonance method selector). These are
-    // display/selection only — they never change analyzer.metrics.* — and force an immediate
-    // cache recompute so the readout updates on the next frame instead of after the throttle.
     const bindReadoutSelect = (id, apply) => {
       const el = document.getElementById(id);
       if (el) el.addEventListener('change', (e) => { apply(e.target.value); this._avgLastRefresh = -Infinity; this._avgLastFrameId = -1; });
     };
-    bindReadoutSelect('pitchDisplaySelect', (v) => { this.pitchDisplayMode = v; });
+    bindReadoutSelect('pitchDisplaySelect', (v) => { this.pitchDisplayMode = v; this._restorePitchRange = false; });
     bindReadoutSelect('weightModeSelect', (v) => { this.weightMode = v; });
     bindReadoutSelect('attackModeSelect', (v) => { this.attackMode = v; });
-    bindReadoutSelect('avgWindowSelect', (v) => { this._avgWindowSecs = parseFloat(v) || 0; });
+    bindReadoutSelect('avgWindowSelect', (v) => {
+      this._avgWindowSecs = parseFloat(v) || 0;
+      document.getElementById('meterWindow').textContent = this._avgWindowSecs ? v + 's avg' : 'Live';
+      // A single measurement has no pitch range. Keep the previous display
+      // choice for the next time a window is selected.
+      const display = document.getElementById('pitchDisplaySelect');
+      const range = display.querySelector('[value="range"]');
+      range.disabled = !this._avgWindowSecs;
+      if (range.disabled && display.value === 'range') {
+        this._restorePitchRange = true;
+        display.value = this.pitchDisplayMode = 'hz';
+      } else if (!range.disabled && this._restorePitchRange) {
+        display.value = this.pitchDisplayMode = 'range';
+        this._restorePitchRange = false;
+      }
+    });
 
     // ---- Voice recorder: always-available Record + Play-last controls in the top bar ----
     // Reuses the analyser-based recorder (startRecording/stopRecording) and the recordings
@@ -6845,15 +6836,12 @@ export class VoxBallGame {
       metersPanel.classList.toggle('expanded', this.metersExpanded);
       appEl.classList.toggle('meters-open', this.metersExpanded);
       metersExpandToggle.setAttribute('aria-expanded', this.metersExpanded ? 'true' : 'false');
-      metersExpandToggle.setAttribute('aria-label', this.metersExpanded ? 'Collapse metrics' : 'Expand metrics');
-      // Reflow the game canvas after panel height changes so the ball/ground stay in view.
-      requestAnimationFrame(() => this.resize());
-      // Expansion animation shifts layout over ~300ms; run one more resize after it settles.
-      setTimeout(() => this.resize(), 320);
-      // Size canvases after layout settles
-      if (this.metersExpanded) {
-        requestAnimationFrame(() => this._sizeExpandedCanvases());
-      }
+      document.getElementById('meterToggleTitle').textContent = this.metersExpanded ? 'Hide' : 'Charts';
+      if (this.metersExpanded) metersExpanded.scrollTop = 0;
+      requestAnimationFrame(() => {
+        this.resize();
+        if (this.metersExpanded) this._sizeExpandedCanvases();
+      });
     });
 
     // ====== BALL CAMERA ZOOM CONTROLS ======
@@ -6871,7 +6859,7 @@ export class VoxBallGame {
     zoomOutBtn.addEventListener('click', () => adjustZoom(-ZOOM_STEP));
 
     // Metric card click → open popup
-    metersExpanded?.querySelectorAll('.metric-card').forEach(card => {
+    metersPanel?.querySelectorAll('button[data-metric]').forEach(card => {
       card.addEventListener('click', () => {
         const metric = card.dataset.metric;
         this._openMetricPopup(metric);
@@ -6886,7 +6874,7 @@ export class VoxBallGame {
       if (e.target === popupBackdrop) this._closeMetricPopup();
     });
     const voiceMapResetBtn = document.getElementById('voiceMapResetBtn');
-    voiceMapResetBtn?.addEventListener('click', () => this._resetVoiceMapForNewSpeaker(voiceMapResetBtn));
+    voiceMapResetBtn?.addEventListener('click', () => this._clearVoiceMap(voiceMapResetBtn));
 
     const syncMotionToggleLabel = () => {
       if (!motionToggle) return;
@@ -7649,7 +7637,7 @@ export class VoxBallGame {
   }
 
   // Called once per completed analysis window, independently of paint frequency.
-  _accumulateMeasurement(dt) {
+  _accumulateMeasurement(dt, end) {
     const a = this.analyzer;
     if (a.feedbackPaused) return;
     if (this._avgBuffers && this._readoutEpoch !== a.resonanceEpoch) {
@@ -7657,7 +7645,14 @@ export class VoxBallGame {
       this._avgBuffers.resonance.length = 0;
       this._avgLastRefresh = -Infinity;
     }
-    if (!this.isRunning || this.calibrationWizard?.isWizardLoopActive || !a.isSpeechFrame) return;
+    if (!this.isRunning || this.calibrationWizard?.isWizardLoopActive) return;
+    // Anchor sample-clock timestamps to the same clock used for drawing.
+    // Multiple callbacks after a short stall keep their relative times.
+    const now = performance.now() / 1000;
+    const lag = a.capture && Number.isFinite(end) ? Math.max(0, a.audioCtx.currentTime - end) : 0;
+    const t = Math.max(this._metricHistory?.at(-1)?.t ?? 0, now - lag);
+    if (this._metricHistory) sampleHistory(this._metricHistory, a, t);
+    if (!a.isSpeechFrame || a.inputClipped) return;
     const sess = this.session;
     if (sess.resonanceSpanId !== a.resonanceSpanId) {
       // Control values on either side of recalibration use different scales.
@@ -7665,6 +7660,8 @@ export class VoxBallGame {
       sess.resonanceSpanId = a.resonanceSpanId;
       this._avgBuffers.resonance.length = 0;
       this._voiceMapPoints.length = 0;
+      this._voiceMapStats = null;
+      if (this._metricHistory) for (const point of this._metricHistory) point.resonance = null;
       this._avgLastRefresh = -Infinity;
     }
     const alpha = 1 - Math.pow(1 - 0.12 * a.frameConfidence, dt * 60);
@@ -7716,7 +7713,7 @@ export class VoxBallGame {
       }
     }
 
-    this._pushAvgSamples(resonanceWeight);
+    this._pushAvgSamples(resonanceWeight, t);
 
     // Sample prosody score every 0.5s for sparkline
     sess.prosodySampleTimer += dt;
@@ -8612,51 +8609,36 @@ export class VoxBallGame {
   updateMeters() {
     this._triggerMetricHighlight('articulation', 0.72);
 
-    // Cache the DOM lookups — this runs every frame, and getElementById/querySelector
-    // ten times per frame is pure waste. The static 3px indicator width is set once here too.
     if (!this._meterEls) {
       this._meterEls = {
         pitch: document.getElementById('meterPitch'),
         valPitch: document.getElementById('valPitch'),
         resonance: document.getElementById('meterResonance'),
         valResonance: document.getElementById('valResonance'),
-        highlight: {
-          tempo: document.querySelector('.meter-tempo .meter-label'),
-          articulation: document.querySelector('.meter-artic .meter-label'),
-        },
-        mapSplatter: document.getElementById('mapSplatter'),
+        scale: document.getElementById('liveScaleLabel'),
         pitchStatus: document.getElementById('pitchProfileLearned'),
         tiltStatus: document.getElementById('tiltProfileLearned'),
         resonanceStatus: document.getElementById('resonanceProfileLearned'),
         confidenceStatus: document.getElementById('frameConfidenceLabel'),
       };
-      this._meterEls.pitch.style.width = '3px';
-      this._meterEls.resonance.style.width = '3px';
     }
     const els = this._meterEls;
-
-    // Pitch meter — position-based indicator (not fill width). The bar tracks the live pitch;
-    // the numeric readout shows a windowed average (formatted per the Pitch display mode).
-    // Map 80-300 Hz to 0-100% position on the gradient bar
     const hz = this.calibrationWizard?.isWizardLoopActive ? null : measuredPitch(this.analyzer);
+    const resonance = hz != null ? measuredResonance(this.analyzer) : null;
     els.pitch.style.opacity = hz == null ? '0' : '1';
-    if (hz != null) els.pitch.style.left = (pitchHzToPosition(hz, 80, 300) * 100) + '%';
-    els.valPitch.textContent = this._pitchReadout();
+    if (hz != null) els.pitch.style.left = pitchAxis(hz) * 100 + '%';
+    els.resonance.style.opacity = resonance == null ? '0' : '1';
+    if (resonance != null) els.resonance.style.left = clamp01(resonance) * 100 + '%';
+    const pitchText = this._pitchReadout();
+    const resText = this._resonanceReadout();
+    if (els.valPitch.textContent !== pitchText) els.valPitch.textContent = pitchText;
+    if (els.valResonance.textContent !== resText) els.valResonance.textContent = resText;
 
-    // Resonance meter — position-based indicator like pitch; numeric readout = windowed average.
-    //
-    // NO READING: the indicator FADES OUT rather than parking somewhere. A greyed-out marker
-    // still sitting at 62% is a position claim, and there is no position to claim.
-    const resPos = this._resDisplayValue != null ? this._resDisplayValue : 0.5;
-    els.resonance.style.left = (resPos * 100) + '%';
-    els.resonance.style.opacity = hz != null && measuredResonance(this.analyzer) != null ? '1' : '0';
-    els.valResonance.textContent = this._resonanceReadout();
-
-    for (const [k, el] of Object.entries(els.highlight)) {
-      this.metricHighlightTimers[k] = Math.max(0, this.metricHighlightTimers[k] - 1 / 60);
-      if (el) el.classList.toggle('active-ping', this.metricHighlightTimers[k] > 0);
-    }
-    if (els.mapSplatter) els.mapSplatter.classList.toggle('active-ping', this.metricHighlightTimers.articulation > 0);
+    const now = performance.now();
+    if (now - this._lastProfilePaint < 250) return;
+    this._lastProfilePaint = now;
+    if (els.scale) els.scale.textContent = this.analyzer.resonanceProfileV2
+      ? 'Resonance uses your calibrated range.' : 'Resonance uses the default range.';
 
     const pitchStatus = els.pitchStatus;
     const tiltStatus = els.tiltStatus;
@@ -8790,9 +8772,8 @@ export class VoxBallGame {
   // averages reflect actual phonation, not silence). Called unconditionally from the render
   // loop — independent of whether the expanded panel is open — so the always-visible HUD
   // readouts have history to average.
-  _pushAvgSamples(resonanceWeight) {
-    const a = this.analyzer, m = a.metrics;
-    const t = performance.now() / 1000;
+  _pushAvgSamples(resonanceWeight, t = performance.now() / 1000) {
+    const a = this.analyzer;
     const B = this._avgBuffers;
     const frame = ++this._avgFrame;
 
@@ -8801,41 +8782,27 @@ export class VoxBallGame {
     }
     if (resonanceWeight > 0) {
       B.resonance.push({
-        frame, t, f1: a.canonicalF1 || a.smoothF1, f2: a.canonicalF2 || a.smoothF2,
+        frame, t, spacing: a.formantScaleHz,
         res: a.resonanceControl, w: resonanceWeight,
       });
     }
-    if (m.attack > 0.02) {
-      B.attack.push({ frame, t, v: m.attack, rise: a.attackRiseHardness, abrupt: a.attackAbruptness });
+    if (a.onsetMeasurement != null && measuredPitch(a) != null) {
+      B.attack.push({ frame, t, v: a.onsetMeasurement, rise: a.attackRiseHardness, abrupt: a.attackAbruptness });
     }
-    if (a.spectralTiltConfidence > 0.2) {
-      B.weight.push({ frame, t, v: m.weight, tilt: 1 - a.spectralWeight, h1h2: a.h1h2SmoothedDb });
+    if (a.spectralTiltConfidence > 0.2 && measuredPitch(a) != null) {
+      B.weight.push({ frame, t, tilt: a.hasBandBalance ? a.spectralTiltRawDb : null, h1h2: a.harmonicDifferenceDb });
     }
 
-    // Voice Map cloud — one confidence-weighted sample per ~100 ms of confident voicing.
-    // The per-sample score is the pure pitch+resonance blend (not smoothGenderScore, which
-    // only updates in gender color mode), so map tinting works in every mode and matches
-    // the background field, which is painted with the same function.
-    if (t - this._voiceMapLastPush >= 0.1 &&
-        a.currentPitch > 0 && a.smoothPitchHz > 0 && a.pitchConfidence > 0.35 &&
-        resonanceWeight > 0 && a.resonancePresent && a.resonanceConfidenceV2 > 0.2) {
-      this._voiceMapPoints.push({
-        t,
-        hz: a.smoothPitchHz,
-        // The map's Y AXIS is the displayed axis, so it is control. Its TINT is a perceived-
-        // gender score, so that reads absolute — the same split as everywhere else, and the
-        // reason the two are named separately here rather than sharing one variable.
-        res: clamp01(a.resonanceControl),
-        score: computeGenderScore({
-          pitchHz: a.smoothPitchHz,
-          resonance: clamp01(a.resonanceAbsolute),
-          pitchConfidence: a.pitchConfidence,
-          formantConfidence: a.formantConfidence,
-        }),
-        w: clamp01(a.frameConfidence),
-      });
+    if (t - this._voiceMapLastPush >= 0.1 && resonanceWeight > 0 && a.resonanceConfidenceV2 > 0.2) {
+      this._voiceMapPoints.push({ t, hz: a.lastPitch, res: clamp01(a.resonanceControl), w: clamp01(a.frameConfidence) });
       if (this._voiceMapPoints.length > this._voiceMapMax) this._voiceMapPoints.shift();
       this._voiceMapLastPush = t;
+    }
+
+    if (this._vowelPlotPoints && measuredPitch(a) != null && a.formantConfidence > 0.25 &&
+        a._f1Age === 0 && a._f2Age === 0 && t - (this._vowelPlotPoints.at(-1)?.t ?? -1) >= 0.04) {
+      this._vowelPlotPoints.push({ x: a.smoothF2, y: a.smoothF1, t });
+      if (this._vowelPlotPoints.length > this._vowelPlotMax) this._vowelPlotPoints.shift();
     }
 
     // Evict samples older than the retained max so buffers stay bounded; the active window
@@ -8843,16 +8810,21 @@ export class VoxBallGame {
     const cutoff = t - this._avgWindowMaxSecs;
     for (const k in B) {
       const buf = B[k];
-      while (buf.length && buf[0].t < cutoff) buf.shift();
+      while (buf.length > 640 || (buf.length && buf[0].t < cutoff)) buf.shift();
     }
   }
 
   // Throttled accessor: returns a cached per-metric summary (or null when there aren't enough
   // samples). The whole cache is recomputed at most every _avgRefreshSecs so the displayed
   // numbers read calmly even though samples arrive at 60fps.
-  _avgSummary(metric) {
+  _avgSummary(metric, includeRecentOnset = false) {
     const t = performance.now() / 1000;
-    if (this.analyzer.feedbackPaused || this.analyzer.inputClipped || this.calibrationWizard?.isWizardLoopActive) return null;
+    if (this.analyzer.feedbackPaused || this.analyzer.inputClipped || this.calibrationWizard?.isWizardLoopActive ||
+        (this.analyzer.audioCtx?.state && this.analyzer.audioCtx.state !== 'running')) return null;
+    if (includeRecentOnset && metric === 'attack' && this._avgWindowSecs <= 0) {
+      const last = this._avgBuffers.attack.at(-1);
+      return last && t - last.t <= 2 ? { mean: last.v, meanRise: last.rise, meanAbrupt: last.abrupt } : null;
+    }
     if (this._avgWindowSecs <= 0) {
       // Gaps and clipping invalidate the analyzer without emitting another measurement.
       if (!this.isRunning || !this.analyzer.isSpeechFrame) return null;
@@ -8895,75 +8867,43 @@ export class VoxBallGame {
       } else this._avgCache.pitch = null;
     }
 
-    // Resonance — CONFIDENCE-WEIGHTED mean of the adaptive 0-1 resonance score (the same score
-    // that drives the meter bar position), bucketed into a plain-language 5-tier descriptor.
-    // F1/F2 are kept only as supporting detail, not shown as raw numbers to the user.
-    //
-    // Also reports how much that descriptor is worth. Two things separate a settled reading
-    // from a lucky one, and neither was visible before:
-    //   - `effectiveN` (Kish): the number of full-confidence frames this window is *equivalent*
-    //     to. Twenty barely-admitted frames are not twenty measurements.
-    //   - `sd`: the weighted spread. A window straddling a tier edge reports a descriptor that
-    //     will flip on the next frame; one sitting inside a tier reports a stable one.
+    // Both readings use exactly the same admitted samples and weights.
+    // Spacing is a physical estimate. The percentage also depends on the
+    // selected span and can saturate at either end of that range.
     {
       const s = within(B.resonance);
       if (s.length >= MIN_N) {
-        let wSum = 0, wSqSum = 0, f1 = 0, f2 = 0, res = 0;
+        let wSum = 0, wSqSum = 0, spacing = 0, spacingWeight = 0, res = 0;
         for (const p of s) {
-          const w = p.w;
-          wSum += w; wSqSum += w * w;
-          f1 += p.f1 * w; f2 += p.f2 * w; res += p.res * w;
+          wSum += p.w;
+          wSqSum += p.w * p.w;
+          res += p.res * p.w;
+          if (Number.isFinite(p.spacing) && p.spacing > 0) {
+            spacing += p.spacing * p.w;
+            spacingWeight += p.w;
+          }
         }
-        const meanF1 = f1 / wSum, meanF2 = f2 / wSum, meanRes = res / wSum;
-        let varRes = 0;
-        for (const p of s) {
-          const w = p.w;
-          const d = p.res - meanRes;
-          varRes += d * d * w;
-        }
-        const sdRes = Math.sqrt(varRes / wSum);
-        const effectiveN = wSqSum > 0 ? (wSum * wSum) / wSqSum : 0;
-        const descriptor = meanRes >= 0.8 ? 'Bright'
-          : meanRes >= 0.6 ? 'Bright Mid'
-          : meanRes >= 0.4 ? 'Mid'
-          : meanRes >= 0.2 ? 'Dark Mid'
-          : 'Dark';
-        // Distance to the nearest tier edge, in units of the reading's own spread. Below ~1 the
-        // descriptor is inside the noise and should not be presented as settled.
-        const edges = [0.2, 0.4, 0.6, 0.8];
-        const edgeGap = Math.min(...edges.map((e) => Math.abs(meanRes - e)));
-        const margin = sdRes > 1e-6 ? edgeGap / sdRes : Infinity;
-        const reliability = (effectiveN >= 8 && margin >= 1) ? 'settled'
-          : (effectiveN >= 4) ? 'provisional'
-          : 'unsettled';
-        this._avgCache.resonance = {
-          n: s.length, effectiveN, meanF1, meanF2, meanRes, sd: sdRes, margin, reliability, descriptor,
-        };
+        const effectiveN = wSqSum > 0 ? wSum * wSum / wSqSum : 0;
+        this._avgCache.resonance = live || effectiveN >= 4 ? {
+          n: s.length, effectiveN, meanRes: res / wSum,
+          spacing: spacingWeight === wSum ? spacing / wSum : null,
+        } : null;
       } else this._avgCache.resonance = null;
     }
 
-    // Attack — mean blended hardness plus the two sub-cues (rise-rate vs abruptness).
+    // Each completed onset contributes once, including a score of zero.
     {
       const s = within(B.attack);
-      if (s.length >= MIN_N) {
-        let v = 0, rise = 0, abrupt = 0;
-        for (const p of s) { v += p.v; rise += (p.rise || 0); abrupt += (p.abrupt || 0); }
-        const mean = v / s.length;
-        const descriptor = mean <= 0.15 ? 'Soft' : mean <= 0.55 ? 'Medium' : 'Hard';
-        this._avgCache.attack = { n: s.length, mean, meanRise: rise / s.length, meanAbrupt: abrupt / s.length, descriptor };
-      } else this._avgCache.attack = null;
+      const mean = key => s.reduce((sum, p) => sum + p[key], 0) / s.length;
+      this._avgCache.attack = s.length ? { mean: mean('v'), meanRise: mean('rise'), meanAbrupt: mean('abrupt') } : null;
     }
-
-    // Weight — mean blended heaviness plus per-cue means (spectral tilt, H1–H2 in dB).
     {
       const s = within(B.weight);
-      if (s.length >= MIN_N) {
-        let v = 0, tilt = 0, h1h2 = 0;
-        for (const p of s) { v += p.v; tilt += p.tilt; h1h2 += p.h1h2; }
-        const mean = v / s.length;
-        const descriptor = mean <= 0.35 ? 'Light' : mean <= 0.6 ? 'Balanced' : 'Heavy';
-        this._avgCache.weight = { n: s.length, mean, meanTilt: tilt / s.length, meanH1H2: h1h2 / s.length, descriptor };
-      } else this._avgCache.weight = null;
+      const mean = key => {
+        const valid = s.filter(p => Number.isFinite(p[key]));
+        return valid.length >= MIN_N ? valid.reduce((sum, p) => sum + p[key], 0) / valid.length : null;
+      };
+      this._avgCache.weight = s.length ? { tilt: mean('tilt'), h1h2: mean('h1h2') } : null;
     }
   }
 
@@ -8973,7 +8913,10 @@ export class VoxBallGame {
     const s = this._avgSummary('pitch');
     if (!s) return (rich || this.pitchDisplayMode === 'hz') ? '— Hz' : '—';
     const note = this._pitchHzToNoteLabel(s.meanHz);
-    if (rich) return `${Math.round(s.meanHz)} Hz · ${note} · ±${(s.rangeSemitones / 2).toFixed(1)}st`;
+    if (rich) {
+      const range = this._avgWindowSecs > 0 ? ' · ' + s.rangeSemitones.toFixed(1) + ' st span' : '';
+      return Math.round(s.meanHz) + ' Hz · ' + note + range;
+    }
     switch (this.pitchDisplayMode) {
       case 'note': return note;
       case 'range': return `${s.rangeSemitones.toFixed(1)} st`;
@@ -8981,297 +8924,82 @@ export class VoxBallGame {
     }
   }
 
-  // Plain-language tier: Bright / Bright Mid / Mid / Dark Mid / Dark.
-  //
-  // A tier label is a strong claim — five buckets across the whole scale, so landing in one
-  // asserts the reading is accurate to about a tenth of the range. It frequently is not: near a
-  // bucket edge, or on a handful of low-confidence frames, the label flips while the voice does
-  // nothing. Rather than present that as a firm reading, mark it. `~` prefixes a provisional
-  // tier; an unsettled one shows no tier at all, because a wrong tier is worse than none in an
-  // app whose users are trying to hold a target.
   _resonanceReadout(rich = false) {
     const s = this._avgSummary('resonance');
     if (!s) return '—';
-    // A single Live measurement cannot establish a stable tier or a spread.
-    if (this._avgWindowSecs <= 0) return `${Math.round(s.meanRes * 100)}%`;
-    if (s.reliability === 'unsettled') return rich ? 'Listening…' : '…';
-    const tier = s.reliability === 'provisional' ? `~${s.descriptor}` : s.descriptor;
-    if (!rich) return tier;
-    return `${tier} · ${Math.round(s.meanRes * 100)}% ±${Math.round(s.sd * 100)}`;
+    const position = Math.round(s.meanRes * 100) + '%';
+    return rich && s.spacing != null ? position + ' · ≈' + Math.round(s.spacing) + ' Hz spacing' : position;
   }
 
   _attackReadout() {
-    const s = this._avgSummary('attack');
+    const s = this._avgSummary('attack', true);
     if (!s) return '—';
     const v = this.attackMode === 'rise' ? s.meanRise
             : this.attackMode === 'abrupt' ? s.meanAbrupt
             : s.mean;
-    const d = v <= 0.15 ? 'Soft' : v <= 0.55 ? 'Medium' : 'Hard';
-    return `${Math.round(v * 100)}% · ${d}`;
+    const d = v <= 0.15 ? 'Gradual' : v <= 0.55 ? 'Medium' : 'Quick';
+    return (this._avgWindowSecs > 0 ? '' : 'Last ') + Math.round(v * 100) + '% · ' + d;
   }
 
   _weightReadout() {
-    const s = this._avgSummary('weight');
-    if (!s) return '—';
-    let v;
-    if (this.weightMode === 'tilt') v = s.meanTilt;
-    else if (this.weightMode === 'h1h2') v = 1 - normalizeAgainstRange(s.meanH1H2, H1H2_HEAVY_DB, H1H2_LIGHT_DB);
-    else v = s.mean;
-    v = Math.max(0, Math.min(1, v));
-    const d = v <= 0.35 ? 'Light' : v <= 0.6 ? 'Balanced' : 'Heavy';
-    return `${Math.round(v * 100)}% · ${d}`;
+    const value = this._avgSummary('weight')?.[this.weightMode];
+    const label = this.weightMode === 'h1h2' ? 'H1–H2' : 'High / low';
+    return label + ' · ' + (Number.isFinite(value) ? value.toFixed(1) : '—') + ' dB';
   }
 
-  // ============================================================
-  // EXPANDED METRICS — History tracking & rendering
-  // ============================================================
-
-  _pushMetricHistory() {
-    const m = this.analyzer.metrics;
-    const h = this._metricHistory;
-    const max = this._metricHistoryMax;
-
-    h.pitch.push(this.analyzer.smoothPitchHz);
-    // Presentation history (the expanded-metrics sparkline), so control. A frame with no
-    // reading pushes the last drawn presentation value rather than a 0 spike the user never
-    // produced; `_resDisplayValue` is null only before the first ever reading.
-    h.resonance.push(this._resDisplayValue != null ? this._resDisplayValue : 0);
-    h.bounce.push(m.bounce);
-    h.vowels.push(m.vowel);
-    h.attack.push(m.attack);
-    h.weight.push(m.weight);
-
-    for (const k of Object.keys(h)) {
-      const limit = (k === 'pitch' || k === 'bounce') ? this._metricHistoryMaxLong : max;
-      if (h[k].length > limit) h[k].shift();
-    }
-
-    // Vowel scatter plot: collect F1/F2 points during voiced speech
-    if (m.energy > 0.05 && this.analyzer.formantConfidence > 0.25 && this.analyzer.currentPitch > 0) {
-      const f1 = this.analyzer.smoothF1;
-      const f2 = this.analyzer.smoothF2;
-      this._vowelPlotPoints.push({ x: f2, y: f1 });
-      if (this._vowelPlotPoints.length > this._vowelPlotMax) this._vowelPlotPoints.shift();
+  _metricValue(metric) {
+    switch (metric) {
+      case 'pitch': return this._pitchReadout(true);
+      case 'resonance': return this._resonanceReadout(true);
+      case 'voicemap': return this._voiceMapReadout();
+      case 'bounce': return measuredPitch(this.analyzer) != null ? Math.round(this.analyzer.metrics.bounce * 100) + '% now' : '—';
+      case 'weight': return this._weightReadout();
+      case 'attack': return this._attackReadout();
+      case 'vowels': {
+        const point = this._vowelPlotPoints.at(-1);
+        return point && performance.now() / 1000 - point.t < 0.15 && measuredPitch(this.analyzer) != null
+          ? 'F1 ' + Math.round(point.y) + ' · F2 ' + Math.round(point.x) + ' Hz' : '—';
+      }
+      default: return '';
     }
   }
 
   _sizeExpandedCanvases() {
-    const ids = ['expCanvasPitch', 'expCanvasResonance', 'expCanvasBounce',
-                 'expCanvasVowels', 'expCanvasAttack', 'expCanvasWeight', 'expCanvasVoiceMap'];
-    for (const id of ids) {
-      const c = document.getElementById(id);
-      if (c) {
-        const r = c.getBoundingClientRect();
-        c.width = Math.round(r.width * devicePixelRatio);
-        c.height = Math.round(r.height * devicePixelRatio);
-      }
-    }
+    for (const canvas of document.querySelectorAll('.metric-card-canvas')) sizeChart(canvas);
+    this._lastChartPaint = -Infinity;
   }
 
   _sizePopupCanvas() {
-    const c = document.getElementById('metricPopupCanvas');
-    if (c) {
-      const r = c.getBoundingClientRect();
-      c.width = Math.round(r.width * devicePixelRatio);
-      c.height = Math.round(r.height * devicePixelRatio);
-    }
+    sizeChart(document.getElementById('metricPopupCanvas'));
+    this._lastChartPaint = -Infinity;
   }
 
   _updateExpandedMetrics() {
     if (!this.metersExpanded && !this.metricPopupOpen) return;
-    this._pushMetricHistory();
-    this._updateAttackOrb(this.analyzer.metrics.attack);
-
-    const m = this.analyzer.metrics;
-
-    if (this.metersExpanded) {
-      // Update expanded card values — windowed averages (visuals below stay live)
-      const pEl = document.getElementById('expValPitch');
-      if (pEl) pEl.textContent = this._pitchReadout(true);
-      const rEl = document.getElementById('expValResonance');
-      if (rEl) {
-        rEl.textContent = this._resonanceReadout(true);
-        const rs = this._avgSummary('resonance');
-        // Say what the number is built on, so a reading taken from four shaky frames is not
-        // presented with the same authority as one taken from a held vowel.
-        rEl.title = rs
-          ? `${rs.reliability} · ${rs.effectiveN.toFixed(1)} effective frames · ` +
-            `F1 ${Math.round(rs.meanF1)} Hz, F2 ${Math.round(rs.meanF2)} Hz · ` +
-            `method ${this.analyzer.activeResonanceMethod}`
-          : 'no confident formant frames yet';
-      }
-      const atkEl = document.getElementById('expValAttack');
-      if (atkEl) atkEl.textContent = this._attackReadout();
-      const wtEl = document.getElementById('expValWeight');
-      if (wtEl) wtEl.textContent = this._weightReadout();
-      const vmEl = document.getElementById('expValVoiceMap');
-      if (vmEl) vmEl.textContent = this._voiceMapReadout();
-
-      // Render each card canvas
-      this._drawLineGraph('expCanvasPitch', this._metricHistory.pitch, '#c084fc', 60, 400, true);
-      this._drawSpectrogram('expCanvasResonance');
-      this._drawLineGraph('expCanvasBounce', this._metricHistory.bounce, '#ff6b6b', 0, 1, false);
-      this._drawVowelPlot('expCanvasVowels');
-      this._drawOrb('expCanvasAttack', this._attackOrb.solidity, '#2ec4b6');
-      this._drawOrb('expCanvasWeight', m.weight, '#e06c9f');
-      this._drawVoiceMap('expCanvasVoiceMap');
-    }
-
-    // Render popup if open
+    const now = performance.now();
+    if (now - this._lastChartPaint < (this.lowMotion ? 160 : 50)) return;
+    this._lastChartPaint = now;
     if (this.metricPopupOpen) {
       this._renderPopupCanvas(this.metricPopupOpen);
       this._updatePopupValue(this.metricPopupOpen);
-    }
-  }
-
-  // ---- Drawing helpers for expanded cards ----
-
-  _drawLineGraph(canvasId, data, color, minVal, maxVal, isHz) {
-    const c = document.getElementById(canvasId);
-    if (!c || !data.length) return;
-    const ctx = c.getContext('2d');
-    const w = c.width, h = c.height;
-    ctx.clearRect(0, 0, w, h);
-
-    // Grid lines
-    ctx.strokeStyle = 'rgba(255,255,255,0.05)';
-    ctx.lineWidth = 1;
-    for (let i = 1; i < 4; i++) {
-      const y = (h / 4) * i;
-      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
-    }
-
-    // Data line
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 2 * devicePixelRatio;
-    ctx.lineJoin = 'round';
-    ctx.beginPath();
-    const range = maxVal - minVal || 1;
-    const xMax = Math.max(data.length, 2) - 1;
-    for (let i = 0; i < data.length; i++) {
-      const x = (i / xMax) * w;
-      const val = Math.max(minVal, Math.min(maxVal, data[i]));
-      const y = h - ((val - minVal) / range) * (h - 4) - 2;
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    }
-    ctx.stroke();
-
-    // Glow effect
-    ctx.strokeStyle = color;
-    ctx.globalAlpha = 0.15;
-    ctx.lineWidth = 6 * devicePixelRatio;
-    ctx.stroke();
-    ctx.globalAlpha = 1;
-
-    // Current value label
-    if (data.length > 0) {
-      const last = data[data.length - 1];
-      const lastY = h - ((Math.max(minVal, Math.min(maxVal, last)) - minVal) / range) * (h - 4) - 2;
-      ctx.fillStyle = color;
-      ctx.beginPath();
-      ctx.arc(w - 2, lastY, 3 * devicePixelRatio, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-
-  // Advance the vocal-attack orb's gas→solid animation. A rising edge of the (decaying) attack
-  // impulse marks a fresh onset; the orb then condenses toward that hardness at a speed
-  // proportional to it — a hard attack snaps solid almost instantly, a soft attack blooms
-  // slowly — before evaporating back to gas, ready for the next onset. The condensation *speed*
-  // (and the solidity it reaches) is the readable signal.
-  _updateAttackOrb(attackVal) {
-    const st = this._attackOrb;
-    const now = performance.now();
-    const dt = st.lastT ? Math.min(0.1, (now - st.lastT) / 1000) : 0.016;
-    st.lastT = now;
-    if (attackVal > st.prevAttack + 0.02) st.hardness = attackVal; // fresh onset captured
-    st.prevAttack = attackVal;
-    const a = st.hardness;
-    if (a > 0.01 && st.solidity < a - 0.005) {
-      const rate = Math.min(1, (1.5 + a * 12) * dt); // speed ∝ hardness
-      st.solidity += (a - st.solidity) * rate;
-    } else {
-      st.solidity += (0 - st.solidity) * Math.min(1, 2.2 * dt); // evaporate back to gas
-      st.hardness *= 0.96;
-    }
-  }
-
-  // Draw a single "gas → solid" orb for solidity ∈ [0,1]: a wide faint glow when gassy, a bright
-  // dense core with a crisp rim when solid. Used for the Vocal Attack and Weight visualizations
-  // (reads the canvas size, so it scales for both the small cards and the larger focus popup).
-  _drawOrb(canvasId, solidity, color) {
-    const c = document.getElementById(canvasId);
-    if (!c) return;
-    const ctx = c.getContext('2d');
-    const w = c.width, h = c.height;
-    ctx.clearRect(0, 0, w, h);
-    const s = Math.max(0, Math.min(1, solidity || 0));
-    const cx = w / 2, cy = h / 2;
-    const n = parseInt(color.slice(1), 16);
-    const r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
-    const rgba = (a) => `rgba(${r},${g},${b},${a})`;
-    const maxR = Math.min(w, h) * 0.42;
-
-    // Halo — wide and faint when gassy, tighter and brighter when solid
-    const haloR = maxR * (1.0 + (1 - s) * 0.8);
-    const haloA = 0.08 + s * 0.22;
-    const halo = ctx.createRadialGradient(cx, cy, maxR * 0.1, cx, cy, haloR);
-    halo.addColorStop(0, rgba(haloA));
-    halo.addColorStop(0.5, rgba(haloA * 0.4));
-    halo.addColorStop(1, rgba(0));
-    ctx.fillStyle = halo;
-    ctx.beginPath(); ctx.arc(cx, cy, haloR, 0, Math.PI * 2); ctx.fill();
-
-    // Core — emerges from the gas and brightens as it solidifies
-    const coreR = maxR * (0.30 + s * 0.55);
-    const coreA = 0.12 + s * 0.82;
-    const core = ctx.createRadialGradient(cx - coreR * 0.3, cy - coreR * 0.3, 0, cx, cy, coreR);
-    core.addColorStop(0, rgba(Math.min(1, coreA + 0.15)));
-    core.addColorStop(0.7, rgba(coreA));
-    core.addColorStop(1, rgba(coreA * (0.2 + s * 0.5)));
-    ctx.fillStyle = core;
-    ctx.beginPath(); ctx.arc(cx, cy, coreR, 0, Math.PI * 2); ctx.fill();
-
-    // Rim — only crisp once solid
-    if (s > 0.12) {
-      ctx.strokeStyle = rgba(0.2 + s * 0.6);
-      ctx.lineWidth = (0.5 + s * 1.5) * (window.devicePixelRatio || 1);
-      ctx.beginPath(); ctx.arc(cx, cy, coreR, 0, Math.PI * 2); ctx.stroke();
-    }
-  }
-
-  _drawSpectrogram(canvasId) {
-    const c = document.getElementById(canvasId);
-    if (!c) return;
-    const ctx = c.getContext('2d');
-    const w = c.width, h = c.height;
-
-    // Shift existing content left by 1 column
-    const imgData = ctx.getImageData(1, 0, w - 1, h);
-    ctx.putImageData(imgData, 0, 0);
-
-    // Draw new column on the right using frequency data
-    const fData = this.analyzer.frequencyData;
-    if (!fData || fData.length === 0) {
-      ctx.fillStyle = '#000';
-      ctx.fillRect(w - 1, 0, 1, h);
       return;
     }
+    for (const card of document.querySelectorAll('.metric-card')) {
+      const key = card.dataset.metric;
+      const value = card.querySelector('.metric-card-value');
+      const text = this._metricValue(key);
+      if (value && value.textContent !== text) value.textContent = text;
+      this._paintMetric(key, card.querySelector('canvas'));
+    }
+  }
 
-    // Map frequency bins to vertical pixels (low freq at bottom)
-    const binsToShow = Math.min(fData.length, 256); // focus on lower frequencies
-    for (let y = 0; y < h; y++) {
-      const binIdx = Math.floor(((h - y) / h) * binsToShow);
-      const dbVal = fData[binIdx] || -100;
-      // Map dB (-100 to 0) to intensity
-      const intensity = Math.max(0, Math.min(1, (dbVal + 100) / 80));
-      // Warm color map: black → blue → orange → gold
-      const r = Math.round(intensity * intensity * 255);
-      const g = Math.round(Math.pow(intensity, 3) * 200);
-      const b = Math.round(intensity * 180);
-      ctx.fillStyle = `rgb(${r},${g},${b})`;
-      ctx.fillRect(w - 1, y, 1, 1);
+  _paintMetric(key, canvas) {
+    if (key === 'vowels') this._drawVowelPlot(canvas.id);
+    else if (key === 'voicemap') this._drawVoiceMap(canvas.id);
+    else {
+      const series = key === 'weight' ? this.weightMode :
+        key === 'attack' && this.attackMode !== 'combined' ? this.attackMode : key;
+      drawHistory(canvas, this._metricHistory, series, performance.now() / 1000);
     }
   }
 
@@ -9297,14 +9025,14 @@ export class VoxBallGame {
       { label: 'AW', f2: 900, f1: 600 },
     ];
 
-    // F2 range: 600-2600, F1 range: 200-1000
-    const mapF2 = f2 => ((f2 - 600) / 2000) * w;
-    const mapF1 = f1 => ((f1 - 200) / 800) * h;
-
+    // Conventional vowel-space orientation. High F2 is on the left.
+    const mapF2 = f2 => clamp01((3500 - f2) / 3200) * w;
+    const mapF1 = f1 => clamp01((f1 - 100) / 1200) * h;
+    const dpr = c.chartScale || 1;
     // Reference labels
-    ctx.font = `${8 * devicePixelRatio}px "Space Mono", monospace`;
+    ctx.font = `${12 * dpr}px "Space Mono", monospace`;
     ctx.textAlign = 'center';
-    ctx.fillStyle = 'rgba(255,255,255,0.2)';
+    ctx.fillStyle = '#b7bdda';
     for (const v of vowels) {
       const vx = mapF2(v.f2);
       const vy = mapF1(v.f1);
@@ -9318,21 +9046,12 @@ export class VoxBallGame {
       const size = 2 + (i / pts.length) * 2;
       ctx.fillStyle = `rgba(107, 203, 119, ${alpha})`;
       ctx.beginPath();
-      ctx.arc(mapF2(pts[i].x), mapF1(pts[i].y), size * devicePixelRatio, 0, Math.PI * 2);
+      ctx.arc(mapF2(pts[i].x), mapF1(pts[i].y), size * dpr, 0, Math.PI * 2);
       ctx.fill();
     }
   }
 
   // ---- Voice Map (pitch × resonance constellation) ----
-  // A 2D view of the session on the pitch(log-Hz, Y) × resonance(X) plane. Design language is
-  // the game's, not a lab plot: the live voice is a glowing comet (head vividness = frame
-  // confidence, the same trust-aware dimming the ball uses), the session history is a firefly
-  // cloud tinted by each moment's own blended score, the dashed ellipse is the ±1 SD "home
-  // zone", and the dashed rectangle is the user's own practice zone derived from their
-  // pitch/resonance vibration rules. The faint background tint is the app's OWN gender model
-  // (computeGenderScore) evaluated across the plane — the same score that drives the ball hue —
-  // which also makes the falsetto corner visible: high pitch over dark resonance never turns pink.
-
   _voiceMapStatsFresh() {
     const t = performance.now() / 1000;
     if (!this._voiceMapStats || t - this._voiceMapStatsAt > 1) {
@@ -9342,51 +9061,10 @@ export class VoxBallGame {
     return this._voiceMapStats;
   }
 
-  // format: 'card' keeps the header on one line; 'popup' spells the stats out.
-  _voiceMapReadout(format = 'card') {
+  _voiceMapReadout() {
     const s = this._voiceMapStatsFresh();
     if (!s || s.n < 10) return '—';
-    const hz = Math.round(s.medianHz);
-    const pct = Math.round(s.medianRes * 100);
-    return format === 'popup' ? `med ${hz} Hz · res ${pct}%` : `${hz}Hz·${pct}%`;
-  }
-
-  // Ambient perception field behind the map, cached per size + palette. Painted at low
-  // resolution and upscaled with smoothing so it reads as a soft glow, not a heat map.
-  _voiceMapBackground(w, h, minHz, maxHz) {
-    const key = `${w}x${h}:${this.colorblindMode ? 'cb' : 'std'}`;
-    const cached = this._voiceMapBgCache.get(key);
-    if (cached) return cached;
-    const cols = 40, rows = 28;
-    const off = document.createElement('canvas');
-    off.width = cols; off.height = rows;
-    const octx = off.getContext('2d');
-    for (let ry = 0; ry < rows; ry++) {
-      const yPos = 1 - (ry + 0.5) / rows; // top row = high pitch
-      const hz = minHz * Math.pow(maxHz / minHz, yPos);
-      for (let cx = 0; cx < cols; cx++) {
-        const res = (cx + 0.5) / cols;
-        const score = computeGenderScore({ pitchHz: hz, resonance: res, pitchConfidence: 1, formantConfidence: 1 });
-        const hue = genderScoreToHue(score, this.colorblindMode);
-        // Slightly stronger tint toward the decisive corners, near-neutral in the middle.
-        // Large canvases (the focus popup) get a modest boost — the same alpha spread over
-        // a big area reads flatter than on the small card.
-        const boost = h / (devicePixelRatio || 1) > 160 ? 1.35 : 1;
-        octx.fillStyle = `hsla(${hue}, 60%, 45%, ${(0.10 + 0.10 * Math.abs(score - 0.5) * 2) * boost})`;
-        octx.fillRect(cx, ry, 1, 1);
-      }
-    }
-    const bg = document.createElement('canvas');
-    bg.width = w; bg.height = h;
-    const bctx = bg.getContext('2d');
-    bctx.imageSmoothingEnabled = true;
-    bctx.drawImage(off, 0, 0, w, h);
-    // Bound the cache: resizes and palette flips mint new keys; keep only the recent few.
-    if (this._voiceMapBgCache.size >= 4) {
-      this._voiceMapBgCache.delete(this._voiceMapBgCache.keys().next().value);
-    }
-    this._voiceMapBgCache.set(key, bg);
-    return bg;
+    return 'Median ' + Math.round(s.medianHz) + ' Hz · ' + Math.round(s.medianRes * 100) + '%';
   }
 
   _drawVoiceMap(canvasId) {
@@ -9394,13 +9072,13 @@ export class VoxBallGame {
     if (!c || !c.width) return;
     const ctx = c.getContext('2d');
     const w = c.width, h = c.height;
-    const dpr = devicePixelRatio || 1;
-    const MIN_HZ = 80, MAX_HZ = 400;
+    const dpr = c.chartScale || 1;
+    const MIN_HZ = 50, MAX_HZ = 600;
     const TRAIL_SECS = 4;
     // The card and the focus popup share this renderer; the popup earns slightly larger
     // type and the resonance tick percentages that would be clutter at card size.
     const large = h / dpr > 160;
-    const fontPx = (large ? 10 : 8) * dpr;
+    const fontPx = (large ? 13 : 11) * dpr;
     // Mark sizes scale with the canvas (floored at dpr) so fireflies/comet keep the same
     // visual proportion on the small card and the large focus popup.
     const sz = Math.max(dpr, Math.min(w, h) / 150);
@@ -9408,7 +9086,7 @@ export class VoxBallGame {
     const Y = (hz) => (1 - pitchHzToLogPosition(hz, MIN_HZ, MAX_HZ)) * h;
 
     ctx.clearRect(0, 0, w, h);
-    ctx.drawImage(this._voiceMapBackground(w, h, MIN_HZ, MAX_HZ), 0, 0);
+    const tint = p => this.colorblindMode ? 215 - p.res * 161 : 240 + p.res * 155;
 
     // Log-pitch gridlines + Hz labels (equal vertical steps = equal musical intervals).
     // Labels sit ON the line, right-aligned in a quiet left gutter, so they read as part
@@ -9419,30 +9097,30 @@ export class VoxBallGame {
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     const gutter = 3 * dpr;
-    for (const hz of [100, 150, 200, 300]) {
+    for (const hz of [100, 200, 400]) {
       const y = Y(hz);
-      const label = hz === 300 ? '300 Hz' : `${hz}`;
+      const label = hz === 400 ? '400 Hz' : `${hz}`;
       const tw = ctx.measureText(label).width;
       ctx.beginPath(); ctx.moveTo(gutter * 2 + tw, y); ctx.lineTo(w, y); ctx.stroke();
-      ctx.fillStyle = 'rgba(255,255,255,0.22)';
+      ctx.fillStyle = '#b4bad4';
       ctx.fillText(label, gutter, y);
     }
-    // Resonance axis: ticks plus the app's own dark→bright vocabulary at the corners.
+    // Resonance position on the active control range.
     for (const r of [0.25, 0.5, 0.75]) {
       const x = X(r);
       ctx.beginPath(); ctx.moveTo(x, h); ctx.lineTo(x, h - 4 * dpr); ctx.stroke();
       if (large) {
-        ctx.fillStyle = 'rgba(255,255,255,0.16)';
+        ctx.fillStyle = '#b4bad4';
         ctx.textAlign = 'center';
         ctx.fillText(`${Math.round(r * 100)}`, x, h - 8 * dpr);
       }
     }
     ctx.textBaseline = 'alphabetic';
-    ctx.fillStyle = 'rgba(255,255,255,0.20)';
+    ctx.fillStyle = '#b4bad4';
     ctx.textAlign = 'left';
-    ctx.fillText('← darker', gutter, h - 3 * dpr);
+    ctx.fillText('0%', gutter, h - 3 * dpr);
     ctx.textAlign = 'right';
-    ctx.fillText('brighter →', w - gutter, h - 3 * dpr);
+    ctx.fillText('100%', w - gutter, h - 3 * dpr);
 
     // Personal practice zone from the user's own pitch/resonance vibration rules
     // A SUSPENDED rule does not draw a target zone. The zone is the user's own goal read off
@@ -9466,14 +9144,11 @@ export class VoxBallGame {
     const pts = this._voiceMapPoints;
     const now = performance.now() / 1000;
 
-    // Firefly cloud — every confident sample this session, each tinted by the score the
-    // app read at that moment, so the cloud itself shows how each region was perceived.
-    // Additive blending makes dense regions glow brighter instead of smearing into mud,
-    // and a slow age fade (full → 30% over ~5 min) keeps recent practice the brightest.
+    // Density and age are visible independently of color.
     ctx.globalCompositeOperation = 'lighter';
     for (const p of pts) {
       const ageFade = Math.max(0.3, 1 - (now - p.t) / 300);
-      const hue = genderScoreToHue(p.score, this.colorblindMode);
+      const hue = tint(p);
       ctx.fillStyle = `hsla(${hue}, 80%, 60%, ${(0.04 + 0.10 * p.w) * ageFade})`;
       ctx.beginPath();
       ctx.arc(X(p.res), Y(p.hz), 1.1 * sz, 0, Math.PI * 2);
@@ -9509,7 +9184,7 @@ export class VoxBallGame {
       if (age > TRAIL_SECS) break;
       if (p1.t - p0.t > 0.5) continue;
       const k = Math.pow(1 - age / TRAIL_SECS, 1.4);
-      const hue = genderScoreToHue(p1.score, this.colorblindMode);
+      const hue = tint(p1);
       ctx.strokeStyle = `hsla(${hue}, 85%, 65%, ${0.06 + 0.40 * k})`;
       ctx.lineWidth = (0.5 + 2.5 * k) * sz;
       ctx.beginPath();
@@ -9519,48 +9194,41 @@ export class VoxBallGame {
     }
     ctx.globalCompositeOperation = 'source-over';
 
-    // Comet head — glowing orb at the live position; vividness = frame confidence, and it
-    // fades out over ~1.5 s of silence instead of lingering stale.
+    // The highlighted point requires a current measurement.
     const head = pts.length ? pts[pts.length - 1] : null;
     if (head) {
       const age = now - head.t;
-      if (age < 1.5) {
-        const fade = 1 - age / 1.5;
+      if (age < 0.18 && measuredResonance(this.analyzer) != null) {
         const conf = clamp01(this.analyzer.frameConfidence);
-        const hue = genderScoreToHue(head.score, this.colorblindMode);
+        const hue = tint(head);
         const hx = X(head.res), hy = Y(head.hz);
         const r = (4 + 3 * conf) * sz;
         const glow = ctx.createRadialGradient(hx, hy, 0, hx, hy, r * 2.4);
-        glow.addColorStop(0, `hsla(${hue}, 90%, 72%, ${(0.35 + 0.55 * conf) * fade})`);
-        glow.addColorStop(0.55, `hsla(${hue}, 90%, 60%, ${0.18 * fade})`);
+        glow.addColorStop(0, `hsla(${hue}, 90%, 72%, ${0.35 + 0.55 * conf})`);
+        glow.addColorStop(0.55, `hsla(${hue}, 90%, 60%, ${0.18})`);
         glow.addColorStop(1, `hsla(${hue}, 90%, 55%, 0)`);
         ctx.fillStyle = glow;
         ctx.beginPath(); ctx.arc(hx, hy, r * 2.4, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = `hsla(${hue}, 95%, 78%, ${(0.5 + 0.5 * conf) * fade})`;
+        ctx.fillStyle = `hsla(${hue}, 95%, 78%, ${0.5 + 0.5 * conf})`;
         ctx.beginPath(); ctx.arc(hx, hy, r * 0.55, 0, Math.PI * 2); ctx.fill();
       }
     }
 
     // Empty state
     if (pts.length < 5) {
-      ctx.fillStyle = 'rgba(255,255,255,0.25)';
+      ctx.fillStyle = '#c5c9e4';
       ctx.textAlign = 'center';
       ctx.font = `${Math.round(9 * sz)}px "Space Mono", monospace`;
-      ctx.fillText('speak — the map lights up', w / 2, h / 2);
+      ctx.fillText('Waiting for both readings', w / 2, h / 2);
     }
   }
 
-  // Reset the Voice Map for a new speaker: clear this session's cloud/home-zone and drop the
-  // per-speaker pitch/tilt/resonance calibration so the next person's map starts blank and
-  // recalibrates to their own voice. The room's noise calibration is kept. Gives brief button
-  // feedback since it's a one-tap action (no modal — the whole point is fast speaker switching).
-  _resetVoiceMapForNewSpeaker(btn) {
-    this._voiceMapPoints = [];
+  // Clearing one chart must leave calibration and session totals alone.
+  _clearVoiceMap(btn) {
+    this._voiceMapPoints.length = 0;
     this._voiceMapStats = null;
     this._voiceMapStatsAt = 0;
     this._voiceMapLastPush = 0;
-    this.smoothGenderScore = 0.5;
-    this.analyzer.resetSpeakerProfiles();
 
     // Repaint the map + readouts immediately so the reset is visible even before the next frame.
     if (this.metricPopupOpen === 'voicemap') {
@@ -9572,7 +9240,7 @@ export class VoxBallGame {
 
     if (btn) {
       const original = btn.textContent;
-      btn.textContent = '✓ Reset — new speaker, speak to recalibrate';
+      btn.textContent = 'Map cleared';
       btn.disabled = true;
       setTimeout(() => { btn.textContent = original; btn.disabled = false; }, 1600);
     }
@@ -9589,85 +9257,57 @@ export class VoxBallGame {
     // Tag the popup so per-metric layout (e.g. the Voice Map's wider frame + tall canvas) applies.
     if (popup) popup.dataset.metric = metric;
 
-    const descriptions = {
-      pitch: 'Displays the current fundamental frequency (F0). The color-coded slider shows your position in the pitch range. The line graph shows pitch stability and range over time.',
-      resonance: 'Shows a real-time spectrogram tracking formant frequencies (F1, F2). The "Q" value indicates the sharpness of the resonance filter (Harmonic Envelope).',
-      bounce: 'A stylized wave graph measuring prosodic inflection or "melody" in speech. Higher values suggest more dynamic pitch variation rather than monotonic delivery.',
-      vowels: 'A vowel space plot (F1 vs F2) showing the brightness or darkness of vowel sounds like "EE" and "AH." Tracks resonance shifts during articulation.',
-      attack: 'Vocal attack measures onset hardness — how steeply your voice rises into phonation. High = crisp glottal onsets; low = soft, breathy, gradual starts.',
-      weight: 'Vocal weight is perceived heaviness from spectral tilt. High = thick, heavy, buzzy tone; low = light, bright, breathy tone.',
-      voicemap: 'Height = pitch, left–right = resonance (darker → brighter). The comet is your voice now; fireflies show everywhere it’s been this session, and the dashed ring is your home zone. Set a pitch or resonance alert to add a target box.',
+    const copy = {
+      pitch: ['Pitch', 'Pitch is how high or low your voice sounds. The marker follows the current fundamental frequency from 50 to 600 Hz. Equal steps on the chart cover equal musical intervals. Try a comfortable phrase twice and listen for how the ending moves.'],
+      resonance: ['Resonance', 'The marker follows estimated formant spacing, a cue to vocal resonance. The percentage is a position in the selected range. Vowel, pitch, microphone and noise can change the result. Compare the same phrase at a similar pitch. If the line has gaps, record a take for a second analysis.'],
+      bounce: ['Inflection', 'This relative cue rises with recent pitch movement. Try a statement and a question using the same words. Either amount of movement can suit your goal.'],
+      vowels: ['Vowels', 'Dots show recent estimates of the first two formants, F1 and F2. Higher F1 is lower on the plot. Higher F2 is to the left. The letter pairs are approximate English examples and vary with speaker and accent.'],
+      spectrum: ['Spectrogram', 'The chart shows sound energy after input filtering. Time runs left to right and frequency rises from 0 to 5,000 Hz. Brighter bands have more energy. They can be individual harmonics, background sounds or resonances.'],
+      attack: ['Voice onset', 'Each dot represents the start of a voiced sound. Higher values suggest a quicker rise in volume. A consonant, a change of distance or microphone processing can change this cue. It cannot measure strain.'],
+      weight: ['Tone balance', 'Compare the same vowel at a similar pitch and distance from the microphone. The high / low ratio compares energy at 2.5–5 kHz with energy near the first few harmonics. H1–H2 compares the levels of the first two harmonics. Neither measures vocal effort or fold thickness.'],
+      voicemap: ['Voice map', 'Pitch rises vertically and resonance position increases to the right. Dots show recent paired measurements. The bright dot follows the latest pair. The ellipse shows typical variation. A rectangle shows your chosen alert thresholds, if set. Clearing the map keeps your calibration and session totals.'],
     };
-
-    const colors = {
-      pitch: '#c084fc', resonance: '#ffaa44', bounce: '#ff6b6b',
-      vowels: '#6bcb77', attack: '#2ec4b6', weight: '#e06c9f',
-      voicemap: '#7fd4ff',
-    };
-
-    title.textContent = metric === 'voicemap' ? 'VOICE MAP' : metric.toUpperCase();
-    title.style.color = colors[metric] || '#fff';
-    desc.textContent = descriptions[metric] || '';
-
+    [title.textContent, desc.textContent] = copy[metric];
     backdrop.classList.add('show');
-    // Allow layout, then size canvas
-    requestAnimationFrame(() => this._sizePopupCanvas());
+    popup.scrollTop = 0;
+    this._updatePopupValue(metric);
+    this.dialogManager.activate(popup, {
+      initialFocus: document.getElementById('metricPopupClose'),
+      onEscape: () => this._closeMetricPopup(),
+    });
+    this._sizePopupCanvas();
+    this._renderPopupCanvas(metric);
   }
 
   _closeMetricPopup() {
     this.metricPopupOpen = null;
-    const backdrop = document.getElementById('metricPopupBackdrop');
-    backdrop.classList.remove('show');
+    this.dialogManager.deactivate(document.getElementById('metricPopup'));
+    document.getElementById('metricPopupBackdrop').classList.remove('show');
+    this._lastChartPaint = -Infinity;
   }
 
   _updatePopupValue(metric) {
-    const el = document.getElementById('metricPopupValue');
-    if (!el) return;
-
-    const colors = {
-      pitch: '#c084fc', resonance: '#ffaa44', bounce: '#ff6b6b',
-      vowels: '#6bcb77', attack: '#2ec4b6', weight: '#e06c9f',
-      voicemap: '#7fd4ff',
+    const value = document.getElementById('metricPopupValue');
+    const caption = document.getElementById('metricPopupWindow');
+    const average = this._avgWindowSecs > 0 ? this._avgWindowSecs + 's average' : 'Live';
+    const scale = this.analyzer.resonanceProfileV2 ? 'Your range' : 'Default range';
+    const labels = {
+      pitch: average + ' · Chart shows the last 10s',
+      resonance: average + ' · ' + scale + ' · Last 10s',
+      bounce: 'Live · Last 10s',
+      attack: (this._avgWindowSecs ? average : 'Last onset within 2s') + ' · Last 10s',
+      weight: average + ' · Last 10s',
+      vowels: 'Live · Up to 80 recent measurements',
+      spectrum: 'Last 5s · Frequency in Hz',
+      voicemap: scale + ' · Up to 90s of paired readings',
     };
-    el.style.color = colors[metric] || '#fff';
-
-    switch (metric) {
-      case 'pitch': el.textContent = this._pitchReadout(true); break;
-      case 'resonance': el.textContent = this._resonanceReadout(true); break;
-      // Bounce/Vowels: percentage readouts removed — the chart below is the readout.
-      case 'bounce': el.textContent = ''; break;
-      case 'vowels': el.textContent = ''; break;
-      case 'attack': el.textContent = this._attackReadout(); break;
-      case 'weight': el.textContent = this._weightReadout(); break;
-      case 'voicemap': el.textContent = this._voiceMapReadout('popup'); break;
-    }
+    const text = this._metricValue(metric);
+    if (value.textContent !== text) value.textContent = text;
+    if (caption.textContent !== labels[metric]) caption.textContent = labels[metric];
   }
 
   _renderPopupCanvas(metric) {
-    const canvasId = 'metricPopupCanvas';
-    switch (metric) {
-      case 'pitch':
-        this._drawLineGraph(canvasId, this._metricHistory.pitch, '#c084fc', 60, 400, true);
-        break;
-      case 'resonance':
-        this._drawSpectrogram(canvasId);
-        break;
-      case 'bounce':
-        this._drawLineGraph(canvasId, this._metricHistory.bounce, '#ff6b6b', 0, 1, false);
-        break;
-      case 'vowels':
-        this._drawVowelPlot(canvasId);
-        break;
-      case 'attack':
-        this._drawOrb(canvasId, this._attackOrb.solidity, '#2ec4b6');
-        break;
-      case 'weight':
-        this._drawOrb(canvasId, this.analyzer.metrics.weight, '#e06c9f');
-        break;
-      case 'voicemap':
-        this._drawVoiceMap(canvasId);
-        break;
-    }
+    this._paintMetric(metric, document.getElementById('metricPopupCanvas'));
   }
 }
 

@@ -1,0 +1,254 @@
+/* The live values and the expansion control always share one row. */
+#metersPanel {
+  --meter-pad: clamp(8px, 1.4vw, 20px);
+  --meter-gap: clamp(6px, 1vw, 14px);
+  display: flex;
+  flex: 0 0 auto;
+  min-height: 0;
+  flex-direction: column;
+  align-items: center;
+  padding: 0 max(var(--meter-pad), var(--safe-r)) var(--safe-b) max(var(--meter-pad), var(--safe-l));
+  background: #101323;
+  color: var(--ink);
+  border-top: 1px solid var(--edge);
+  font: 400 1rem/1.4 Outfit, sans-serif;
+}
+#metersPanel button, #metricPopup button {
+  display: flex;
+  flex-direction: column;
+  background: #191d33;
+  color: var(--ink);
+  font: inherit;
+  border: 1px solid #3a405d;
+  cursor: pointer;
+  border-radius: 14px;
+  text-align: left;
+  min-width: 0;
+  touch-action: manipulation;
+}
+#metersPanel :is(button,select,summary):focus-visible, #metricPopup button:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: -3px;
+}
+@media (hover: hover) {
+  #metersPanel :is(button,select,summary):hover, #metricPopup button:hover { background: #232843; border-color: #747ba3; }
+}
+#metersPanel button:active, #metricPopup button:active { background: #303654; }
+.meters-bar {
+  flex: none;
+  width: min(100%, 1120px);
+  padding: var(--meter-gap) 0;
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr)) clamp(70px,9vw,106px);
+  gap: var(--meter-gap);
+}
+#metersPanel .meter {
+  display: grid;
+  padding: clamp(9px,1.3vw,15px) clamp(10px,1.6vw,22px);
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 10px 6px;
+}
+.meter-label, .metric-card-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-weight: 550;
+  line-height: 1.2;
+}
+.meter-label { justify-content: flex-start; color: #ddd7ff; font-size: clamp(15px,1.4vw,19px); }
+[data-metric=resonance] .meter-label { color: #ffe1b6; }
+.meter-label svg, .metric-card-title svg { width: 16px; height: 16px; color: var(--subtle); }
+.meter-value { font: 700 clamp(20px,2.25vw,30px)/1.16 "Space Mono", monospace; }
+.meter-bar-bg {
+  display: block;
+  position: relative;
+  grid-column: 1 / -1;
+  height: 6px;
+  background: linear-gradient(90deg,#689dfc,#9176ef 42%,#c075ef 52%,#f878b6 70%,#fa75a1);
+  border-radius: 12px;
+  margin: 2px 3px 3px;
+}
+.meter-bar-bg::before {
+  content: "";
+  position: absolute;
+  width: 100%;
+  inset: 0;
+  background: repeating-linear-gradient(90deg,transparent 0 calc(25% - 2px),#1214257a calc(25% - 2px) 25%);
+}
+[data-metric=resonance] .meter-bar-bg { background: linear-gradient(90deg,#778aff,#cf80f8,#ff96a7,#ffd67d); }
+:root.colorblind .meter .meter-bar-bg { background: linear-gradient(90deg,#4477c4,#64c0e0,#ffe555); }
+.meter-bar-fill {
+  position: absolute;
+  top: 50%;
+  border: 2px solid #101323;
+  border-radius: 100%;
+  opacity: 0;
+  width: 15px;
+  height: 15px;
+  background: white;
+  box-shadow: 0 0 0 1px white;
+  transform: translate(-50%, -50%);
+}
+#metersPanel #metersExpandToggle { align-items: center; justify-content: center; padding: 4px; background-color: #22263f; }
+#metersExpandToggle svg { width: 20px; height: 20px; }
+#metersExpandToggle[aria-expanded=true] svg { transform: rotate(180deg); }
+#meterToggleTitle { font-size: 15px; font-weight: 550; }
+#meterWindow { font-size: 14px; color: var(--soft); }
+
+#metersExpanded { display: none; }
+#metersPanel.expanded {
+  flex: 0 1 54vh;
+  flex-basis: 54dvh;
+}
+#app.meters-open .game-area { min-height: 0; }
+.expanded #metersExpanded {
+  display: block;
+  width: min(100%,1240px);
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #686f98 #141729;
+  padding: 0 6px 18px;
+  border-top: 1px solid var(--edge);
+}
+#metersExpanded:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.meter-options {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px 0 16px;
+}
+.meter-options label {
+  display: flex;
+  flex: 1 1 120px;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--soft);
+  font-size: 14px;
+}
+.meter-options p { color: var(--soft); font-size: 15px; margin: 0; flex: 3 1 320px; }
+#metersPanel select {
+  width: 100%;
+  min-width: 0;
+  height: 44px;
+  color: var(--ink);
+  background: var(--control);
+  border-radius: 10px;
+  border: 1px solid #505675;
+  padding: 0 8px;
+  font: 450 16px Outfit, sans-serif;
+}
+.meter-options-more { margin-top: 16px; }
+.meter-options-more summary { cursor: pointer; border-radius: 10px; color: var(--soft); padding: 12px; }
+.meter-options-more select { text-overflow: ellipsis; }
+.metric-cards-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+#metersPanel .metric-card { gap: 8px; padding: 14px; }
+.metric-card-title { font-size: 18px; font-weight: 580; }
+.metric-card-value, .metric-card-desc { font-size: 14px; line-height: 1.4; color: var(--soft); }
+.metric-card-value { font-variant-numeric: tabular-nums; font-weight: 500; color: var(--mint); }
+.metric-card-canvas { margin-top: auto; background: #111329; width: 100%; height: 122px; border-radius: 8px; }
+.metric-card[data-metric=voicemap] .metric-card-canvas { height: 142px; }
+.metric-card[data-metric=spectrum] .metric-card-canvas { height: 150px; }
+@media (max-width: 1000px) {
+  .metric-cards-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 600px) {
+  .meter-options p { flex-basis: 100%; }
+  #metersPanel .meter { grid-template-columns: 1fr; gap: 5px; }
+  .meter-label { justify-content: space-between; gap: 2px; }
+  .meter-value { font-size: 22px; }
+  .metric-cards-grid { gap: 10px; }
+}
+@media (max-width: 499px) {
+  .metric-cards-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 379px) {
+  #metersPanel { --meter-pad: 5px; --meter-gap: 5px; }
+  .meters-bar { grid-template-columns: repeat(2, minmax(0,1fr)) 58px; }
+  .meter-label { font-size: 14px; }
+  .meter-label svg { width: 12px; height: 12px; }
+  .meter-value { font-size: 19px; }
+  #meterToggleTitle, #meterWindow { font-size: 13px; }
+  #metersPanel .meter { padding: 8px; }
+}
+@media (max-width: 302px) {
+  .meter-label svg { display: none; }
+  .meter-value { font-size: 16px; }
+  #metersPanel .meter { padding-inline: 6px; }
+  #metersPanel .meter-options label { flex-basis: 105px; }
+}
+@media (max-height: 600px) {
+  #metersPanel { --meter-gap: 5px; }
+  #metersPanel .meter { padding-block: 7px; gap: 5px; }
+  #metersExpandToggle svg { width: 15px; height: 15px; }
+  #meterToggleTitle, #meterWindow { font-size: 13px; }
+  #metersPanel.expanded { flex-basis: 60vh; flex-basis: 60dvh; }
+}
+@media (max-height: 500px) {
+  #metersPanel .meter { grid-template-columns: 1fr auto; align-content: center; }
+  .meter-value { font-size: 18px; }
+  #metersPanel #metersExpandToggle { padding: 2px 4px; }
+  .meter-label { font-size: 14px; justify-content: flex-start; }
+  .meter-label svg { display: none; }
+}
+@media (max-height: 500px) and (max-width: 463px) {
+  #metersPanel .meter { grid-template-columns: 1fr; }
+}
+
+#metricPopupBackdrop {
+  display: none;
+  position: fixed;
+  z-index: 5000;
+  inset: 0;
+  padding: max(8px,var(--safe-t)) max(8px,var(--safe-r)) max(8px,var(--safe-b)) max(8px,var(--safe-l));
+  align-items: center;
+  justify-content: center;
+  background: #070817cf;
+}
+#metricPopupBackdrop.show { display: flex; }
+#metricPopup {
+  min-height: 0;
+  padding: clamp(14px, 3vw, 30px);
+  width: min(100%, 760px);
+  max-height: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-radius: 21px;
+  border: 1px solid #505675;
+  font: 400 1rem/1.48 Outfit, sans-serif;
+  color: var(--ink);
+  background: #181b31;
+}
+.metric-popup-header {
+  display: flex;
+  align-items: center;
+  background: #181b31;
+  justify-content: space-between;
+  gap: 8px;
+  position: sticky;
+  top: calc(-1 * clamp(14px, 3vw, 30px));
+}
+#metricPopupTitle { font-size: 1.32rem; margin: 0; font-weight: 580; }
+#metricPopup #metricPopupClose { min-width: 44px; height: 44px; align-items: center; justify-content: center; }
+#metricPopupValue { margin: 6px 0 2px; font-size: clamp(20px,3.7vw,30px); color: var(--mint); font-weight: 550; font-variant-numeric: tabular-nums; }
+#metricPopupDesc, #metricPopupWindow { margin: 0; color: var(--soft); }
+#metricPopupCanvas { display: block; width: 100%; height: clamp(140px,38vh,340px); background: #101326; border-radius: 12px; margin: 16px 0; }
+#metricPopup #voiceMapResetBtn { display: none; padding: 12px 16px; align-items: center; margin: 16px auto 0; color: var(--warm); }
+#metricPopup[data-metric=voicemap] #voiceMapResetBtn { display: flex; }
+@media (forced-colors: active) {
+  .meter-bar-bg { outline: 1px solid CanvasText; }
+  .meter-bar-fill { background: Highlight; border-color: CanvasText; }
+}
+
+@media (max-height: 630px) {
+  #app.playing.meters-open .game-area:not(:has(#calibrationOverlay.show, #summaryOverlay.show)) { display: none; }
+  #metersPanel.expanded { flex: 1; }
+  #metersPanel .meter-options { padding-block: 6px; gap: 6px; }
+  #metersPanel .meter-options p { font-size: 14px; }
+  .metric-card-canvas { height: 110px; }
+}

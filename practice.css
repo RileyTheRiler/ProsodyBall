@@ -571,7 +571,7 @@ button, a, summary, input, select, textarea { -webkit-tap-highlight-color: trans
   color: var(--soft);
 }
 #app #liveStatus:focus-visible { outline: none; }
-#liveSource { display: flex; align-items: center; gap: 7px; font-weight: 600; color: var(--lilac); }
+#liveSource { flex: none; white-space: nowrap; display: flex; align-items: center; gap: 7px; font-weight: 600; color: var(--lilac); }
 #liveSource::before { content: ""; width: 8px; height: 8px; background: currentColor; border-radius: 50%; }
 #liveStatus[data-state="voice"] #liveSource, #liveStatus[data-state="pitch"] #liveSource { color: var(--mint); }
 #liveStatus[data-state="warning"] :is(#liveSource, #liveMessage) { color: #ffca9f; }
@@ -606,9 +606,18 @@ button, a, summary, input, select, textarea { -webkit-tap-highlight-color: trans
 @media (max-height: 480px) {
   #zoomControls { bottom: 6px; right: max(6px, var(--safe-r)); gap: 4px; }
 }
-@media (max-height: 350px) and (min-width: 460px) {
-  #zoomControls { flex-direction: row; }
+.short-stage #zoomControls {
+  flex-direction: row;
+  justify-content: space-between;
+  left: max(6px, var(--safe-l));
+  right: max(6px, var(--safe-r));
+  bottom: 50%;
+  transform: translateY(50%);
+  pointer-events: none;
 }
+.short-stage #zoomControls button { pointer-events: auto; }
+.short-stage #zoomOutBtn { order: -1; }
+#app .tiny-stage #zoomControls { display: none; }
 body.low-motion #app *, body.low-motion #app *::before, body.low-motion #app *::after {
   transition-duration: 0s;
   animation: none;

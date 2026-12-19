@@ -797,20 +797,6 @@
         animation: none !important;
       }
 
-      .meter-bar-fill {
-        transition: none !important;
-      }
-
-      .meter-pitch .meter-bar-fill {
-        transition: none !important;
-      }
-
-      .meter-resonance .meter-bar-fill {
-        transition: none !important;
-      }
-
-
-
       .loading-spinner,
       .btn.loading::after {
         animation: none !important;
@@ -971,505 +957,6 @@
       width: 100%;
       height: 100%;
     }
-
-    .meters-panel {
-      display: flex;
-      flex-direction: column;
-      background: linear-gradient(0deg, rgba(12, 12, 22, 0.98) 0%, rgba(18, 18, 31, 0.85) 100%);
-      backdrop-filter: blur(12px);
-      border-top: 1px solid rgba(255, 255, 255, 0.08);
-      z-index: var(--z-hud);
-      flex-shrink: 0;
-    }
-
-    .meters-bar {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-      padding: 10px 16px 14px;
-    }
-
-    .meter {
-      flex: 1;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 4px;
-      padding: 6px 4px;
-      border-radius: 8px;
-      background: rgba(255, 255, 255, 0.03);
-      border: 1px solid rgba(255, 255, 255, 0.06);
-    }
-
-    .meter-label {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 6px;
-      font-family: 'Space Mono', monospace;
-      font-size: 0.72rem;
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-      color: rgba(200, 200, 220, 0.6);
-      white-space: nowrap;
-    }
-
-    .meter-bar-bg {
-      width: 100%;
-      height: 10px;
-      background: rgba(255, 255, 255, 0.06);
-      border-radius: 5px;
-      overflow: hidden;
-      border: 1px solid rgba(255, 255, 255, 0.04);
-    }
-
-    .meter-bar-fill {
-      height: 100%;
-      border-radius: 5px;
-      transition: width 0.1s ease-out;
-      width: 0%;
-    }
-
-    .meter-bounce .meter-bar-fill {
-      background: linear-gradient(90deg, var(--accent-bounce), rgba(255, 107, 107, 0.7));
-      box-shadow: 0 0 10px rgba(255, 107, 107, 0.5), inset 0 1px 0 rgba(255,255,255,0.15);
-    }
-
-    .meter-tempo .meter-bar-fill {
-      background: linear-gradient(90deg, var(--accent-tempo), rgba(255, 217, 61, 0.7));
-      box-shadow: 0 0 10px rgba(255, 217, 61, 0.5), inset 0 1px 0 rgba(255,255,255,0.15);
-    }
-
-    .meter-vowel .meter-bar-fill {
-      background: linear-gradient(90deg, var(--accent-vowel), rgba(107, 203, 119, 0.7));
-      box-shadow: 0 0 10px rgba(107, 203, 119, 0.5), inset 0 1px 0 rgba(255,255,255,0.15);
-    }
-
-    .meter-artic .meter-bar-fill {
-      background: linear-gradient(90deg, var(--accent-artic), rgba(77, 150, 255, 0.7));
-      box-shadow: 0 0 10px rgba(77, 150, 255, 0.5), inset 0 1px 0 rgba(255,255,255,0.15);
-    }
-
-    /* Colorblind: fix hardcoded box-shadow colors to match Okabe-Ito palette */
-    :root.colorblind .meter-bounce .meter-bar-fill {
-      box-shadow: 0 0 10px rgba(213, 94, 0, 0.5);
-    }
-
-    :root.colorblind .meter-tempo .meter-bar-fill {
-      box-shadow: 0 0 10px rgba(240, 228, 66, 0.5);
-    }
-
-    :root.colorblind .meter-vowel .meter-bar-fill {
-      box-shadow: 0 0 10px rgba(0, 158, 115, 0.5);
-    }
-
-    :root.colorblind .meter-artic .meter-bar-fill {
-      box-shadow: 0 0 10px rgba(86, 180, 233, 0.5);
-    }
-
-    /* Colorblind: pitch gradient → blue-cyan-yellow (luminance-safe) */
-    :root.colorblind .meter-bar-pitch-bg {
-      background: linear-gradient(90deg, #2060B0 0%, #56B4E9 35%, #A0D8A0 55%, #F0E442 80%, #F0E442 100%) !important;
-    }
-
-    /* Colorblind: resonance gradient → blue-cyan-yellow */
-    :root.colorblind .meter-bar-res-bg {
-      background: linear-gradient(90deg, #2060B0 0%, #56B4E9 30%, #A0D8A0 55%, #F0E442 80%, #F0E442 100%) !important;
-    }
-
-    /* Pitch meter — gradient background shows full range, fill acts as position indicator */
-    .meter-bar-pitch-bg {
-      background: linear-gradient(90deg, #4d96ff 0%, #7b68ee 40%, #c084fc 55%, #ff6b9d 80%, #ff4d8d 100%) !important;
-      position: relative;
-    }
-
-    .meter-pitch .meter-bar-fill {
-      position: absolute;
-      width: 6px !important;
-      height: 100%;
-      background: #fff;
-      box-shadow: 0 0 8px rgba(255, 255, 255, 0.9), 0 0 16px rgba(255, 255, 255, 0.3);
-      border-radius: 3px;
-      left: 0%;
-      transition: left 0.12s ease-out, width 0s;
-    }
-
-    /* Resonance meter — cool blue → warm gold gradient */
-    .meter-bar-res-bg {
-      background: linear-gradient(90deg, #4466cc 0%, #7b68ee 30%, #cc88ff 50%, #ffaa44 75%, #ffdd66 100%) !important;
-      position: relative;
-    }
-
-    .meter-resonance .meter-bar-fill {
-      position: absolute;
-      width: 6px !important;
-      height: 100%;
-      background: #fff;
-      box-shadow: 0 0 8px rgba(255, 255, 255, 0.9), 0 0 16px rgba(255, 255, 255, 0.3);
-      border-radius: 3px;
-      left: 50%;
-      transition: left 0.12s ease-out, width 0s;
-    }
-
-    .meter-resonance {
-      flex: 1.4;
-    }
-
-    .meter-value {
-      font-family: 'Space Mono', monospace;
-      font-size: 0.88rem;
-      font-weight: 700;
-      color: rgba(232, 230, 240, 0.85);
-      white-space: nowrap;
-      overflow-wrap: normal;
-      word-break: normal;
-    }
-
-    @media (max-width: 1024px) and (min-width: 601px) {
-      .meters-bar {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-        gap: 8px;
-      }
-
-      .meter,
-      .meter-resonance {
-        flex: unset;
-      }
-    }
-
-    .res-method-select {
-      font-family: 'Space Mono', monospace;
-      font-size: 0.62rem;
-      background: #1a1a2e;
-      color: var(--text-muted);
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      border-radius: 4px;
-      padding: 1px 2px;
-      min-height: 24px;
-      margin-left: 4px;
-      cursor: pointer;
-      vertical-align: middle;
-      outline: none;
-    }
-
-    .res-method-select:focus {
-      border-color: rgba(192, 132, 252, 0.5);
-    }
-
-    .res-method-select option {
-      background: var(--bg-surface);
-      color: var(--text-primary);
-    }
-
-    /* ===== EXPANDABLE METRICS PANEL ===== */
-    .meters-panel {
-      position: relative;
-    }
-
-    .meters-expand-toggle {
-      position: absolute;
-      top: -24px;
-      left: 50%;
-      transform: translateX(-50%);
-      width: 48px;
-      height: 24px;
-      background: rgba(18, 18, 31, 0.95);
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      border-bottom: none;
-      border-radius: 8px 8px 0 0;
-      color: rgba(255, 255, 255, 0.5);
-      cursor: pointer;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 0.65rem;
-      z-index: calc(var(--z-hud) + 1);
-      transition: color 0.2s, background 0.2s;
-      padding: 0;
-    }
-
-    .meters-expand-toggle:hover {
-      color: rgba(255, 255, 255, 0.9);
-      background: rgba(30, 30, 50, 0.95);
-    }
-
-    .meters-expand-toggle svg {
-      width: 14px;
-      height: 14px;
-      transition: transform 0.3s ease;
-    }
-
-    .meters-panel.expanded .meters-expand-toggle svg {
-      transform: rotate(180deg);
-    }
-
-    /* When expanded, the meters panel sizes to fit its visualizations.
-       overflow stays visible (not hidden) so the expand/collapse toggle,
-       which sits just above the panel's box via negative top, isn't clipped. */
-    .meters-panel.expanded {
-      flex: 0 1 auto;
-      min-height: 0;
-      max-height: 50vh;
-    }
-
-    #app.meters-open .game-area {
-      flex: 1;
-      min-height: 120px;
-    }
-
-    .meters-panel.expanded .meters-bar {
-      flex-shrink: 0;
-    }
-
-    .meters-expanded {
-      display: none;
-      padding: 0 16px 8px;
-      gap: 8px;
-    }
-
-    /* Full-width control row at the top of the expanded panel (averaging window) */
-    .metrics-avg-bar {
-      display: flex;
-      align-items: center;
-      justify-content: flex-end;
-      gap: 8px;
-      font-family: 'Space Mono', monospace;
-      font-size: 0.66rem;
-      color: var(--text-muted);
-      padding-bottom: 2px;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-    }
-
-    .meters-panel.expanded .meters-expanded {
-      display: flex;
-      flex-direction: column;
-      flex: 1;
-      min-height: 0;
-      padding: 12px 16px 24px;
-      overflow-y: auto;
-      animation: metersSlideUp 0.3s ease-out;
-    }
-
-    .metric-cards-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-      gap: 8px;
-      align-content: start;
-    }
-
-    @keyframes metersSlideUp {
-      from { opacity: 0; transform: translateY(8px); }
-      to { opacity: 1; transform: translateY(0); }
-    }
-
-    .metric-card {
-      background: rgba(255, 255, 255, 0.03);
-      border: 1px solid rgba(255, 255, 255, 0.07);
-      border-radius: 10px;
-      padding: 10px;
-      cursor: pointer;
-      transition: border-color 0.2s, background 0.2s;
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-    }
-
-    .metric-card:hover {
-      border-color: rgba(255, 255, 255, 0.18);
-      background: rgba(255, 255, 255, 0.05);
-    }
-
-    .metric-card-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-    }
-
-    .metric-card-title {
-      font-family: 'Space Mono', monospace;
-      font-size: 0.72rem;
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-      opacity: 0.8;
-    }
-
-    .metric-card-value {
-      font-family: 'Space Mono', monospace;
-      font-size: 0.68rem;
-      opacity: 0.5;
-    }
-
-    .metric-card-canvas {
-      width: 100%;
-      height: 60px;
-      border-radius: 6px;
-      background: rgba(0, 0, 0, 0.2);
-    }
-
-    .metric-card-desc {
-      font-size: 0.65rem;
-      opacity: 0.4;
-      line-height: 1.3;
-    }
-
-    /* Color accents for each metric card */
-    .metric-card[data-metric="pitch"] .metric-card-title { color: #c084fc; }
-    .metric-card[data-metric="resonance"] .metric-card-title { color: #ffaa44; }
-    .metric-card[data-metric="bounce"] .metric-card-title { color: var(--accent-bounce); }
-    .metric-card[data-metric="vowels"] .metric-card-title { color: var(--accent-vowel); }
-    .metric-card[data-metric="attack"] .metric-card-title { color: var(--accent-attack); }
-    .metric-card[data-metric="weight"] .metric-card-title { color: var(--accent-weight); }
-    .metric-card[data-metric="voicemap"] .metric-card-title { color: #7fd4ff; }
-
-    /* Resonance card carries a method dropdown in its header. Keep the title on one line and
-       drop the dropdown to its own full-width row so it never squeezes "RESONANCE" into a
-       vertical letter-stack on a narrow (mobile) card. */
-    .metric-card[data-metric="resonance"] .metric-card-header {
-      flex-wrap: wrap;
-      row-gap: 6px;
-    }
-    .metric-card[data-metric="resonance"] .metric-card-title { white-space: nowrap; }
-    .metric-card[data-metric="resonance"] .metric-card-header .metric-card-value { margin-left: auto; }
-    .metric-card[data-metric="resonance"] .metric-card-header .res-method-select {
-      flex: 1 1 100%;
-      order: 5;
-      min-width: 0;
-    }
-
-    /* The Voice Map is a 2D plane, not a strip chart — give it more height so the
-       log-pitch axis has usable resolution. */
-    .metric-card[data-metric="voicemap"] .metric-card-canvas { height: 110px; }
-
-    /* ===== METRIC FOCUS POPUP ===== */
-    .metric-popup-backdrop {
-      position: fixed;
-      inset: 0;
-      background: rgba(0, 0, 0, 0.6);
-      backdrop-filter: blur(6px);
-      -webkit-backdrop-filter: blur(6px);
-      z-index: var(--z-popup);
-      display: none;
-      opacity: 0;
-      transition: opacity 0.25s ease;
-    }
-
-    .metric-popup-backdrop.show {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      opacity: 1;
-    }
-
-    .metric-popup {
-      background: rgba(18, 18, 31, 0.98);
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      border-radius: 16px;
-      width: min(560px, 92vw);
-      max-height: 80vh;
-      padding: 24px;
-      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.7);
-      display: flex;
-      flex-direction: column;
-      gap: 16px;
-      transform: scale(0.95);
-      transition: transform 0.25s cubic-bezier(0.18, 0.89, 0.32, 1.2);
-    }
-
-    .metric-popup-backdrop.show .metric-popup {
-      transform: scale(1);
-    }
-
-    .metric-popup-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-    }
-
-    .metric-popup-title {
-      font-family: 'Space Mono', monospace;
-      font-size: 1.1rem;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-    }
-
-    .metric-popup-close {
-      width: 32px;
-      height: 32px;
-      border-radius: 8px;
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      background: rgba(255, 255, 255, 0.05);
-      color: rgba(255, 255, 255, 0.6);
-      cursor: pointer;
-      font-size: 1rem;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      transition: background 0.2s, color 0.2s;
-    }
-
-    .metric-popup-close:hover {
-      background: rgba(255, 255, 255, 0.1);
-      color: #fff;
-    }
-
-    .metric-popup-value {
-      font-family: 'Space Mono', monospace;
-      font-size: 1.8rem;
-      font-weight: 700;
-      text-align: center;
-    }
-
-    .metric-popup-canvas {
-      width: 100%;
-      height: 200px;
-      border-radius: 10px;
-      background: rgba(0, 0, 0, 0.25);
-    }
-
-    .metric-popup-desc {
-      font-size: 0.82rem;
-      opacity: 0.55;
-      line-height: 1.5;
-      text-align: center;
-    }
-
-    /* The Voice Map is a 2D plane, not a strip chart — give its popup a wider frame and a
-       much taller canvas so it opens as a real map, and cap the description height so the
-       map (not the text) dominates the view. */
-    .metric-popup[data-metric="voicemap"] {
-      width: min(920px, 95vw);
-    }
-    .metric-popup[data-metric="voicemap"] .metric-popup-canvas {
-      height: min(58vh, 460px);
-    }
-    .metric-popup[data-metric="voicemap"] .metric-popup-desc {
-      max-height: 4.6em;
-      overflow-y: auto;
-      font-size: 0.78rem;
-    }
-
-    /* Reset control — only shown in the Voice Map popup (the enlarged view). */
-    .voicemap-reset-btn {
-      display: none;
-      align-self: center;
-      padding: 8px 16px;
-      border-radius: 8px;
-      border: 1px solid rgba(127, 212, 255, 0.35);
-      background: rgba(127, 212, 255, 0.1);
-      color: #7fd4ff;
-      font-family: 'Space Mono', monospace;
-      font-size: 0.8rem;
-      cursor: pointer;
-      transition: background 0.2s, border-color 0.2s;
-    }
-    .voicemap-reset-btn:hover {
-      background: rgba(127, 212, 255, 0.18);
-      border-color: rgba(127, 212, 255, 0.55);
-    }
-    .voicemap-reset-btn:active { transform: scale(0.97); }
-    .metric-popup[data-metric="voicemap"] .voicemap-reset-btn { display: block; }
 
     .tooltip {
       position: absolute;
@@ -1860,26 +1347,6 @@
         font-size: 0.78rem;
       }
 
-      /* --- METERS BAR: grid layout so nothing overflows --- */
-      .meters-bar {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 6px;
-        padding: 8px 10px;
-        padding-bottom: max(10px, env(safe-area-inset-bottom, 0px));
-      }
-
-      .meter-pitch {
-        grid-column: 1 / -1;
-      }
-
-      /* Hide the method select dropdown in the compact bar; it's still
-         accessible in the expanded metrics panel */
-      .meters-bar #resMethodSelect,
-      .meters-bar #pitchDisplaySelect {
-        display: none;
-      }
-
       .theme-select {
         display: none;
       }
@@ -1940,130 +1407,6 @@
       .game-area {
         min-height: 150px;
         flex: 1;
-      }
-
-      /* --- METERS BAR: two-row grid for readability --- */
-      .meters-bar {
-        padding: 8px 10px 10px;
-        padding-bottom: max(10px, env(safe-area-inset-bottom, 0px));
-        gap: 6px 6px;
-        display: grid;
-        grid-template-columns: repeat(5, 1fr);
-        grid-auto-rows: auto;
-      }
-
-      .meters-panel.expanded .meters-bar {
-        padding-bottom: 4px;
-      }
-
-      .meter {
-        min-width: 0;
-        gap: 3px;
-      }
-
-      /* Pitch and Resonance: first row, wider */
-      .meter-pitch {
-        grid-column: 1 / 3;
-      }
-
-      .meter-resonance {
-        grid-column: 3 / 6;
-        flex: unset;
-      }
-
-      /* Remaining 5 meters fill second row evenly */
-
-      .meter-label {
-        font-size: 0.7rem;
-      }
-
-      .meter-value {
-        font-size: 0.72rem;
-        font-weight: 700;
-      }
-
-      .meter-bar-bg {
-        height: 8px;
-        border-radius: 4px;
-      }
-
-      .res-method-select {
-        font-size: 16px;
-        padding: 2px 4px;
-        min-height: 24px;
-        border-radius: 4px;
-      }
-
-      /* --- CONTEXT BAR: horizontal scroll, larger targets --- */
-
-      /* --- EXPANDED METRICS: 2-col on mobile, capped so ball stays visible --- */
-      .meters-panel.expanded .meters-expanded {
-        grid-template-columns: repeat(2, 1fr);
-        padding: 12px 10px 24px;
-        gap: 6px;
-        max-height: 38vh;
-        overflow-y: auto;
-        -webkit-overflow-scrolling: touch;
-      }
-
-      /* Prevent the whole panel from crushing the game canvas.
-         overflow stays visible so the expand/collapse toggle (top: -24px,
-         outside the panel's own box) doesn't get clipped — same fix as desktop. */
-      .meters-panel {
-        max-height: 50vh;
-        overflow: visible;
-      }
-
-      .meters-panel.expanded {
-        overflow: visible;
-      }
-
-      .metric-card-canvas {
-        height: 50px;
-      }
-
-      .metric-card[data-metric="voicemap"] .metric-card-canvas {
-        height: 90px;
-      }
-
-      .metric-popup {
-        width: 96vw;
-        padding: 16px;
-        max-height: 85vh;
-      }
-
-      .metric-popup-canvas {
-        height: 160px;
-      }
-
-      /* Voice Map on a phone: the popup fills the screen and the canvas flexes to take
-         nearly all of it, so the map — not the text — is what you see. */
-      .metric-popup[data-metric="voicemap"] {
-        height: 92vh;
-        max-height: 92vh;
-        padding: 12px;
-        gap: 8px;
-      }
-      .metric-popup[data-metric="voicemap"] .metric-popup-canvas {
-        height: auto;
-        flex: 1 1 auto;
-        min-height: 0;
-      }
-      .metric-popup[data-metric="voicemap"] .metric-popup-value {
-        font-size: 1.05rem;
-      }
-      .metric-popup[data-metric="voicemap"] .metric-popup-desc {
-        max-height: 2.6em;
-        font-size: 0.68rem;
-        line-height: 1.35;
-      }
-      .metric-popup[data-metric="voicemap"] .voicemap-reset-btn {
-        padding: 11px 16px;
-        font-size: 0.82rem;
-      }
-
-      .metric-popup-value {
-        font-size: 1.4rem;
       }
 
       /* --- CONTEXT BAR: moved to floating expandable panel on mobile --- */
@@ -2379,22 +1722,6 @@
     /* ====== SMALL PHONE STYLES (≤420px) ====== */
     @media (max-width: 420px) {
 
-      /* Meters: 2-column grid, pitch spans full width */
-      .meters-bar {
-        grid-template-columns: 1fr 1fr;
-        padding: 6px 8px 10px;
-        padding-bottom: max(10px, env(safe-area-inset-bottom, 0px));
-      }
-
-      .meter-pitch {
-        grid-column: 1 / -1;
-      }
-
-      .meters-bar #resMethodSelect,
-      .meters-bar #pitchDisplaySelect {
-        display: none;
-      }
-
       .summary-stat-value {
         font-size: 1.05rem;
       }
@@ -2434,60 +1761,6 @@
       #app {
         height: 100svh;
         min-height: -webkit-fill-available;
-      }
-
-      /* Meters: inline horizontal strip, minimal height */
-      .meters-bar {
-        padding: 3px 12px 4px;
-        padding-left: max(12px, env(safe-area-inset-left, 0px));
-        padding-right: max(12px, env(safe-area-inset-right, 0px));
-        gap: 4px;
-        display: flex;
-        flex-direction: row;
-        overflow-x: auto;
-        scrollbar-width: none;
-      }
-
-      .meters-bar::-webkit-scrollbar {
-        display: none;
-      }
-
-      .meter {
-        min-width: 60px;
-        flex-shrink: 0;
-        gap: 2px;
-      }
-
-      .meter-label {
-        font-size: 0.6rem;
-      }
-
-      .meter-value {
-        font-size: 0.62rem;
-      }
-
-      .meter-bar-bg {
-        height: 4px;
-      }
-
-      /* Maximize game canvas in landscape */
-      .game-area {
-        min-height: 180px;
-      }
-
-      /* Expanded metrics: grid in landscape fullscreen */
-      .meters-panel.expanded .meters-expanded {
-        grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-        padding: 8px 8px 24px;
-        gap: 6px;
-      }
-
-      .metric-card-canvas {
-        height: 45px;
-      }
-
-      .metric-card[data-metric="voicemap"] .metric-card-canvas {
-        height: 70px;
       }
 
       /* Summary: landscape-optimized with horizontal layout */
@@ -3314,24 +2587,6 @@
       transform: translateX(-50%) translateY(0);
     }
 
-    /* Specific positioning overrides to prevent clipping */
-    .meter .info-popup {
-      bottom: calc(100% + 12px);
-      left: 0;
-      transform: translateX(0) translateY(4px);
-    }
-
-    .meter .info-popup::after,
-    .meter .info-popup::before {
-      left: 12px;
-      transform: none;
-    }
-
-    .meter .info-wrapper:hover .info-popup,
-    .meter .info-trigger:focus+.info-popup {
-      transform: translateX(0) translateY(0);
-    }
-
     :root.colorblind .btn-start:hover {
       box-shadow: 0 4px 20px rgba(213, 94, 0, 0.4);
     }
@@ -4069,6 +3324,7 @@
     }
   </style>
   <link rel="stylesheet" href="practice.css">
+  <link rel="stylesheet" href="meters.css">
   <link rel="stylesheet" href="recording-review.css">
 </head>
 
@@ -4632,155 +3888,138 @@
       </div>
     </div>
 
-    <div class="meters-panel" id="metersPanel" role="region" aria-label="Live voice meters">
-      <button class="meters-expand-toggle" id="metersExpandToggle" aria-label="Expand metrics" aria-expanded="false" aria-controls="metersExpanded">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-          <polyline points="18 15 12 9 6 15"></polyline>
-        </svg>
-      </button>
+    <section id="metersPanel" aria-label="Live voice meters">
       <div class="meters-bar">
-      <div class="meter meter-pitch">
-        <div class="meter-label">Pitch
-          <div class="info-wrapper">
-            <button class="info-trigger" aria-label="About the pitch meter" aria-describedby="pitchInfoPopup">?</button>
-            <div class="info-popup" id="pitchInfoPopup" role="tooltip">How high or low your voice sounds in Hertz (Hz).</div>
-          </div>
-          <select id="pitchDisplaySelect" class="res-method-select" aria-label="Pitch display">
-            <option value="hz">A: Hz</option>
-            <option value="note">B: Note</option>
-            <option value="range">C: Range (st)</option>
-          </select>
-        </div>
-        <div class="meter-bar-bg meter-bar-pitch-bg">
-          <div class="meter-bar-fill" id="meterPitch"></div>
-        </div>
-        <div class="meter-value" id="valPitch">— Hz</div>
+        <button class="meter" type="button" data-metric="pitch" aria-haspopup="dialog" aria-describedby="meterWindow">
+          <span class="meter-label">Pitch<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M4 20l6-6M20 4l-6 6"/></svg></span>
+          <span class="meter-value" id="valPitch">— Hz</span>
+          <span class="meter-bar-bg" aria-hidden="true"><span class="meter-bar-fill" id="meterPitch"></span></span>
+        </button>
+        <button class="meter" type="button" data-metric="resonance" aria-haspopup="dialog" aria-describedby="meterWindow">
+          <span class="meter-label">Resonance<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M4 20l6-6M20 4l-6 6"/></svg></span>
+          <span class="meter-value" id="valResonance">—</span>
+          <span class="meter-bar-bg" aria-hidden="true"><span class="meter-bar-fill" id="meterResonance"></span></span>
+        </button>
+        <button type="button" id="metersExpandToggle" aria-expanded="false" aria-controls="metersExpanded">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m6 15 6-6 6 6"/>
+          </svg>
+          <span id="meterToggleTitle">Charts</span>
+          <span id="meterWindow">3s avg</span>
+        </button>
       </div>
-      <div class="meter meter-resonance">
-        <div class="meter-label">
-          Resonance
-          <div class="info-wrapper">
-            <button class="info-trigger" aria-label="About the resonance meter" aria-describedby="resonanceInfoPopup">?</button>
-            <div class="info-popup" id="resonanceInfoPopup" role="tooltip">Where you are inside your own resonance range: 'forward' and 'bright' to the right,
-              open and 'hollow' to the left. Run Guided resonance setup in Settings to map it to your voice — until then
-              it uses a typical adult range. It shows nothing when the mic can't give a clear reading, rather than
-              guessing. The estimator dropdown picks how F1/F2 are tracked for the spectrogram; the resonance number
-              itself is always measured the same way.</div>
-          </div>
-          <select id="resMethodSelect" class="res-method-select" aria-label="Formant estimator">
-            <option value="auto" selected>Auto (SNR)</option>
-            <option value="harmonic">A: Harmonic Env</option>
-            <option value="cepstral">B: Cepstral</option>
-            <option value="lpc">C: LPC</option>
-            <option value="centroid">D: Centroid</option>
-          </select>
-        </div>
-        <div class="meter-bar-bg meter-bar-res-bg">
-          <div class="meter-bar-fill" id="meterResonance"></div>
-        </div>
-        <div class="meter-value" id="valResonance">—</div>
-      </div>
-      </div>
-      <!-- Expanded metric cards -->
-      <div class="meters-expanded" id="metersExpanded">
-        <div class="metrics-avg-bar">
-          <label for="avgWindowSelect">Readout average</label>
-          <select id="avgWindowSelect" class="res-method-select" aria-label="Averaging window">
-            <option value="0">Live</option>
-            <option value="3" selected>3s</option>
-            <option value="5">5s</option>
-            <option value="10">10s</option>
-          </select>
+      <div id="metersExpanded" tabindex="0" role="region" aria-label="Voice charts and display options">
+        <div class="meter-options">
+          <label>Numbers
+            <select id="avgWindowSelect">
+              <option value="0">Live</option>
+              <option value="3" selected>3s average</option>
+              <option value="5">5s average</option>
+              <option value="10">10s average</option>
+            </select>
+          </label>
+          <label>Pitch display
+            <select id="pitchDisplaySelect">
+              <option value="hz">Hertz (Hz)</option>
+              <option value="note">Note</option>
+              <option value="range">Range (st)</option>
+            </select>
+          </label>
+          <p>Markers follow your voice now. Gaps mean no clear reading. <span id="liveScaleLabel">Resonance uses the default range.</span></p>
         </div>
         <div class="metric-cards-grid">
-          <div class="metric-card" data-metric="pitch">
-            <div class="metric-card-header">
-            <span class="metric-card-title">Pitch</span>
-            <span class="metric-card-value" id="expValPitch">— Hz</span>
-          </div>
-          <canvas class="metric-card-canvas" id="expCanvasPitch"></canvas>
-          <div class="metric-card-desc">Frequency history over time</div>
-        </div>
-        <div class="metric-card" data-metric="resonance">
-          <div class="metric-card-header">
-            <span class="metric-card-title">Resonance</span>
-            <select id="resMethodSelectExpanded" class="res-method-select" aria-label="Formant estimator">
-              <option value="auto" selected>Auto (SNR)</option>
-              <option value="harmonic">A: Harmonic Env</option>
-              <option value="cepstral">B: Cepstral</option>
-              <option value="lpc">C: LPC</option>
-              <option value="centroid">D: Centroid</option>
-            </select>
+          <button class="metric-card" type="button" data-metric="pitch" aria-haspopup="dialog">
+            <span class="metric-card-title">Pitch<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M4 20l6-6M20 4l-6 6"/></svg></span>
+            <span class="metric-card-value" id="expValPitch">—</span>
+            <canvas class="metric-card-canvas" id="expCanvasPitch" aria-hidden="true"></canvas>
+            <span class="metric-card-desc">Last 10s · Pitch in Hz</span>
+          </button>
+          <button class="metric-card" type="button" data-metric="resonance" aria-haspopup="dialog">
+            <span class="metric-card-title">Resonance<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M4 20l6-6M20 4l-6 6"/></svg></span>
             <span class="metric-card-value" id="expValResonance">—</span>
-          </div>
-          <canvas class="metric-card-canvas" id="expCanvasResonance"></canvas>
-          <div class="metric-card-desc">Harmonic envelope spectrogram</div>
-        </div>
-        <div class="metric-card" data-metric="bounce">
-          <div class="metric-card-header">
-            <span class="metric-card-title">Bounce</span>
-          </div>
-          <canvas class="metric-card-canvas" id="expCanvasBounce"></canvas>
-          <div class="metric-card-desc">Prosodic inflection wave</div>
-        </div>
-        <div class="metric-card" data-metric="vowels">
-          <div class="metric-card-header">
-            <span class="metric-card-title">Vowels</span>
-          </div>
-          <canvas class="metric-card-canvas" id="expCanvasVowels"></canvas>
-          <div class="metric-card-desc">F1 vs F2 vowel space</div>
-        </div>
-        <div class="metric-card" data-metric="attack">
-          <div class="metric-card-header">
-            <span class="metric-card-title">Vocal Attack</span>
-            <select id="attackModeSelect" class="res-method-select" aria-label="Attack cue">
-              <option value="combined">A: Combined</option>
-              <option value="rise">B: Rise</option>
-              <option value="abrupt">C: Abruptness</option>
-            </select>
-            <span class="metric-card-value" id="expValAttack">—</span>
-          </div>
-          <canvas class="metric-card-canvas" id="expCanvasAttack"></canvas>
-          <div class="metric-card-desc">Onset hardness — orb snaps solid on a hard attack, blooms slowly on a soft one</div>
-        </div>
-        <div class="metric-card" data-metric="weight">
-          <div class="metric-card-header">
-            <span class="metric-card-title">Weight</span>
-            <select id="weightModeSelect" class="res-method-select" aria-label="Weight cue">
-              <option value="combined">A: Combined</option>
-              <option value="tilt">B: Spectral Tilt</option>
-              <option value="h1h2">C: H1–H2</option>
-            </select>
-            <span class="metric-card-value" id="expValWeight">—</span>
-          </div>
-          <canvas class="metric-card-canvas" id="expCanvasWeight"></canvas>
-          <div class="metric-card-desc">Perceived heaviness — gassy orb = light, solid orb = heavy</div>
-        </div>
-        <div class="metric-card" data-metric="voicemap">
-          <div class="metric-card-header">
-            <span class="metric-card-title">Voice Map</span>
+            <canvas class="metric-card-canvas" id="expCanvasResonance" aria-hidden="true"></canvas>
+            <span class="metric-card-desc">Last 10s · Position in range</span>
+          </button>
+          <button class="metric-card" type="button" data-metric="voicemap" aria-haspopup="dialog">
+            <span class="metric-card-title">Voice map<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M4 20l6-6M20 4l-6 6"/></svg></span>
             <span class="metric-card-value" id="expValVoiceMap">—</span>
+            <canvas class="metric-card-canvas" id="expCanvasVoiceMap" aria-hidden="true"></canvas>
+            <span class="metric-card-desc">Typical pitch and resonance together</span>
+          </button>
+          <button class="metric-card" type="button" data-metric="bounce" aria-haspopup="dialog">
+            <span class="metric-card-title">Inflection<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M4 20l6-6M20 4l-6 6"/></svg></span>
+            <span class="metric-card-value" id="expValBounce">—</span>
+            <canvas class="metric-card-canvas" id="expCanvasBounce" aria-hidden="true"></canvas>
+            <span class="metric-card-desc">Last 10s · Pitch movement</span>
+          </button>
+          <button class="metric-card" type="button" data-metric="vowels" aria-haspopup="dialog">
+            <span class="metric-card-title">Vowels<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M4 20l6-6M20 4l-6 6"/></svg></span>
+            <span class="metric-card-value" id="expValVowels">—</span>
+            <canvas class="metric-card-canvas" id="expCanvasVowels" aria-hidden="true"></canvas>
+            <span class="metric-card-desc">Recent F1 and F2 estimates</span>
+          </button>
+          <button class="metric-card" type="button" data-metric="spectrum" aria-haspopup="dialog">
+            <span class="metric-card-title">Spectrogram<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M4 20l6-6M20 4l-6 6"/></svg></span>
+            <canvas class="metric-card-canvas" id="expCanvasSpectrum" aria-hidden="true"></canvas>
+            <span class="metric-card-desc">Last 5s · Sound energy by frequency</span>
+          </button>
+          <button class="metric-card" type="button" data-metric="attack" aria-haspopup="dialog">
+            <span class="metric-card-title">Voice onset<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M4 20l6-6M20 4l-6 6"/></svg></span>
+            <span class="metric-card-value" id="expValAttack">—</span>
+            <canvas class="metric-card-canvas" id="expCanvasAttack" aria-hidden="true"></canvas>
+            <span class="metric-card-desc">How quickly a sound begins</span>
+          </button>
+          <button class="metric-card" type="button" data-metric="weight" aria-haspopup="dialog">
+            <span class="metric-card-title">Tone balance<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M4 20l6-6M20 4l-6 6"/></svg></span>
+            <span class="metric-card-value" id="expValWeight">—</span>
+            <canvas class="metric-card-canvas" id="expCanvasWeight" aria-hidden="true"></canvas>
+            <span class="metric-card-desc">Relative levels in dB</span>
+          </button>
+        </div>
+        <details class="meter-options-more">
+          <summary>Vowel and tone settings</summary>
+          <div class="meter-options">
+            <label>Vowel tracking
+              <select id="resMethodSelect">
+                <option value="auto" selected>Auto</option>
+                <option value="harmonic">Harmonic envelope</option>
+                <option value="cepstral">Cepstral</option>
+                <option value="lpc">LPC</option>
+                <option value="centroid">Centroid</option>
+              </select>
+            </label>
+            <label>Onset cue
+              <select id="attackModeSelect">
+                <option value="combined">Combined</option>
+                <option value="rise">Rise</option>
+                <option value="abrupt">Abruptness</option>
+              </select>
+            </label>
+            <label>Tone cue
+              <select id="weightModeSelect">
+                <option value="tilt">High / low bands</option>
+                <option value="h1h2">H1–H2</option>
+              </select>
+            </label>
+            <p>Vowel tracking affects the vowel plot. Resonance always uses its own formant spacing estimate.</p>
           </div>
-          <canvas class="metric-card-canvas" id="expCanvasVoiceMap"></canvas>
-          <div class="metric-card-desc">Pitch × resonance constellation — comet = now, fireflies = this session, dashed ring = home zone</div>
-        </div>
-        </div>
+        </details>
       </div>
-    </div>
+    </section>
   </div>
 
-  <!-- Metric Focus Popup -->
-  <div class="metric-popup-backdrop" id="metricPopupBackdrop">
-    <div class="metric-popup" id="metricPopup" role="dialog" aria-modal="true" aria-labelledby="metricPopupTitle">
+  <div id="metricPopupBackdrop">
+    <section id="metricPopup" role="dialog" aria-modal="true" aria-labelledby="metricPopupTitle" aria-describedby="metricPopupDesc">
       <div class="metric-popup-header">
-        <span class="metric-popup-title" id="metricPopupTitle">PITCH</span>
-        <button class="metric-popup-close" id="metricPopupClose" aria-label="Close">&#x2715;</button>
+        <h2 id="metricPopupTitle">Pitch</h2>
+        <button type="button" id="metricPopupClose" aria-label="Close chart">&#x2715;</button>
       </div>
-      <div class="metric-popup-value" id="metricPopupValue">— Hz</div>
-      <canvas class="metric-popup-canvas" id="metricPopupCanvas"></canvas>
-      <button class="voicemap-reset-btn" id="voiceMapResetBtn" type="button">↺ New speaker — reset calibration</button>
-      <div class="metric-popup-desc" id="metricPopupDesc"></div>
-    </div>
+      <div id="metricPopupValue">— Hz</div>
+      <div id="metricPopupWindow"></div>
+      <canvas id="metricPopupCanvas" aria-hidden="true"></canvas>
+      <p id="metricPopupDesc"></p>
+      <button id="voiceMapResetBtn" type="button">Clear map</button>
+    </section>
   </div>
 
   <div class="camera-modal" id="cameraModal" role="dialog" aria-label="Camera mirror">

@@ -71,21 +71,16 @@ frozen previous output to be checked against. It pins:
   the SNR ladder can auto-select); every estimator clears the confidence gates that admit a
   frame to the readout; identical input gives byte-identical output; a held vowel reads steady.
 
-**What the F0 result does and does not say.** The score is *designed* to measure the filter
-independently of the source, and on synthetic vowels with a fixed tract it is close to
-invariant across 110–220 Hz. That is not the same as F0-independence in real speech: LPC
-formant estimation carries a known F0-dependent error — with sparse harmonic sampling the
-poles are drawn toward individual harmonics rather than the underlying resonance ("harmonic
-attraction"), and the error grows as F0 rises, which is worst exactly in the range
-transfeminine users train into. F0 belongs in the confidence model rather than being claimed
-away.
+**Pitch and formant spacing.** Synthetic vowels separate pitch from the
+known filter applied to the signal. In recorded speech, widely separated
+harmonics can pull a formant estimate toward the nearest harmonic. The
+effect is often larger at higher pitches. Compare the same phrase at
+a similar pitch before interpreting a difference in spacing.
 
-**What the resonance score is not.** It is a 0–1 position between a longer/darker and a
-shorter/brighter vocal tract, not a measure of effort or strain — nothing in the signal chain
-measures phonatory effort — and not a verdict about gender: F0 and formants overlap
-substantially between gender groups, and ASHA is explicit that there is no single acoustic
-definition of voice feminization. See
-[`docs/RESONANCE_REDESIGN.md`](./docs/RESONANCE_REDESIGN.md) for the evidence and the plan.
+**Scope.** Spacing depends on articulation, the vowel and measurement
+conditions. These cues cannot establish anatomy, effort, strain or
+gender. See the [practice and acoustics guide](docs/VOICE_ACOUSTICS.md)
+for sources, examples and limitations.
 
 **How to read the ring.** The ring, resonance marker and vibration rules use
 `resonanceControl`, the position inside a default reference range or a range

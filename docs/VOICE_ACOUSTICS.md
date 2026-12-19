@@ -35,10 +35,37 @@ establish anatomical vocal tract length.
 At higher pitches the harmonics lie farther apart. A strong harmonic can
 pull the estimated formant away from the actual resonance, a bias seen in
 [physical vocal tract models](https://pmc.ncbi.nlm.nih.gov/articles/PMC10858790/).
-The weight display is also an indirect cue. [Vowel shape affects harmonic
+The tone balance display is also an indirect cue. [Vowel shape affects harmonic
 levels](https://pubmed.ncbi.nlm.nih.gov/17471742/) and [nasalization affects
 cepstral prominence](https://pmc.ncbi.nlm.nih.gov/articles/PMC6767134/).
 Neither establishes vocal effort or strain.
+
+## Explore the live charts
+
+Select a meter to enlarge it. **Charts** opens the other views and the
+readout options. The dots on the two meters follow the latest accepted
+pitch and resonance. The figures default to a three-second average. Select
+**Live** to read individual measurements. The pitch range in semitones
+needs a timed window. A single pitch has no range to report.
+
+- Pitch follows a logarithmic scale from 50 to 600 Hz. The pitch span uses
+  the lowest and highest admitted frequencies in the window.
+- Resonance shows a percentage of the current range and an estimate of
+  spacing in Hz. Both use the same confidence weights. Averages can
+  remain briefly during a pause. The graph leaves gaps between readings.
+- The voice map pairs simultaneous measurements. It displays up to 900
+  recent pairs, their medians and a one-standard-deviation ellipse. The
+  colors show resonance position. Any target box comes from your alerts.
+- The vowel plot shows two formant estimates and example English vowels.
+  The spectrogram shows filtered energy from 0 to 5 kHz. It cannot
+  identify formants by color alone.
+- Inflection tracks recent pitch movement. Voice onset gives one estimate
+  for each detected voiced start. Microphone distance and consonants can
+  change both the level and timing of the rise.
+- Tone balance offers two comparisons in dB. High / low compares A-weighted
+  power in 2.5–5 kHz with power in the region of the first few harmonics.
+  H1–H2 compares the first two harmonic levels without correcting for vocal
+  tract filtering. Use both as listening prompts for matched sounds.
 
 ## How the estimates work
 

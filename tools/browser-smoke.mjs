@@ -188,6 +188,64 @@ async function checkHudLayout(page, width, height, mobile) {
   if (errors.length) throw new Error(`missing or undersized controls at ${width}x${height}: ${errors.join(', ')}`);
 }
 
+async function checkMeterLayout(page, width, height) {
+  const problems = await page.evaluate(async () => {
+    const errors = [];
+    const game = window.voxGame;
+    const toggle = document.getElementById('metersExpandToggle');
+    const panel = document.getElementById('metersExpanded');
+    const main = [...document.querySelectorAll('.meters-bar button')];
+    const check = (el) => {
+      const r = el.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      if (!el.contains(hit) || r.width < 43 || r.height < 43 || r.x < -1 || r.right > innerWidth + 1 ||
+          el.scrollWidth > el.clientWidth + 1 || r.top < -1 || r.bottom > innerHeight + 1) {
+        errors.push([el.id || el.dataset.metric, r.toJSON()]);
+      }
+    };
+    game.resize();
+    main.forEach(check);
+    document.querySelectorAll('#zoomControls button').forEach(check);
+    if (main.length !== 3 || Math.abs(main[0].clientWidth - main[1].clientWidth) > 1) errors.push('meter widths');
+    toggle.click();
+    main.forEach(check);
+    const more = panel.querySelector('details');
+    more.open = true;
+    if (panel.scrollWidth > panel.clientWidth + 1 || panel.clientHeight < 90) errors.push('chart area');
+    for (const el of panel.querySelectorAll('select,summary,.metric-card')) {
+      el.scrollIntoView({ block: 'center', behavior: 'instant' });
+      if (el.clientHeight < panel.clientHeight) check(el);
+    }
+    more.open = false;
+    panel.scrollTop = 0;
+    game._sizeExpandedCanvases();
+    game._updateExpandedMetrics();
+    toggle.click();
+    return errors;
+  });
+  if (problems.length) throw new Error('Meters at ' + width + 'x' + height + ' ' + JSON.stringify(problems));
+
+  // A real keyboard activation must move focus, keep the toolbar inert
+  // while the chart is open and restore focus after Escape.
+  const selector = '.meter[data-metric="resonance"]';
+  await page.focus(selector);
+  await page.keyboard.press('Enter');
+  const reached = await page.evaluate(() => {
+    const close = document.getElementById('metricPopupClose');
+    const rect = close.getBoundingClientRect();
+    const frame = document.getElementById('metricPopup');
+    return document.activeElement === close && document.getElementById('app').inert &&
+      frame.scrollWidth <= frame.clientWidth + 1 && rect.bottom <= innerHeight &&
+      close.contains(document.elementFromPoint(rect.x + 22, rect.y + 22)) &&
+      document.getElementById('metricPopupWindow').textContent.includes('range');
+  });
+  if (!reached) throw new Error('Cannot reach chart close at ' + width + 'x' + height);
+  await page.keyboard.press('Escape');
+  if (!await page.$eval(selector, el => el === document.activeElement && !document.getElementById('app').inert)) {
+    throw new Error('Missing focus after closing chart');
+  }
+}
+
 async function checkMobileLayout(page, width, height) {
   await page.setViewport({ width, height, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
   await page.evaluate(() => {
@@ -714,6 +772,7 @@ try {
 
   for (const [width, height, mobile] of [[1440, 900, false], [1366, 768, false], [1024, 768, false], [768, 1024, true], [740, 360, true], [568, 320, true], [390, 844, true], [360, 640, true], [320, 568, true], [280, 653, true]]) {
     await checkHudLayout(page, width, height, mobile);
+    await checkMeterLayout(page, width, height);
   }
   await page.evaluate(() => {
     document.getElementById('welcomeOverlay').classList.remove('hidden');
