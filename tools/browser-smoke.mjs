@@ -746,7 +746,37 @@ async function checkOfflinePractice(browser) {
     await p.waitForSelector('#summaryOverlay.show');
     await click('summaryBackBtn');
     await p.waitForSelector('#welcomeOverlay:not(.hidden)');
-    console.log('Offline reload, worklet, Practice retry, playback, cleanup and Menu passed');
+    await p.click('#recordingsBtn');
+    await p.waitForSelector('#recordingsDrawer.show');
+    if (!await p.evaluate(text => {
+      const row = document.querySelector('.rec-item');
+      return row.querySelector('.rec-phrase')?.textContent === text &&
+        row.querySelector('.rec-item-metrics').textContent.includes('Median pitch') &&
+        !row.querySelector('em') && document.activeElement.id === 'closeClipsBtn';
+    }, phrase)) throw new Error('Clip list lost custom text, recorded numbers or focus');
+    await p.click('.rec-item [data-action="review"]');
+    await p.waitForFunction(() => !!window.voxGame.review.result?.pitch, { timeout: 8000 });
+    await p.click('#reviewPin');
+    await p.keyboard.press('Escape');
+    await p.waitForFunction(() => !window.voxGame.review.active, { timeout: 3000 });
+    if (!await p.evaluate(() => !!document.querySelector('#recordingsDrawer.show .clip-reference:not([hidden])')
+        && document.activeElement.dataset.action === 'review'))
+      throw new Error('Close Review lost clip selection or reference status');
+    await p.click('.rec-item [data-action="delete"]');
+    await p.waitForSelector('#deleteClipDialog[open]');
+    await p.keyboard.press('Escape');
+    await p.waitForSelector('#deleteClipDialog:not([open])');
+    if (!await p.evaluate(() => window.voxGame.recordings.length === 1 && !!window.voxGame.review.reference))
+      throw new Error('Escape deleted a clip or reference');
+    await p.click('.rec-item [data-action="delete"]');
+    await p.click('#deleteClipBtn');
+    await p.waitForFunction(() => !window.voxGame.recordings.length && !window.voxGame.review.reference &&
+      !document.getElementById('deleteClipLabel').textContent && !document.querySelector('.rec-item') &&
+      document.activeElement.id === 'closeClipsBtn', { timeout: 3000 });
+    await p.keyboard.press('Escape');
+    if (!await p.evaluate(() => !document.querySelector('#recordingsDrawer.show') &&
+        document.activeElement.id === 'recordingsBtn')) throw new Error('Clips Escape lost focus');
+    console.log('Offline reload, worklet, Practice retry, playback, Menu, clip review and deletion passed');
   } finally {
     await p.close();
   }

@@ -1,3 +1,4 @@
+import { ClipList } from './clips.js';
 import { PitchDistribution, renderSummary } from './session-summary.js';
 import { sampleHistory, drawHistory, pitchAxis, sizeChart } from './meter-charts.js';
 import { approach, baseRadius, canvasScale, drawGround, drawOrb, drawSky, frameBall, groundHeight, makeSky } from './voice-scene.js';
@@ -4541,7 +4542,10 @@ export class VoxBallGame {
     });
     this._recordingFinalizePromise = finalizePromise;
     return finalizePromise.finally(() => {
-      if (this._recordingFinalizePromise === finalizePromise) this._recordingFinalizePromise = null;
+      if (this._recordingFinalizePromise === finalizePromise) {
+        this._recordingFinalizePromise = null;
+        this.clips?.update();
+      }
     });
   }
 
@@ -4814,12 +4818,10 @@ export class VoxBallGame {
       audio,
       url,
       recordingId: rec.id,
-      indexAtStart: index,
       listeners: [],
     };
     this.currentPlayback = playback;
     this._syncReviewAudio();
-    this.updateRecItemState(index, true);
     this._updateVoiceRecBtn();
 
     const on = (type, listener, options) => {
@@ -4875,8 +4877,7 @@ export class VoxBallGame {
     audio.load(); // releases the browser's decoded/media pipeline before URL revocation
     this._recordingUrls.release(playback.url);
     const currentIndex = this.recordings.findIndex((item) => item.id === playback.recordingId);
-    if (currentIndex >= 0) this.updateRecItemState(currentIndex, false);
-    const oldProgress = document.getElementById(`rec-progress-${playback.indexAtStart}`);
+    const oldProgress = document.getElementById(`rec-progress-${currentIndex}`);
     if (oldProgress) oldProgress.style.width = '0%';
     if (this.currentPlayback === playback) this.currentPlayback = null;
     if (this.practiceView?.clip?.id === playback.recordingId) this.practiceView.playback(null);
@@ -4916,16 +4917,9 @@ export class VoxBallGame {
     }
   }
 
-  updateRecItemState(index, isPlaying) {
-    const btn = document.getElementById(`rec-play-${index}`);
-    if (btn) {
-      btn.textContent = isPlaying ? '⏸' : '▶';
-      btn.classList.toggle('playing', isPlaying);
-    }
-  }
-
   // Keep the always-visible top-bar Record/Play buttons in sync with recording + playback state.
   _updateVoiceRecBtn() {
+    this.clips?.update();
     const legacyRecBtn = document.getElementById('recBtn');
     if (legacyRecBtn) {
       legacyRecBtn.classList.toggle('recording', !!this.isRecording);
@@ -5178,115 +5172,9 @@ export class VoxBallGame {
   }
 
   updateRecordingsUI() {
-    const list = document.getElementById('recordingsList');
-    const empty = document.getElementById('recsEmpty');
-    const badge = document.getElementById('recBadge');
-    const recBtn = document.getElementById('recordingsBtn');
-    const clearAllBtn = document.getElementById('clearAllRecs');
-
-    badge.textContent = this.recordings.length;
-    recBtn.setAttribute('aria-label', 'Clips ' + this.recordings.length + ' saved in this tab');
-    const summaryReview = document.getElementById('summaryReviewBtn');
-    if (summaryReview) summaryReview.hidden = !this.recordings.some(clip => clip.sessionId === this.session.startTimeId);
-    recBtn.classList.toggle('visible', this.recordings.length > 0);
-    if (clearAllBtn) {
-      clearAllBtn.disabled = this.recordings.length === 0;
-    }
+    this.clips?.render();
     this._updateVoiceRecBtn();
-
-    // Keep the singleton empty-state node attached. Removing it with `textContent = ''`
-    // made the final delete try to append `null` on the next render.
-    list.querySelectorAll('.rec-item').forEach((item) => item.remove());
-    if (this.recordings.length === 0) {
-      empty.style.display = '';
-      return;
-    }
-
-    empty.style.display = 'none';
-    for (let i = this.recordings.length - 1; i >= 0; i--) {
-      const rec = this.recordings[i];
-      const item = document.createElement('div');
-      item.className = 'rec-item';
-
-      const info = Object.assign(document.createElement('div'), { className: 'rec-item-info' });
-      info.append(
-        Object.assign(document.createElement('div'), { className: 'rec-item-name', textContent: rec.label || `Recording ${i + 1}`, title: rec.label || '' }),
-        Object.assign(document.createElement('div'), { className: 'rec-item-meta', textContent: `${rec.timestamp} · ${this.formatDuration(rec.duration)}` })
-      );
-
-      // Per-clip voice review chips (metrics captured live while recording)
-      const metricsRow = Object.assign(document.createElement('div'), { className: 'rec-item-metrics' });
-      const m = rec.metrics;
-      const chip = (text, extraClass = '') => Object.assign(
-        document.createElement('span'),
-        { className: `rec-chip${extraClass ? ' ' + extraClass : ''}`, textContent: text }
-      );
-      if (m) {
-        metricsRow.append(
-          chip(`avg ${Math.round(m.pitchAvgHz)} Hz`),
-          chip(`${Math.round(m.pitchMinHz)}–${Math.round(m.pitchMaxHz)} Hz`),
-          chip(m.resonanceAvg != null ? `res ${Math.round(m.resonanceAvg * 100)}%` : 'res —'),
-          chip(`pros ${Math.round(m.prosodyAvg * 100)}%`)
-        );
-        metricsRow.title = `Voiced ${Math.round(m.voicedRatio * 100)}% of ${this.formatDuration(rec.duration)}`;
-        const prev = this.recordings[i - 1];
-        if (prev && prev.metrics) {
-          const delta = Math.round(m.pitchAvgHz - prev.metrics.pitchAvgHz);
-          metricsRow.appendChild(chip(`Δ ${delta >= 0 ? '+' : '−'}${Math.abs(delta)} Hz vs prev`, 'delta'));
-        }
-      } else {
-        metricsRow.appendChild(chip('no voice data', 'muted'));
-      }
-      info.appendChild(metricsRow);
-
-      const progress = Object.assign(document.createElement('div'), { className: 'rec-progress' });
-      progress.appendChild(Object.assign(document.createElement('div'), { className: 'rec-progress-fill', id: `rec-progress-${i}` }));
-      info.appendChild(progress);
-
-      const actions = Object.assign(document.createElement('div'), { className: 'rec-item-actions' });
-      actions.append(
-        Object.assign(document.createElement('button'), { className: 'rec-btn', id: `rec-play-${i}`, title: 'Play', ariaLabel: 'Play Recording', textContent: '▶' }),
-        Object.assign(document.createElement('button'), { className: 'rec-btn', title: 'Download', ariaLabel: 'Download Recording', textContent: '⬇' }),
-        Object.assign(document.createElement('button'), { className: 'rec-btn delete', title: 'Delete', ariaLabel: 'Delete Recording', textContent: '✕' })
-      );
-
-      // Set data attributes
-      actions.children[0].dataset.action = 'play'; actions.children[0].dataset.index = i;
-      actions.children[1].dataset.action = 'download'; actions.children[1].dataset.index = i;
-      actions.children[2].dataset.action = 'delete'; actions.children[2].dataset.index = i;
-      const review = Object.assign(document.createElement('button'), {
-        className: 'rec-btn rec-review', textContent: 'Review', type: 'button',
-      });
-      review.dataset.action = 'review';
-      review.dataset.index = i;
-      review.setAttribute('aria-label', 'Review recording ' + (i + 1));
-      actions.prepend(review);
-
-      item.append(info, actions);
-      list.appendChild(item);
-    }
-
-    list.onclick = (e) => {
-      const btn = e.target.closest('[data-action]');
-      if (!btn) return;
-      const action = btn.dataset.action;
-      const idx = parseInt(btn.dataset.index, 10);
-      if (action === 'play') {
-        if (this.currentPlayback && this.currentPlayback.recordingId === this.recordings[idx]?.id) {
-          this.stopPlayback();
-        } else {
-          this.playRecording(idx);
-        }
-      } else if (action === 'download') {
-        this.downloadRecording(idx);
-      } else if (action === 'review') {
-        this._reviewClip(this.recordings[idx]);
-      } else if (action === 'delete') {
-        this.deleteRecording(idx);
-      }
-    };
   }
-
 
   // Wire the Smart Bulb section of the settings panel to the BulbController.
   // All transport/config state lives in the controller (persisted to localStorage);
@@ -5479,7 +5367,6 @@ export class VoxBallGame {
     const teleprompterCustomBtn = document.getElementById('teleprompterCustomBtn');
     const recordingsBtn = document.getElementById('recordingsBtn');
     const recordingsDrawer = document.getElementById('recordingsDrawer');
-    const clearAllRecs = document.getElementById('clearAllRecs');
     const perfBtn = document.getElementById('perfBtn');
     const teleprompterOverlay = document.getElementById('teleprompterOverlay');
     const diagPanel = document.getElementById('diagPanel');
@@ -5560,14 +5447,17 @@ export class VoxBallGame {
         showError('Finish the recording or microphone check before reviewing audio.', { tone: 'info', autoHideMs: 4500 });
         return false;
       },
+      onResult: (id, result) => this.clips?.reviewed(id, result),
       onActiveChange: active => {
         if (active) {
           clearError();
           this.stopPlayback();
         }
         this._syncReviewAudio();
+        this.clips?.update();
       },
     });
+    this.clips = new ClipList(this);
     document.getElementById('practiceReviewBtn').addEventListener('click', () =>
       this._reviewClip(this.recordings.find(clip => clip.id === this.practice.takeId)));
     document.getElementById('summaryReviewBtn').addEventListener('click', () =>
@@ -6294,6 +6184,7 @@ export class VoxBallGame {
     // Navigating away cannot wait for a recorder flush. Shut down the
     // graph synchronously and discard late events, even in the page cache.
     const onPageHide = () => {
+      if (this.clips.dialog.open) this.clips.dialog.close();
       away = true;
       abortOpening();
       this.isRunning = false;
@@ -6367,6 +6258,11 @@ export class VoxBallGame {
     // Keyboard shortcuts
     document.addEventListener('keydown', (e) => {
       if (e.defaultPrevented || document.querySelector('dialog[open]') || this.review?.active || this.metricPopupOpen || e.altKey || e.ctrlKey || e.metaKey) return;
+      if (e.key === 'Escape' && recordingsDrawer.classList.contains('show')) {
+        e.preventDefault();
+        this.clips.close();
+        return;
+      }
       if (e.code === 'Escape' && !sessionTools.hidden) {
         e.preventDefault();
         toggleTools(false, true);
@@ -7422,21 +7318,17 @@ export class VoxBallGame {
 
     recordingsBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      const isVisible = recordingsDrawer.classList.toggle('show');
-      recordingsBtn.setAttribute('aria-expanded', isVisible ? 'true' : 'false');
+      if (recordingsDrawer.classList.contains('show')) {
+        this.clips.close();
+        return;
+      }
+      toggleTools(false);
       setSimplePanelVisibility(helpTooltip, helpBtn, false);
       setSimplePanelVisibility(vibPanel, vibBtn, false);
       setSimplePanelVisibility(dafPanel, dafBtn, false);
       if (settingsPanel?.classList.contains('show')) toggleSettings(false);
+      this.clips.open();
     });
-
-    clearAllRecs.addEventListener('click', () => {
-      if (this.recordings.length === 0) return;
-      if (window.confirm('Are you sure you want to delete all recordings? This cannot be undone.')) {
-        this.clearAllRecordings();
-      }
-    });
-
 
   }
 

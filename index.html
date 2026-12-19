@@ -1281,46 +1281,6 @@
         flex: 1;
       }
 
-      /* --- CONTEXT BAR: moved to floating expandable panel on mobile --- */
-
-
-
-
-
-
-
-      /* Drag handle hint at top of sheet */
-      .recordings-drawer::before {
-        content: '';
-        display: block;
-        width: 36px;
-        height: 4px;
-        border-radius: 2px;
-        background: rgba(255, 255, 255, 0.2);
-        margin: 8px auto 0;
-      }
-
-
-
-      .recordings-header h3 {
-        font-size: 1rem;
-      }
-
-
-
-
-
-
-
-
-
-
-
-      .btn-clear-all {
-        min-height: 36px;
-        font-size: 0.85rem;
-      }
-
       /* --- VIBRATION PANEL: mobile-optimized --- */
       .vib-panel {
         position: fixed;
@@ -1665,212 +1625,6 @@
       }
     }
 
-    .recordings-drawer {
-      position: absolute;
-      top: 60px;
-      right: 16px;
-      background: var(--bg-surface);
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      border-radius: 12px;
-      padding: 0;
-      max-width: 360px;
-      width: 90vw;
-      max-height: 60vh;
-      z-index: var(--z-dropdown);
-      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
-      display: none;
-      overflow: hidden;
-      flex-direction: column;
-    }
-
-    .recordings-drawer.show {
-      display: flex;
-    }
-
-    .recordings-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 14px 16px 10px;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-    }
-
-    .recordings-header h3 {
-      color: var(--text-primary);
-      font-size: 1rem;
-      font-weight: 700;
-      margin: 0;
-    }
-
-    .recordings-header .btn-clear-all {
-      font-family: 'Outfit', sans-serif;
-      font-size: 0.82rem;
-      color: var(--text-muted);
-      background: none;
-      border: none;
-      cursor: pointer;
-      opacity: 0.6;
-      transition: opacity 0.2s;
-    }
-
-    .recordings-header .btn-clear-all:hover:not(:disabled) {
-      opacity: 1;
-      color: #ff6b6b;
-    }
-
-    .recordings-header .btn-clear-all:disabled {
-      opacity: 0.3;
-      cursor: not-allowed;
-    }
-
-    .recordings-policy {
-      margin: 0;
-      padding: 0 14px 10px;
-      color: var(--text-muted);
-      font-size: 0.72rem;
-      line-height: 1.35;
-    }
-
-    .recordings-list {
-      overflow-y: auto;
-      padding: 8px;
-      flex: 1;
-    }
-
-    .recordings-empty {
-      text-align: center;
-      padding: 24px 16px;
-      color: var(--text-muted);
-      font-size: 0.9rem;
-      opacity: 0.6;
-    }
-
-    .rec-item {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      padding: 10px 10px;
-      border-radius: 8px;
-      background: rgba(255, 255, 255, 0.02);
-      border: 1px solid rgba(255, 255, 255, 0.04);
-      margin-bottom: 6px;
-      transition: background 0.15s;
-    }
-
-    .rec-item:hover {
-      background: rgba(255, 255, 255, 0.05);
-    }
-
-    .rec-item-info {
-      flex: 1;
-      min-width: 0;
-    }
-
-    .rec-item-name {
-      font-size: 0.88rem;
-      font-weight: 600;
-      color: var(--text-primary);
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-
-    .rec-item-meta {
-      font-size: 0.78rem;
-      color: var(--text-muted);
-      font-family: 'Space Mono', monospace;
-    }
-
-    /* Per-clip voice review chips (pitch/resonance/prosody stats) */
-    .rec-item-metrics {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 4px;
-      margin-top: 4px;
-    }
-
-    .rec-chip {
-      font-size: 0.68rem;
-      font-family: 'Space Mono', monospace;
-      color: var(--text-muted);
-      background: rgba(255, 255, 255, 0.05);
-      border: 1px solid rgba(255, 255, 255, 0.06);
-      border-radius: 999px;
-      padding: 1px 7px;
-      white-space: nowrap;
-    }
-
-    .rec-chip.muted {
-      opacity: 0.5;
-      font-style: italic;
-    }
-
-    .rec-chip.delta {
-      color: var(--text-primary);
-    }
-
-    /* Coaching score tiers on drawer word chips */
-    .rec-chip.good { color: #7dd87d; border-color: rgba(125, 216, 125, 0.35); }
-    .rec-chip.ok { color: #e8c96b; border-color: rgba(232, 201, 107, 0.35); }
-    .rec-chip.low { color: #e88a8a; border-color: rgba(232, 138, 138, 0.35); }
-
-    .rec-item-actions {
-      display: flex;
-      gap: 4px;
-      flex-shrink: 0;
-    }
-
-    .rec-btn {
-      width: 30px;
-      height: 30px;
-      border-radius: 6px;
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      background: rgba(255, 255, 255, 0.04);
-      color: var(--text-muted);
-      cursor: pointer;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 0.85rem;
-      transition: background 0.15s, color 0.15s, border-color 0.15s;
-      padding: 0;
-    }
-
-    .rec-btn:hover {
-      background: rgba(255, 255, 255, 0.1);
-      color: var(--text-primary);
-    }
-
-    .rec-btn.playing {
-      background: rgba(77, 150, 255, 0.2);
-      border-color: rgba(77, 150, 255, 0.4);
-      color: #4d96ff;
-    }
-
-    .rec-btn.delete:hover {
-      background: rgba(255, 60, 60, 0.15);
-      border-color: rgba(255, 60, 60, 0.3);
-      color: #ff6b6b;
-    }
-
-    /* Audio progress bar */
-    .rec-progress {
-      width: 100%;
-      height: 3px;
-      background: rgba(255, 255, 255, 0.06);
-      border-radius: 2px;
-      margin-top: 4px;
-      overflow: hidden;
-    }
-
-    .rec-progress-fill {
-      height: 100%;
-      background: var(--accent-artic);
-      border-radius: 2px;
-      width: 0%;
-      transition: width 0.1s linear;
-    }
-
     .kbd-hint {
       display: inline-block;
       padding: 1px 6px;
@@ -1995,12 +1749,6 @@
     }
 
 
-
-    :root.colorblind .rec-btn.playing {
-      background: rgba(86, 180, 233, 0.2);
-      border-color: rgba(86, 180, 233, 0.4);
-      color: #56B4E9;
-    }
 
     :root.colorblind .toggle-switch input:checked+.toggle-slider {
       background: rgba(230, 159, 0, 0.35);
@@ -2573,48 +2321,6 @@
         letter-spacing: 0.08em;
       }
 
-      /* --- RECORDINGS DRAWER: bottom sheet --- */
-      .recordings-drawer {
-        max-width: 100%;
-        width: auto;
-        right: 0;
-        left: 0;
-        top: auto;
-        bottom: 0;
-        border-radius: 16px 16px 0 0;
-        max-height: 75vh;
-        padding-bottom: env(safe-area-inset-bottom, 0px);
-      }
-
-      .recordings-header {
-        padding: 12px 16px;
-      }
-
-      .rec-chip {
-        font-size: 0.64rem;
-      }
-
-      .rec-item {
-        padding: 12px 14px;
-        gap: 10px;
-      }
-
-      .rec-item-name {
-        font-size: 0.9rem;
-      }
-
-      .rec-item-meta {
-        font-size: 0.82rem;
-      }
-
-      .rec-btn {
-        width: 44px;
-        height: 44px;
-        min-width: 44px;
-        border-radius: 10px;
-        font-size: 0.95rem;
-      }
-
       /* --- CAMERA MODAL: mobile-optimized --- */
       .camera-modal {
         right: 8px;
@@ -2671,21 +2377,7 @@
       }
     }
 
-    @media (max-width: 420px) {
-      /* Recordings: more compact items */
-      .rec-btn {
-        width: 40px;
-        height: 40px;
-        min-width: 40px;
-      }
-    }
-
     @media (max-width: 900px) and (max-height: 500px) and (orientation: landscape) {
-      /* Recordings & panels: constrain height in landscape */
-      .recordings-drawer {
-        max-height: 85vh;
-      }
-
       /* Camera modal: side-anchored for landscape */
       .camera-modal {
         height: 140px;
@@ -2729,6 +2421,7 @@
   <link rel="stylesheet" href="practice.css">
   <link rel="stylesheet" href="meters.css">
   <link rel="stylesheet" href="session-summary.css">
+  <link rel="stylesheet" href="clips.css">
   <link rel="stylesheet" href="guided-practice.css">
   <link rel="stylesheet" href="recording-review.css">
 </head>
@@ -2838,6 +2531,21 @@
             </svg>Return to menu</button>
         </div>
       </div>
+      <section id="recordingsDrawer" aria-labelledby="clipsTitle">
+        <div class="recordings-header">
+          <h2 id="clipsTitle">Clips</h2>
+          <button type="button" id="clearAllRecs" hidden>Delete all</button>
+          <button type="button" id="closeClipsBtn" aria-label="Close clips">Close</button>
+        </div>
+        <div id="recordingsList">
+          <p class="clip-policy">Only in this tab. Download clips before reloading or closing.</p>
+          <p id="clipsBusy" hidden>Finish recording to play or review clips.</p>
+          <p id="recsEmpty">No clips yet. During live practice, press Record and then Done to save a take.</p>
+          <div id="clipItems"></div>
+          <p id="clipStorage"></p>
+          <p class="clip-policy">Up to 10 minutes or 64 MiB per clip.</p>
+        </div>
+      </section>
     </header>
 
     <div id="modalBackdrop" class="modal-backdrop"></div>
@@ -3314,17 +3022,6 @@
         </div>
       </div>
 
-      <div class="recordings-drawer" id="recordingsDrawer">
-        <div class="recordings-header">
-          <h3>Recordings</h3>
-          <button class="btn-clear-all" id="clearAllRecs" aria-label="Clear all recordings">Clear all</button>
-        </div>
-        <p class="recordings-policy">Clips stay in this tab only: 10 minutes each, up to 20 clips or 256 MB total. Download clips before closing or deleting them.</p>
-        <div class="recordings-list" id="recordingsList">
-          <div class="recordings-empty" id="recsEmpty">No recordings yet. Press the red <b>● Record</b> button in the top bar while a session is running.</div>
-        </div>
-      </div>
-
     </main>
 
     <section id="metersPanel" aria-label="Live voice meters">
@@ -3503,6 +3200,16 @@
   </div>
 
   <input type="file" id="reviewFileInput" accept="audio/*,.wav,.mp3,.m4a,.webm,.ogg,.flac" hidden>
+  <dialog id="deleteClipDialog" aria-labelledby="deleteClipTitle" aria-describedby="deleteClipLabel deleteClipWarning">
+    <h2 id="deleteClipTitle">Delete this clip?</h2>
+    <p id="deleteClipLabel" dir="auto"></p>
+    <p id="deleteClipWarning">This removes the audio from this tab. You can’t undo this.</p>
+    <div>
+      <button type="button" id="keepClipBtn" autofocus>Keep</button>
+      <button type="button" id="deleteClipBtn">Delete clip</button>
+    </div>
+  </dialog>
+
   <dialog id="recordingReview" class="recording-review" aria-labelledby="reviewTitle">
     <header class="review-header">
       <div>

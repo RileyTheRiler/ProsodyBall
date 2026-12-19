@@ -1,11 +1,13 @@
 const CACHE_PREFIX = 'prosodyball-shell-';
-const CACHE_NAME = `${CACHE_PREFIX}v24`;
+const CACHE_NAME = `${CACHE_PREFIX}v25`;
 const APP_SHELL = [
   './',
   './index.html',
   './practice.css',
   './meters.css',
   './session-summary.css',
+  './clips.js',
+  './clips.css',
   './session-summary.js',
   './meter-charts.js',
   './icons/practice-orbit.svg',

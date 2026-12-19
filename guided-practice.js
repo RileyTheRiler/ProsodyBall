@@ -159,6 +159,7 @@ export class GuidedPracticeView {
       const feedback = phraseFeedback(r, def);
       this.feedback = feedback;
       this.result = r;
+      this.game.clips?.reviewed(clip.id, r);
       el('Takeaway').textContent = feedback.takeaway;
       el('Facts').hidden = !r.pitch;
       if (!r.pitch) return;

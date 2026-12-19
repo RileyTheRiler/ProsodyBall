@@ -124,10 +124,11 @@ export function drawTrack(canvas, series, result, isPitch) {
 }
 
 export class RecordingReview {
-  constructor({ urls, fileSettings, onActiveChange, canOpen }) {
+  constructor({ urls, fileSettings, onActiveChange, onResult, canOpen }) {
     this.urls = urls;
     this.fileSettings = fileSettings;
     this.onActiveChange = onActiveChange;
+    this.onResult = onResult;
     this.canOpen = canOpen;
     this.dialog = document.getElementById('recordingReview');
     this.audio = this.el('Audio');
@@ -234,6 +235,7 @@ export class RecordingReview {
       if (signal.aborted) return;
       this.result = result;
       this.render();
+      this.onResult?.(this.current.id, result);
     } catch (error) {
       if (signal.aborted) return;
       this.el('Status').textContent = error.message || 'Couldn’t open this audio. Try a WAV or MP3.';

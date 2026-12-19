@@ -1,0 +1,111 @@
+/* Anchor the list below the real toolbar, including wrapped rows. */
+#app .hud:has(#recordingsDrawer.show) { z-index: var(--z-dropdown); }
+#recordingsDrawer {
+  position: absolute;
+  z-index: 1;
+  top: calc(100% + 5px);
+  right: max(12px, var(--safe-r));
+  display: none;
+  width: min(460px, calc(100vw - 24px - var(--safe-l) - var(--safe-r)));
+  max-height: calc(100vh - 100% - 14px - var(--safe-b));
+  max-height: calc(100dvh - 100% - 14px - var(--safe-b));
+  overflow: hidden;
+  color: var(--ink);
+  border: 1px solid #43475f;
+  background: #171a2e;
+  border-radius: 20px;
+  box-shadow: 0 18px 55px #030512ad;
+  flex-direction: column;
+  gap: 0;
+  font: 400 1rem/1.45 Outfit, system-ui, sans-serif;
+  letter-spacing: normal;
+  text-align: left;
+  white-space: normal;
+}
+#recordingsDrawer.show { display: flex; }
+#recordingsDrawer :is(h2,h3,p), #deleteClipDialog :is(h2,p) { margin: 0; overflow-wrap: anywhere; }
+#recordingsDrawer button, #deleteClipDialog button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 11px;
+  background: #272c46;
+  color: var(--ink);
+  border: 1px solid #474e6e;
+  border-radius: 11px;
+  font-size: .94rem;
+  font-weight: 550;
+  line-height: 1.25;
+}
+#recordingsDrawer [hidden] { display: none; }
+#recordingsDrawer :is(button[data-action=delete], #clearAllRecs) {
+  color: #ffb6bb;
+  background: transparent;
+  border-color: transparent;
+}
+#recordingsDrawer :is(button[data-action=review], .playing) { border-color: #437d7a; background: #1a4044; color: #9cf6e3; }
+#recordingsDrawer button:disabled { opacity: .62; }
+@media (hover: hover) {
+  #recordingsDrawer button:hover:enabled, #deleteClipDialog button:hover { filter: brightness(1.18); border-color: var(--soft); }
+}
+.recordings-header { display: flex; align-items: center; gap: 5px; flex: none; padding: 11px 15px; border-bottom: 1px solid var(--edge); }
+#clipsTitle { flex: 1; font-size: 1.3rem; font-weight: 650; }
+#recordingsList { overflow: auto; overscroll-behavior: contain; padding: 12px 15px 16px; min-height: 0; }
+#recordingsList .clip-policy, #recordingsList #clipStorage, #recordingsList #clipsBusy { color: var(--soft); font-size: .93rem; }
+#recordingsList #clipsBusy { margin-top: 8px; color: #ffcdab; }
+#recordingsList #recsEmpty { margin-block: 20px; }
+#recordingsList #clipStorage { color: var(--lilac); }
+#clipItems { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin: 14px 0; }
+.rec-item { padding: 12px; border: 1px solid #373c59; border-radius: 15px; background: #20243b; }
+.rec-item header { display: flex; align-items: center; flex-wrap: wrap; column-gap: 10px; row-gap: 4px; }
+.rec-item-name { font-size: 1.04rem; font-weight: 600; }
+.clip-reference { color: var(--mint); font-size: .91rem; font-weight: 500; }
+#recordingsDrawer .rec-item-meta { margin-left: auto; font-size: .88rem; color: var(--soft); font-variant-numeric: tabular-nums; }
+#recordingsDrawer .rec-phrase { margin-top: 5px; font-weight: 500; white-space: pre-line; }
+#recordingsDrawer .rec-item-metrics { margin: 4px 0 0; font-size: .9rem; color: var(--soft); }
+.rec-item-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.rec-item-actions button { flex: auto; }
+.rec-progress { height: 3px; border-radius: 3px; background: #303751; margin: 11px 0; }
+.rec-progress-fill { width: 0; height: 100%; background: var(--mint); border-radius: 3px; }
+#deleteClipDialog {
+  margin: auto;
+  width: min(390px, calc(100vw - 28px));
+  max-height: calc(100dvh - var(--safe-t) - var(--safe-b) - 20px);
+  padding: 22px;
+  border-radius: 18px;
+  border: 1px solid #383c58;
+  background: var(--panel);
+  color: var(--ink);
+  line-height: 1.45;
+  font: inherit;
+}
+#deleteClipDialog::backdrop { background: #050611c9; }
+#deleteClipDialog button:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+#deleteClipDialog h2 { font-size: 1.32rem; }
+#deleteClipDialog p { margin-top: 10px; color: var(--soft); }
+#deleteClipDialog > div { margin-top: 18px; display: flex; gap: 10px; flex-wrap: wrap; }
+#deleteClipDialog button { flex: auto; }
+#deleteClipDialog #deleteClipBtn { color: #ffd4d8; background: #582d40; border-color: #a65f6a; }
+@media (max-width: 500px) {
+  #recordingsDrawer {
+    width: auto;
+    inset-inline: max(var(--safe-l), 5px) max(var(--safe-r), 5px);
+    border-radius: 15px;
+  }
+  .recordings-header { padding-block: 7px; }
+  #recordingsList { padding-inline: 10px; }
+  .rec-item { padding: 10px; }
+  #recordingsDrawer button { padding-inline: 8px; }
+}
+@media (max-width: 395px) {
+  .rec-item-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #recordingsDrawer button[data-action=delete] { border-color: #564052; }
+  .recordings-header { padding-inline: 10px; }
+}
+@media (max-height: 420px) {
+  .recordings-header { padding-block: 5px; }
+  #recordingsList { padding-block: 8px; }
+  #clipItems { margin-block: 9px; }
+}
