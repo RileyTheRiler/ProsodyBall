@@ -140,5 +140,10 @@ test('a changed vowel, a resolved F4 or a gap lifts the close-pair guard promptl
   assert.equal(check(close), true);
   a.resetResonanceEvidence();
   assert.equal(check(missing), false);
+  assert.equal(check([520, 1570, 2080, 0]), true);
+  assert.equal(check(missing), false, 'three peaks cannot establish a fourth-peak dropout');
+  a._noiseMaskedFormants = () => [false, false, false, true];
+  assert.equal(check(close), true);
+  assert.equal(check(missing), false, 'a masked fourth peak cannot establish a dropout');
   a.stop();
 });

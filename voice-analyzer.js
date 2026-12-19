@@ -2660,7 +2660,12 @@ export class VoiceAnalyzer {
     const previous = this._ambiguousPair;
     this._ambiguousPair = null;
     if (this.rhoticFrame || ambiguousUpperAssignment(canonical)) {
-      this._ambiguousPair = { f2, f3, remaining: 0.06 };
+      // Only a resolved fourth peak can start the dropout timer. An
+      // isolated three-peak ambiguity in noise must expire on this frame.
+      if (f4 > 0) {
+        const masked = this._noiseMaskedFormants(canonical.measuredRhotic, canonical.periodicHz);
+        if (!masked[2] && !masked[3]) this._ambiguousPair = { f2, f3, remaining: 0.06 };
+      }
       return !this.rhoticFrame;
     }
     // On some holds F4 drops out at alternating window phases. Losing
