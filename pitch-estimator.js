@@ -7,7 +7,7 @@ const silence = Object.freeze({ hz: 0, confidence: 0 });
 export function estimatePitchYin(input, {
   sampleRate, minHz = 50, maxHz = 600, minRms = 1e-5,
   threshold = YIN_THRESHOLD, confidenceFactor = PITCH_CONFIDENCE_FACTOR,
-  workspace = {},
+  workspace = {}, live = false,
 } = {}) {
   if (!input?.length || !Number.isFinite(sampleRate) || sampleRate <= 0 ||
       !(minHz > 0 && maxHz > minHz && maxHz < sampleRate / 2)) return silence;
@@ -125,10 +125,29 @@ export function estimatePitchYin(input, {
       }
     }
   }
-  const hz = rate / refinePeriod(diff, best, high + 1);
+  let lag = refinePeriod(diff, best, high + 1);
   const confidence = Math.max(0, Math.min(1, 1 - cmnd[best] * confidenceFactor));
-  if (hz < minHz * .999 || hz > maxHz * 1.001 || !(confidence > 0.35)) return silence;
-  return { hz: Math.max(minHz, Math.min(maxHz, hz)), confidence };
+  if (rate / lag < minHz * .999 || rate / lag > maxHz * 1.001 || !(confidence > 0.35)) return silence;
+  if (live && 2 * lag <= 0.014 * rate) {
+    // Only refine the fractional offset of an already accepted trough
+    // with at least two full periods inside the recent interval.
+    // Index 0 is the newest sample. Give the newest 14 ms twice the
+    // weight of the preceding 6 ms to follow glides a little more closely.
+    // Keep the original lag on disagreement. This cannot change voicing,
+    // confidence, the selected harmonic, or the centered LPC/clip analysis.
+    const recent = Math.round(0.014 * rate);
+    for (let k = best - 1; k <= best + 1; k++) {
+      let older = 0;
+      for (let i = recent; i < size; ++i) {
+        const delta = samples[i] - samples[i + k];
+        older += delta * delta;
+      }
+      diff[k] -= 0.5 * older;
+    }
+    const refined = refinePeriod(diff, best, high + 1);
+    if (Math.abs(refined - lag) < 0.003 * lag) lag = refined;
+  }
+  return { hz: Math.max(minHz, Math.min(maxHz, rate / lag)), confidence };
 }
 
 // Vertex of the parabola through the left, center and right CMND samples.

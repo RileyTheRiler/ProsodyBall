@@ -1410,6 +1410,7 @@ export class VoiceAnalyzer {
     // A personal display range must never limit which pitches we can hear.
     const result = estimatePitchYin(this.timeDomainData, {
       sampleRate: this.audioCtx.sampleRate,
+      live: true,
       // The broadband game floor has an artificial lower bound. Require
       // headroom over actual measured room noise without inheriting that clamp.
       minRms: this.isCalibrated ? Math.max(this.pitchRoomFloor * 1.5, this.noiseFloor * 0.8) : 0.015,
@@ -1433,8 +1434,8 @@ export class VoiceAnalyzer {
   // latency (tools/pitch-accuracy.mjs). Only the canonical/v2 stream uses this check; the
   // legacy v1 path keeps its gate on displayed pitch so its golden vectors stay valid.
   //
-  // Same estimator, same level floor and the same speech gate as detectPitch(); only the audio
-  // differs. Returns { hz, confidence }.
+  // Same detector, level floor and speech gate as detectPitch(). Keep
+  // interpolation centered for LPC instead of weighting recent samples.
   _resonanceVoicing() {
     const td = this.timeDomainData;
     const sr = this.audioCtx.sampleRate;
