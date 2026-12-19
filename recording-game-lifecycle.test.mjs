@@ -31,8 +31,6 @@ function makeGame() {
   const game = Object.create(VoxBallGame.prototype);
   game.analyzer = {
     audioCtx: { sampleRate: 48000 },
-    analyserRec: { fftSize: 512, getFloatTimeDomainData: (target) => target.fill(0.05) },
-    recTimeDomainData: new Float32Array(512),
     stream: { getTracks: () => [{ readyState: 'live' }] },
     isCalibrated: true,
     noiseFloor: 0.001,
@@ -49,8 +47,6 @@ function makeGame() {
     _recStopTimer: null,
     _recSampleRate: 48000,
     _mediaRecorder: null,
-    _recUseMediaRecorder: false,
-    _recMimeType: null,
     _recordingGeneration: 0,
     _recordingAttempt: null,
     _recordingFinalizePromise: null,
@@ -153,6 +149,102 @@ test('MediaRecorder start failure clears intervals, timeouts, callbacks and buff
   assert.equal(snapshot.activeMetricSamples, 0);
   assert.equal(snapshot.recordingTimers, 0);
   assert.equal(game._mediaRecorder, null);
+});
+
+test('a rejected bitrate or type retries the native encoder with browser defaults', async () => {
+  let attempts = 0;
+  globalThis.MediaRecorder = class extends MockMediaRecorder {
+    constructor(stream, options) {
+      attempts++;
+      if (options) throw new Error('unsupported options');
+      super(stream);
+      this.mimeType = 'audio/mp4';
+    }
+  };
+  const game = makeGame();
+  assert.equal(game.startRecording(), true);
+  assert.equal(attempts, 2);
+  const clip = await game.stopRecording();
+  assert.equal(clip.mimeType, 'audio/mp4');
+  assert.equal(clip.blob.type, 'audio/mp4');
+});
+
+test('when both encoder attempts fail, the worklet saves contiguous audio up to the first gap', async () => {
+  globalThis.MediaRecorder = class extends MockMediaRecorder {
+    start() { throw new Error('rejected'); }
+  };
+  const game = makeGame();
+  const messages = [];
+  game._notifyRecording = msg => messages.push(msg);
+  const capture = game.analyzer.capture = {};
+  game.analyzer.audioCtx.currentTime = 1;
+  assert.equal(game.startRecording(), true);
+  assert.equal(game._recInterval, null);
+  assert.equal(game._mediaRecorder, null);
+  capture.onFrame(new Float32Array(4096), 48000 + 500);
+  capture.onFrame(new Float32Array(4096), 48000 + 5500);
+  await new Promise(resolve => setImmediate(resolve));
+  const clip = game.recordings[0];
+  assert.equal(game.recordings.length, 1);
+  assert.equal(clip.mimeType, 'audio/wav');
+  assert.equal(clip.blob.size, 44 + 500 * 2);
+  assert.equal(clip.duration, 500 / 48000);
+  assert.match(messages[0], /interrupted/i);
+  assert.equal(capture.onFrame, null);
+  assert.equal(game.getRecordingResourceSnapshot().recordingTimers, 0);
+});
+
+test('without a recorder or worklet, recording declines instead of stitching timer windows', () => {
+  globalThis.MediaRecorder = undefined;
+  const game = makeGame();
+  let message;
+  game._notifyRecording = msg => { message = msg; };
+  assert.equal(game.startRecording(), false);
+  assert.match(message, /review a file/i);
+  assert.equal(game.getRecordingResourceSnapshot().recordingTimers, 0);
+  assert.equal(game.isRecording, false);
+  assert.equal(game._recordingAttempt, null);
+});
+
+test('recording a file without a worklet uses an isolated encoder branch', async () => {
+  for (const cancel of [true, false]) {
+    const game = makeGame();
+    let stops = 0;
+    const tracks = [{ stop() { stops++; } }];
+    const dest = { stream: { getTracks: () => tracks } };
+    let connected;
+    game.analyzer.stream = null;
+    game.analyzer.audioElement = {};
+    game.analyzer.audioCtx.createMediaStreamDestination = () => dest;
+    game.analyzer.source = {
+      connect(node) { connected = node; },
+      disconnect(node) { assert.equal(node, dest); connected = null; },
+    };
+    assert.equal(game.startRecording(), true);
+    assert.equal(connected, dest);
+    assert.equal(game.getRecordingResourceSnapshot().liveRecordingNodes, 1);
+    if (cancel) game.cancelRecording();
+    else assert.equal((await game.stopRecording()).blob.size, 1024);
+    assert.equal(connected, null);
+    assert.equal(stops, 1);
+    assert.equal(game.getRecordingResourceSnapshot().liveRecordingNodes, 0);
+  }
+});
+
+test('automatic encoder end before, or during, Stop retains the final chunk exactly once', async () => {
+  for (const ended of [true, false]) {
+    const game = makeGame();
+    game._notifyRecording = () => {};
+    game.startRecording();
+    const recorder = game._mediaRecorder;
+    recorder.stop(); // inactive immediately, data and stop still queued
+    if (!ended) await game.stopRecording();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(game.recordings.length, 1);
+    assert.equal(game.recordings[0].blob.size, 1024);
+    assert.equal(game.getRecordingResourceSnapshot().recordingTimers, 0);
+    assert.equal(game.isRecording, false);
+  }
 });
 
 test('worklet WAV contains each sample once and releases its listener', async () => {

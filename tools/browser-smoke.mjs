@@ -1119,11 +1119,6 @@ try {
     const game = window.voxGame;
     const analyzer = game.analyzer;
     analyzer.audioCtx = { sampleRate: 48000 };
-    analyzer.analyserRec = {
-      fftSize: 512,
-      getFloatTimeDomainData(target) { target.fill(0.05); },
-    };
-    analyzer.recTimeDomainData = new Float32Array(512);
     analyzer.stream = { getTracks: () => [{ readyState: 'live' }] };
     analyzer.smoothPitchHz = 180;
     analyzer.pitchConfidence = 0.9;
@@ -1158,7 +1153,6 @@ try {
     game.cancelRecording('smoke-cancel');
     await Promise.resolve();
     analyzer.stream = null;
-    analyzer.analyserRec = null;
     analyzer.audioCtx = null;
     const final = game.getRecordingResourceSnapshot();
     return { duringExport, final };
@@ -1394,6 +1388,24 @@ try {
       document.getElementById('calibrationReadiness').textContent.includes('File playback') &&
       !window.voxGame.analyzer.resonanceProfileV2 && !window.voxGame.analyzer.stream;
   })) throw new Error('Imported audio could use or overwrite the microphone profile');
+  // Record the actual audio being played. The worklet provides overlapping
+  // analysis windows, but each sample should occur exactly once in the WAV.
+  await filePage.click('#voiceRecBtn');
+  await filePage.waitForFunction(() => window.voxGame._recordingAttempt?.activeAudioBytes > 28000,
+    { timeout: 3000 });
+  await filePage.click('#voiceRecBtn');
+  const recordedFile = await filePage.evaluate(async () => {
+    const clip = window.voxGame.recordings[0];
+    if (!clip || clip.mimeType !== 'audio/wav') return null;
+    const samples = new Int16Array(await clip.blob.arrayBuffer(), 44);
+    let crossings = 0;
+    for (let i = 1; i < samples.length; i++) {
+      if (samples[i - 1] < 0 && samples[i] >= 0) crossings++;
+    }
+    return { hz: crossings / clip.duration, duration: clip.duration, samples: samples.length };
+  });
+  if (!recordedFile || Math.abs(recordedFile.hz - 220) > 4 || recordedFile.samples < 14000)
+    throw new Error('Recorded audio lost continuity ' + JSON.stringify(recordedFile));
   await filePage.waitForFunction(() => !window.voxGame.isRunning, { timeout: 8000 });
   const fileStats = await filePage.evaluate(() => {
     const { session, analyzer } = window.voxGame;

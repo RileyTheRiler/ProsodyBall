@@ -43,6 +43,8 @@ import {
   RECORDING_LIMITS,
   RecordingAttempt,
   RecordingObjectUrlPool,
+  startEncoding,
+  fileRecordingStream,
   monoWav,
   recordingCapacity,
   retainedAudioBytes,
@@ -201,8 +203,6 @@ export class VoiceAnalyzer {
     this.analyser = null;
     this.analyserFormant = null;
     this.analyserHF = null;
-    this.analyserRec = null;     // dedicated small-FFT analyser for recording capture
-    this.recTimeDomainData = null;
     this.source = null;
     this.stream = null;
     this.audioElement = null; // store audio element for cleanup
@@ -706,13 +706,6 @@ export class VoiceAnalyzer {
         console.warn('Sample-clock capture unavailable. Using display timing.', err);
       }
 
-      // Dedicated small-FFT analyser for recording — polls time-domain samples
-      // fftSize=512 → 11.6ms window at 44.1kHz, polled at matched interval
-      this.analyserRec = this.audioCtx.createAnalyser();
-      this.analyserRec.fftSize = 512;
-      this.source.connect(this.analyserRec);
-      this.recTimeDomainData = new Float32Array(512);
-
       this.isActive = true;
       if (audioFile) this.finalizeNoiseCalibration();
       this.waitingForRoomCheck = !!inputOptions.waitForRoomCheck;
@@ -778,7 +771,6 @@ export class VoiceAnalyzer {
     this.analyser = null;
     this.analyserFormant = null;
     this.analyserHF = null;
-    this.analyserRec = null;
     this.source = null;
     this.pitchHistory = [];
     this.energyHistory = [];
@@ -3753,8 +3745,6 @@ export class VoxBallGame {
     this._recInterval = null;
     this._recSampleRate = 48000;
     this._mediaRecorder = null;
-    this._recUseMediaRecorder = false;
-    this._recMimeType = null;
     this._recordingGeneration = 0;
     this._recordingAttempt = null;
     this._recordingFinalizePromise = null;
@@ -4090,12 +4080,11 @@ export class VoxBallGame {
 
   // ============================================
   // RECORDING
-  // MediaRecorder encodes live streams. The worklet supplies aligned review
-  // metrics and the unseen PCM suffix for WAV. Only legacy browsers without
-  // worklet support poll the recording analyser.
+  // The browser encoder or the capture worklet owns the audio clock.
+  // A display-timed analyzer can contribute metrics, never waveform samples.
   startRecording() {
     const a = this.analyzer;
-    if (!a.audioCtx || !a.analyserRec || this.isRecording || this._recordingFinalizePromise
+    if (!a.audioCtx || this.isRecording || this._recordingFinalizePromise
         || this.review?.active || this.calibrationWizard?.isWizardLoopActive) return false;
     this.stopPlayback();
     const capacity = recordingCapacity(this.recordings);
@@ -4130,11 +4119,32 @@ export class VoxBallGame {
     this._recordingLimitStopRequested = false;
     try {
       this._recSampleRate = a.audioCtx.sampleRate;
-      const fftSize = a.analyserRec.fftSize; // 512
-
-      // Poll interval = window duration in ms (e.g. 512/44100*1000 ≈ 11.6ms)
-      const intervalMs = Math.round(1000 * fftSize / this._recSampleRate);
-      this._recUseMediaRecorder = !!(a.stream && typeof MediaRecorder !== 'undefined');
+      if (!a.stream && !a.capture && a.audioElement) {
+        attempt.fileOutput = fileRecordingStream(a.source, a.audioCtx);
+      }
+      this._mediaRecorder = startEncoding(a.stream || attempt.fileOutput?.stream, {
+        chunk: event => {
+          if (!attempt.accepts(token)) return;
+          if (attempt.addEncodedChunk(token, event.data)) this._requestRecordingLimitStop('memory', token);
+        },
+        end: () => {
+          if (!attempt.accepts(token) || !this.isRecording) return;
+          // The last track can end before the input's ended listener runs.
+          attempt.encoderEnded = true;
+          this._requestRecordingLimitStop('gap', token);
+        },
+        error: () => {
+          if (!attempt.accepts(token)) return;
+          this.cancelRecording('recorder-error');
+          this._notifyRecording('Recording stopped because the browser recorder failed. No clip was saved.');
+        },
+      });
+      attempt.encoded = !!this._mediaRecorder;
+      if (!attempt.encoded && !a.capture) {
+        this.cancelRecording('no-capture');
+        this._notifyRecording('This browser can’t capture a continuous recording here. You can still use live feedback or review a file.');
+        return false;
+      }
       this.recordingStartTime = startedAtMs;
       this.isRecording = true;
 
@@ -4147,13 +4157,13 @@ export class VoxBallGame {
       };
       const collect = (data, nowMs) => {
         if (!this.isRecording || !attempt.accepts(token)) return;
-        if (!this._recUseMediaRecorder) {
+        if (!attempt.encoded) {
           // Preserve the raw waveform like MediaRecorder. Speech gating belongs to metrics.
           if (attempt.addPcmFrame(token, data)) this._requestRecordingLimitStop('memory', token);
         }
 
         // Snapshot live analysis so the clip can carry review metrics. The attempt owns
-        // and rate-limits this array; the recorder timer itself may run faster for PCM.
+        // and rate-limits this array independently of the audio sample rate.
         attempt.addMetric(token, nowMs, {
           hz: measuredPitch(a),
           conf: a.pitchConfidence,
@@ -4179,37 +4189,14 @@ export class VoxBallGame {
           this._detachCapture = null;
         };
       } else {
-        this._recInterval = setInterval(() => {
-          if (!a.analyserRec) return;
-          a.analyserRec.getFloatTimeDomainData(a.recTimeDomainData);
-          collect(a.recTimeDomainData, performance.now());
-        }, intervalMs);
+        this._recInterval = setInterval(() => collect(null, performance.now()),
+          1000 / RECORDING_LIMITS.metricSamplesPerSecond);
       }
       this._recDurationTimer = setTimeout(
         () => this._requestRecordingLimitStop('duration', token),
         RECORDING_LIMITS.maxDurationMs,
       );
 
-      if (this._recUseMediaRecorder) {
-        const mimeType = this._pickRecordingMimeType();
-        const options = { audioBitsPerSecond: 128000 };
-        if (mimeType) options.mimeType = mimeType;
-        this._mediaRecorder = new MediaRecorder(a.stream, options);
-        this._recMimeType = this._mediaRecorder.mimeType || mimeType || 'audio/webm';
-        this._mediaRecorder.ondataavailable = (e) => {
-          if (!attempt.accepts(token)) return;
-          if (attempt.addEncodedChunk(token, e.data)) this._requestRecordingLimitStop('memory', token);
-        };
-        this._mediaRecorder.onerror = (e) => {
-          if (!attempt.accepts(token)) return;
-          console.error('MediaRecorder error:', e && e.error ? e.error : e);
-          this.cancelRecording('recorder-error');
-          this._notifyRecording('Recording stopped because the browser recorder failed. No clip was saved.');
-        };
-        // One-second chunks make active encoded memory countable and let the byte cap
-        // stop a take promptly instead of receiving one unbounded Blob at the end.
-        this._mediaRecorder.start(RECORDING_LIMITS.mediaRecorderTimesliceMs);
-      }
       a.resetResonanceEvidence?.();
       return true;
     } catch (e) {
@@ -4250,21 +4237,6 @@ export class VoxBallGame {
     });
   }
 
-  _pickRecordingMimeType() {
-    if (typeof MediaRecorder === 'undefined' || !MediaRecorder.isTypeSupported) return null;
-    const candidates = [
-      'audio/webm;codecs=opus',
-      'audio/mp4;codecs=mp4a.40.2', // Safari
-      'audio/mp4',
-      'audio/webm',
-      'audio/ogg;codecs=opus',
-    ];
-    for (const type of candidates) {
-      if (MediaRecorder.isTypeSupported(type)) return type;
-    }
-    return null;
-  }
-
   stopRecording() {
     if (!this.isRecording) return this._recordingFinalizePromise || Promise.resolve(null);
     const attempt = this._recordingAttempt;
@@ -4294,6 +4266,7 @@ export class VoxBallGame {
           recorder.onstop = null;
           recorder.onerror = null;
         }
+        attempt.fileOutput?.release();
         this._mediaRecorder = null;
         this._abortRecordingFinalize = null;
         if (this._recordingAttempt === attempt) this._recordingAttempt = null;
@@ -4324,7 +4297,7 @@ export class VoxBallGame {
           const label = phrase ? `Practice: “${phrase}”` : null;
           resources.metricSamples = [];
 
-          const duration = !this._recUseMediaRecorder
+          const duration = !attempt.encoded
             ? resources.pcmChunks.reduce((n, chunk) => n + chunk.length, 0) / this._recSampleRate
             : (stoppedAtMs - attempt.startedAtMs) / 1000;
           const now = new Date();
@@ -4358,12 +4331,12 @@ export class VoxBallGame {
       };
 
       try {
-        if (this._recUseMediaRecorder && this._mediaRecorder) {
+        if (attempt.encoded && this._mediaRecorder) {
           const mr = this._mediaRecorder;
-          const mimeType = this._recMimeType || 'audio/webm';
           mr.onstop = () => {
             const resources = attempt.detach(token);
-            if (!resources || resources.encodedChunks.length === 0) { abort(); return; }
+            if (!resources || !resources.encodedChunks.length) { abort(); return; }
+            const mimeType = resources.encodedChunks[0].type || mr.mimeType || 'audio/webm';
             finalize(new Blob(resources.encodedChunks, { type: mimeType }), mimeType, resources);
           };
           mr.onerror = (e) => {
@@ -4371,13 +4344,12 @@ export class VoxBallGame {
             abort();
             this._notifyRecording('Recording stopped because the browser recorder failed. No clip was saved.');
           };
-          if (mr.state !== 'inactive') {
-            mr.stop();
-            // Broken implementations have failed to deliver `stop`; never retain the
-            // attempt arrays or leave session shutdown waiting forever.
+          if (attempt.encoderEnded) mr.onstop();
+          else {
+            // Inactive can also mean the final data and stop events are queued.
+            if (mr.state !== 'inactive') mr.stop();
             if (!settled) this._recStopTimer = setTimeout(abort, RECORDING_LIMITS.recorderStopTimeoutMs);
           }
-          else abort();
         } else {
           const resources = attempt.detach(token);
           if (!resources || resources.pcmChunks.length === 0) { abort(); return; }
@@ -4416,6 +4388,7 @@ export class VoxBallGame {
       recorder.onerror = null;
       try { if (recorder.state !== 'inactive') recorder.stop(); } catch (_) { /* already failed */ }
     }
+    attempt?.fileOutput?.release();
     this._mediaRecorder = null;
     this._abortRecordingFinalize?.();
     attempt?.clear();
@@ -4843,7 +4816,7 @@ export class VoxBallGame {
       activeObjectUrls: urlState.activeObjectUrls,
       liveStreams: liveTracks > 0 ? 1 : 0,
       liveTracks,
-      liveRecordingNodes: this.analyzer.analyserRec ? 1 : 0,
+      liveRecordingNodes: this._recordingAttempt?.fileOutput ? 1 : 0,
       liveAudioElements: this.currentPlayback ? 1 : 0,
       recordingTimers: Number(this._recInterval != null) + Number(this._recDurationTimer != null)
         + Number(this._recStopTimer != null) + urlState.objectUrlTimers,
@@ -6091,15 +6064,15 @@ export class VoxBallGame {
     bindDisplaySettings(this, safeStorage);
 
     // ---- Voice recorder: always-available Record + Play-last controls in the top bar ----
-    // Reuses the analyser-based recorder (startRecording/stopRecording) and the recordings
-    // drawer (Clips) for the full list; the Play button plays back the most recent clip.
+    // Record and Clips use the same take. Play replays the most recent one.
     const voiceRecBtn = document.getElementById('voiceRecBtn');
     if (voiceRecBtn) {
       voiceRecBtn.addEventListener('click', async () => {
         if (this.practice.active) return this._practiceRecordToggle();
         if (this.isRecording) {
-          await this.stopRecording();   // pushes the clip + calls updateRecordingsUI → syncs buttons
-          this._updateVoiceRecBtn();    // also reset if no clip was saved (silent recording)
+          const clip = await this.stopRecording();
+          if (!clip && this.isRunning) this._notifyRecording('Couldn’t save this take. Try recording a longer phrase.');
+          this._updateVoiceRecBtn();
         } else if (!this.isRunning) {
           showError('🎙 Press Start to begin a session, then Record.');
         } else {
