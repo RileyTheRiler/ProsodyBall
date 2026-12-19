@@ -110,6 +110,7 @@ for (const snr of [Infinity, 20, 12]) for (const mode of [4, 3, 2]) {
     rows.push({
       snr: Number.isFinite(snr) ? snr : 'clean', resonators: mode === 4 ? '4–5' : mode,
       pitch: min ? '>250' : 'all', targets: subset.length, emitted: subset.filter(c => c.emitted).length,
+      coverage: subset.filter(c => c.emitted).length + '/' + subset.length,
       within5pct: mode === 2 ? '—' : errors.filter(e => e <= 0.05).length,
       above10pct: mode === 2 ? '—' : errors.filter(e => e > 0.1).length,
     });
@@ -131,6 +132,12 @@ if (values.check) {
       ? { clean: [[135, 8], [100, 10]], 20: [[65, 4], [30, 2]], 12: [[24, 2], [5, 1]] }
       : { clean: [[80, 5], [58, 5]], 20: [[40, 3], [20, 2]], 12: [[15, 2], [3, 1]] };
     const [minAccurate, maxGross] = limits[r.snr][group];
+    // Fixed minimum useful coverage as well as accuracy. These are
+    // guardrails for the original seed, not thresholds for new populations.
+    const coverageFloor = r.pitch === 'all'
+      ? { clean: [150,110], 20: [75,35], 12: [30,6] }
+      : { clean: [90,64], 20: [45,23], 12: [20,4] };
+    if (r.emitted < coverageFloor[r.snr][group]) failures.push(label + ' insufficient coverage');
     if (r.within5pct < minAccurate) failures.push(label + ' accurate readings < ' + minAccurate);
     if (r.above10pct > maxGross) failures.push(label + ' gross errors > ' + maxGross);
   }

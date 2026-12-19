@@ -87,3 +87,24 @@ export class Spectrum {
     };
   }
 }
+
+// Real inverse transform of the even log-magnitude spectrum. Mirror the
+// measured bins and extend the last bin to Nyquist (omitted by Web Audio).
+export function realCepstrum(magnitude, workspace = {}) {
+  const n = magnitude.length * 2;
+  if (!n || (n & (n - 1))) throw new RangeError('Expected power-of-two spectrum');
+  if (workspace.re?.length !== n) {
+    workspace.re = new Float64Array(n);
+    workspace.im = new Float64Array(n);
+  }
+  const { re, im } = workspace;
+  for (let i = 0; i < n / 2; i++) {
+    re[i] = 20 * Math.log10(Math.max(1e-10, magnitude[i]));
+    if (i) re[n-i] = re[i];
+  }
+  re[n/2] = re[n/2 - 1];
+  im.fill(0);
+  fft(re, im);
+  for (let i = 0; i < n / 2; i++) re[i] /= n;
+  return re.subarray(0, n / 2);
+}

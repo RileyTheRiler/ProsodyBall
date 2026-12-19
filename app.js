@@ -1,5 +1,5 @@
 import { colorMode, updateBallColor } from './voice-color.js';
-import { Spectrum } from './audio-spectrum.js';
+import { Spectrum, realCepstrum } from './audio-spectrum.js';
 import { ClipList } from './clips.js';
 import { PitchDistribution, renderSummary } from './session-summary.js';
 import { sampleHistory, drawHistory, pitchAxis, sizeChart } from './meter-charts.js';
@@ -10,7 +10,7 @@ import { attachCapture, clippedWindow, captureSuffix } from './audio-capture.js'
 import { RecordingReview } from './recording-review.js';
 import { isGuestSession, safeStorage } from './safe-storage.js';
 import { setupGuestSession } from './guest-session.js';
-import { computeProsodyScore, computeRawProsody, getMicDiagnostics, ensureAudioContextRunning, clamp01, computeFrameReliability, normalizeAgainstPercentiles, normalizeAgainstRange, computeWeightTarget, computeAttackHardness, computeSpectralCentroid, fitFormantDispersion, formantEstimateConfidence, computeCepstrum, computeCPP, aPosterioriSnrDb, snrToConfidence, snrTier, adaptiveOverSubtraction, NOISE_PROFILE_UPDATE_RATE, steadyStateWeight, selectResonanceMethod, pitchHzToLogPosition, semitoneSpread, noiseCalibrationKeepMask, roomCheckLooksLikeSpeech, summarizeVoiceCloud, voiceMapZoneFromRules, fitPersonalRange, rangeFromExtremeSamples, summarizeClipMetrics, fitFormantScale, formantPatternResiduals, resonanceAbsoluteV2, addScaleFit, poolFormantScale, resonanceScoreV1, classifyVowel, f2PositionFromResidual, normalizeResidualScale, VOWEL_TEMPLATE_FORMANTS, VOWEL_TEMPLATES, adaptVowelTemplates, ResonanceAggregator, frameValidity, formantMeasurementNoise, crossEstimatorAgreement, resonanceConfidence, RESONANCE_CONFIDENCE_FLOOR, spectralBrightness, windowHomogeneity, rhoticFromRho, residualScaleFactor, selectLpcCeiling, LPC_DEFAULT_CEILING_HZ, LPC_CEILING_CANDIDATES_HZ, LPC_CEILING_MIN_FRAMES, FORMANT_NOISE_F0_REF_HZ, formantMaskedByNoise, FORMANT_MASK_MIN_SNR_DB } from './dsp-utils.js';
+import { computeProsodyScore, computeRawProsody, getMicDiagnostics, ensureAudioContextRunning, clamp01, computeFrameReliability, normalizeAgainstPercentiles, normalizeAgainstRange, computeWeightTarget, computeAttackHardness, computeSpectralCentroid, fitFormantDispersion, formantEstimateConfidence, computeCepstrum, computeCPP, aPosterioriSnrDb, snrToConfidence, snrTier, adaptiveOverSubtraction, NOISE_PROFILE_UPDATE_RATE, steadyStateWeight, selectResonanceMethod, pitchHzToLogPosition, semitoneSpread, noiseCalibrationKeepMask, roomCheckLooksLikeSpeech, summarizeVoiceCloud, voiceMapZoneFromRules, fitPersonalRange, rangeFromExtremeSamples, summarizeClipMetrics, fitFormantScale, formantPatternResiduals, resonanceAbsoluteV2, addScaleFit, poolFormantScale, resonanceScoreV1, classifyVowel, f2PositionFromResidual, normalizeResidualScale, VOWEL_TEMPLATE_FORMANTS, VOWEL_TEMPLATES, adaptVowelTemplates, ResonanceAggregator, frameValidity, formantMeasurementNoise, crossEstimatorAgreement, resonanceConfidence, RESONANCE_CONFIDENCE_FLOOR, spectralBrightness, windowHomogeneity, rhoticFromRho, residualScaleFactor, selectLpcCeiling, LPC_DEFAULT_CEILING_HZ, LPC_CEILING_CANDIDATES_HZ, FORMANT_NOISE_F0_REF_HZ, formantMaskedByNoise, FORMANT_MASK_MIN_SNR_DB } from './dsp-utils.js';
 import {
   RESONANCE_METRIC_VERSION, RESONANCE_SCALE_ABSOLUTE, RESONANCE_SCALE_CONTROL,
   RESONANCE_POPULATION_SPAN, RESONANCE_PROFILE_KEY,
@@ -19,7 +19,7 @@ import {
   migrateResonanceRules,
   resonanceSpanNotice, isReturningUser, RESONANCE_NOTICE_KEY,
 } from './resonance-metric.js';
-import { SNR_VOICE_BAND_LO_HZ, SNR_VOICE_BAND_HI_HZ } from './dsp-constants.generated.js';
+import { CENTROID_LO_HZ, CENTROID_HI_HZ, SNR_VOICE_BAND_LO_HZ, SNR_VOICE_BAND_HI_HZ } from './dsp-constants.generated.js';
 import { SpeechGate } from './speech-gate.js';
 import { PRACTICE_PHRASES, practiceGoal, practicePrompt } from './phrase-coach.js';
 import { GuidedPracticeView } from './guided-practice.js';
@@ -172,12 +172,6 @@ const CROSS_CHECK_PERIOD_SEC = 0.1;
 // speech.
 const CROSS_CHECK_POOL_SEC = 2.0;
 const CROSS_CHECK_MIN_POOL = 6;
-// Frames between background re-checks of the LPC analysis ceiling. §5: "with a low-rate
-// background re-check during use". 900 frames is 15 s at 60 fps, and each re-check is ONE
-// extra LPC solve on ONE alternate ceiling — 1/900th of a solve per frame amortised, against
-// the per-frame multi-solve §3.4 rules out. The candidates are visited round-robin, so the
-// full five-ceiling sweep takes ~75 s of continuous phonation to complete once.
-const CEILING_RECHECK_PERIOD_FRAMES = 900;
 // Frames of validity history the validity RATE is computed over — the term that reaches
 // resonanceConfidence. One rejected frame is not a reason to stop showing a number; a run of
 // them is. ~0.5 s at 60 fps.
@@ -382,9 +376,6 @@ export class VoiceAnalyzer {
     // persisted with that profile, and reset with it, for the same reasons the span is.
     this.vowelTemplates = VOWEL_TEMPLATES;
     this.vowelAdaptation = null;
-    this._ceilingTracks = null;          // per-candidate frame history during a search
-    this._ceilingRecheckIdx = 0;
-    this._ceilingRecheckFrames = 0;
     // Frame validity (§5). `frameValid` is this frame's verdict; the history behind it is what
     // reaches confidence, because one bad frame is not a reason to stop showing a number.
     this.frameValid = false;
@@ -839,8 +830,6 @@ export class VoiceAnalyzer {
     this._canF1Age = Infinity; this._canF2Age = Infinity;
     this._canF3Age = Infinity; this._canF4Age = Infinity;
     this._prevCanF1 = 0; this._prevCanF2 = 0;
-    this._ceilingTracks = null;
-    this._ceilingRecheckFrames = 0;
     this.frameValid = false;
     this.frameInvalidReasons = [];
     this.canonicalRaw = [0, 0, 0, 0];
@@ -1061,7 +1050,7 @@ export class VoiceAnalyzer {
       this.noiseCalibrationSpeechSuspected = roomCheckLooksLikeSpeech(samples, this.noiseCalibrationVoiced);
 
       // Set floor at mean + 4*std — aggressively above ambient noise (fans, AC, etc)
-      this.noiseFloor = Math.max(0.01, mean + std * 4);
+      this.noiseFloor = Math.max(0.001, mean + std * 4);
 
       // HF noise floor — mean + 2*std of HF energy during silence (the same kept frames: a
       // cough is broadband, so it inflates the HF baseline and mutes articulation all session)
@@ -1539,10 +1528,11 @@ export class VoiceAnalyzer {
       return;
     }
 
+    let pitch = this.detectPitch();
     // --- Slow ongoing noise floor adaptation (for changing environments) ---
-    if (rms < this.noiseFloor * 1.5 && rms > 0.001) {
+    if (rms < this.noiseFloor * 1.5 && !pitch) {
       this.noiseFloor += (rms * 1.2 - this.noiseFloor) * this.noiseAdaptRate;
-      this.noiseFloor = Math.max(0.005, this.noiseFloor);
+      this.noiseFloor = Math.max(0.001, this.noiseFloor);
       this.syllableThreshold = this.noiseFloor * 1.2;
       this.sustainedThreshold = this.noiseFloor * 1.5;
     }
@@ -1560,9 +1550,6 @@ export class VoiceAnalyzer {
       this.energyPercentiles.p75 = this._percentile(this.energyBaselineWindow, 0.75);
       this.energyPercentiles.p90 = this._percentile(this.energyBaselineWindow, 0.9);
     }
-
-    // --- Pitch (only if above noise floor) ---
-    let pitch = this.detectPitch();
 
     // --- HF energy (articulation) — gated against both main noise floor and HF baseline ---
     if (!this.capture) this.analyserHF.getByteFrequencyData(this.hfFrequencyData);
@@ -1599,19 +1586,16 @@ export class VoiceAnalyzer {
     const profileRate = rms < this.noiseFloor * 1.5 && !(pitch > 0 && this.pitchConfidence > 0.35)
       ? NOISE_PROFILE_UPDATE_RATE : 0;
     const profiled = this.isCalibrated && this.noiseSpectralProfile;
-    const raw = profiled || profileRate ? this._currentMagnitude(currentSpectrum) : null;
+    const raw = this._currentMagnitude(currentSpectrum);
+    this._rawSpectrumMag = raw;
+    this._rawSpectrumFrame = this._resFrameSeq + 1;
     if (profiled) {
       let snrSigPow = 0, snrNoisePow = 0;
       // This frame's spectrum before smoothing or subtraction, for the per-formant noise test in the
       // canonical path (formantMaskedByNoise). After subtraction every band looks clean, which
       // is exactly what that test must not be fooled by.
-      if (!this._rawSpectrumMag || this._rawSpectrumMag.length !== this.frequencyData.length) {
-        this._rawSpectrumMag = new Float32Array(this.frequencyData.length);
-      }
-      this._rawSpectrumFrame = this._resFrameSeq + 1;
       for (let i = 0; i < this.frequencyData.length; i++) {
         let signalMag = Math.pow(10, this.frequencyData[i] / 20);
-        this._rawSpectrumMag[i] = raw[i];
         if (profileRate > 0) {
           // A pause frame is a fresh ambient sample: nudge the per-bin profile toward it.
           this.noiseSpectralProfile[i] += (raw[i] - this.noiseSpectralProfile[i]) * profileRate;
@@ -1842,7 +1826,7 @@ export class VoiceAnalyzer {
 
     const vowelRatio = (eLow + eMid) / eTotal;
     const fricativeRatio = eHigh / eTotal;
-    const hasEnough = gatedRms > this.sustainedThreshold;
+    const hasEnough = rms > 1.5 * Math.max(this.pitchRoomFloor, this.noiseFloor) && this.snrDb >= 6;
     const rawVowelLike = hasEnough ? Math.max(0, vowelRatio - fricativeRatio) : 0;
     this.vowelLikelihood += (rawVowelLike - this.vowelLikelihood) * 0.2;
 
@@ -1894,7 +1878,7 @@ export class VoiceAnalyzer {
       const periodicHz = this.isCalibrated && this._rawSpectrumFrame === this._resFrameSeq
         ? periodicEvidence(this._rawSpectrumMag, this.noiseSpectralProfile, binHz, resVoicing) : 0;
       const sourceHz = resVoicing.confidence >= 0.65 ? resVoicing.hz : 0;
-      const canonical = this._lpcAtCeiling(this.lpcCeilingHz || LPC_DEFAULT_CEILING_HZ, periodicHz, sourceHz);
+      const canonical = this._lpcAtCeiling(this.lpcCeilingHz || LPC_DEFAULT_CEILING_HZ, periodicHz, sourceHz, resVoicing.confidence);
 
       // Shared by v1's steadiness weight and v2's scale pool; reads only the pitch history.
       let pitchDevSt = 0;
@@ -2128,20 +2112,10 @@ export class VoiceAnalyzer {
         // --- Cepstral Peak Prominence (breathiness) — every Nth frame for cost control ---
         this._cppFrameCounter = (this._cppFrameCounter + 1) % 6;
         if (this._cppFrameCounter === 0 && pitch > 0) {
-          // Decimate the log spectrum by 2 to halve the DCT cost. The quefrency of F0
-          // (q0 = sampleRate/F0) is invariant to spectral resolution, so this is safe down
-          // to ~55 Hz as long as the cepstrum is long enough to hold q0.
-          const src = this.frequencyData;
-          const half = src.length >> 1;
-          if (!this._cppSpectrum || this._cppSpectrum.length !== half) {
-            this._cppSpectrum = new Float64Array(half);
-          }
-          const dec = this._cppSpectrum;
-          for (let i = 0; i < half; i++) dec[i] = (src[2 * i] + src[2 * i + 1]) * 0.5;
-          const q0 = this.audioCtx.sampleRate / pitch; // quefrency (lag in samples) of F0
-          const maxQ = Math.min(half - 1, Math.ceil(this.audioCtx.sampleRate / 55));
-          const cepstrum = computeCepstrum(dec, maxQ);
-          const rawCpp = computeCPP(cepstrum, q0);
+          const rate = this.audioCtx.sampleRate;
+          const cepstrum = realCepstrum(raw, this._cppWorkspace ??= {});
+          const rawCpp = computeCPP(cepstrum.subarray(0, Math.ceil(rate / 50) + 1), rate / pitch,
+            { minQuefrency: Math.round(0.001 * rate) });
           if (rawCpp > 0) {
             this.cppDb += (rawCpp - this.cppDb) * 0.2;
             this.cppConfidence += (Math.min(1, this.pitchConfidence) - this.cppConfidence) * 0.2;
@@ -2662,12 +2636,12 @@ export class VoiceAnalyzer {
   // Memoised LPC solve, keyed on frame, ceiling and pitch inputs. The canonical path and v1's `lpc` case share
   // one solve whenever they want the same ceiling, which is the uncalibrated default — so the
   // common case costs exactly what it cost before Phase 3.
-  _lpcAtCeiling(ceilingHz, periodicHz = 0, sourceHz = 0) {
+  _lpcAtCeiling(ceilingHz, periodicHz = 0, sourceHz = 0, pitchConfidence = this.pitchConfidence) {
     if (this._lpcCacheFrame === this._resFrameSeq && this._lpcCacheCeiling === ceilingHz
         && this._lpcCachePeriodicHz === periodicHz && this._lpcCacheSourceHz === sourceHz) {
       return this._lpcCache;
     }
-    const r = this._resonanceLPC({ ceilingHz, periodicHz, sourceHz });
+    const r = this._resonanceLPC({ ceilingHz, periodicHz, sourceHz, pitchConfidence });
     this._lpcCacheFrame = this._resFrameSeq;
     this._lpcCacheCeiling = ceilingHz;
     this._lpcCachePeriodicHz = periodicHz;
@@ -2968,7 +2942,7 @@ export class VoiceAnalyzer {
     // Never a resonance substitute. It is computed from the spectrum this frame already has,
     // it resolves no F3, and nothing downstream of resonance reads it.
     this.spectralBrightness = spectralBrightness(computeSpectralCentroid(
-      this.frequencyData, this.audioCtx.sampleRate / this.analyser.fftSize, 200, 4000));
+      this._rawSpectrumMag, this.audioCtx.sampleRate / this.analyser.fftSize, CENTROID_LO_HZ, CENTROID_HI_HZ));
 
     // ---- 7. THE CONFIDENCE MODEL, AND THE SUPPRESSION GATE (§4, §5, D1) ---------------
     // §4's diagram: F0 · SNR · path quality · fit residual · cross-estimator agreement. A
@@ -3191,8 +3165,6 @@ export class VoiceAnalyzer {
     this.f2PositionAggregator.push({ ...aggSample, value: this.f2PositionRatio });
     this._v2FrameIndex++;
 
-    // ---- 9. Background ceiling re-check (§5) -------------------------------------------
-    this._backgroundCeilingRecheck(canonical);
   }
 
   // A new take, calibration posture, prolonged pause, or broken input starts
@@ -3361,7 +3333,7 @@ export class VoiceAnalyzer {
       }
       const r = this.lpc.measure(frame, this.audioCtx.sampleRate, ceilingHz, 0, pitches.get(frame));
       const v = frameValidity(r?.measured || [0, 0, 0, 0], {
-        bandwidths: r?.bandwidths, previous: ref, previousAgeFrames: ages, residual: r?.modelResidual,
+        bandwidths: r?.bandwidths, previous: ref, previousAgeFrames: ages, frameSec: 0.06, residual: r?.modelResidual,
       });
       for (let k = 0; k < 4; k++) {
         if (!v.failed.length && v.accepted[k] > 0) { ref[k] = v.accepted[k]; ages[k] = 0; }
@@ -3455,45 +3427,13 @@ export class VoiceAnalyzer {
     }
   }
 
-  // The low-rate background re-check §5 asks for. One alternate ceiling, visited round-robin,
-  // once every CEILING_RECHECK_PERIOD_FRAMES — 1/900th of an LPC solve per frame amortised,
-  // against the per-frame multi-solve §3.4 rules out. It accumulates evidence over many
-  // re-checks and only moves the ceiling when an alternative wins on a full candidate set, so a
-  // single noisy stretch cannot swing the measurement the user is watching.
-  _backgroundCeilingRecheck(canonical) {
-    if (!this.frameValid) return;
-    if (++this._ceilingRecheckFrames < CEILING_RECHECK_PERIOD_FRAMES) return;
-    this._ceilingRecheckFrames = 0;
-    const current = this.lpcCeilingHz || LPC_DEFAULT_CEILING_HZ;
-    if (!this._ceilingTracks) {
-      this._ceilingTracks = LPC_CEILING_CANDIDATES_HZ.map((ceilingHz) => ({ ceilingHz, frames: [] }));
-    }
-    const track = this._ceilingTracks[this._ceilingRecheckIdx % this._ceilingTracks.length];
-    this._ceilingRecheckIdx++;
-    const r = track.ceilingHz === current ? canonical
-      : this._lpcAtCeiling(track.ceilingHz, canonical?.periodicHz, canonical?.sourceHz);
-    const m = (r && r.measured) || [0, 0, 0, 0];
-    const v = frameValidity(m, { bandwidths: r.bandwidths, residual: r.modelResidual });
-    track.frames.push({ formants: v.accepted, bandwidths: r.bandwidths, valid: v.valid });
-    // Not enough evidence on every candidate yet: keep collecting rather than deciding from a
-    // partial sweep, which would systematically favour whichever candidate was sampled first.
-    if (this._ceilingTracks.some((t) => t.frames.length < LPC_CEILING_MIN_FRAMES)) return;
-    const chosen = selectLpcCeiling(this._ceilingTracks);
-    if (chosen.selected && chosen.ceilingHz !== current) {
-      this.resetResonanceEvidence();
-      this.lpcCeilingHz = chosen.ceilingHz;
-      this.lpcCeilingSource = 'background';
-    }
-    this._ceilingTracks = null;
-  }
-
-  _resonanceLPC({ ceilingHz = LPC_DEFAULT_CEILING_HZ, periodicHz = 0, sourceHz = 0 } = {}) {
+  _resonanceLPC({ ceilingHz = LPC_DEFAULT_CEILING_HZ, periodicHz = 0, sourceHz = 0, pitchConfidence = this.pitchConfidence } = {}) {
     const r = this.lpc.measure(this.timeDomainData, this.audioCtx.sampleRate, ceilingHz, periodicHz, sourceHz);
     if (!r) return { f1: 0, f2: 0, f3: 0, confidence: 0, ceilingHz, periodicHz: 0 };
     const confidence = formantEstimateConfidence({
       structure: r.structure,
       gain: FORMANT_CONF_GAIN.lpc,
-      pitchConfidence: this.pitchConfidence,
+      pitchConfidence,
       vowelLikelihood: this.vowelLikelihood,
     });
     // Only the legacy display stream substitutes F1 and F2. The canonical
@@ -7389,9 +7329,9 @@ export class VoxBallGame {
       this._voiceMapLastPush = t;
     }
 
-    if (this._vowelPlotPoints && measuredPitch(a) != null && a.formantConfidence > 0.25 &&
-        a._f1Age === 0 && a._f2Age === 0 && t - (this._vowelPlotPoints.at(-1)?.t ?? -1) >= 0.04) {
-      this._vowelPlotPoints.push({ x: a.smoothF2, y: a.smoothF1, t });
+    if (this._vowelPlotPoints && measuredPitch(a) != null && a.frameValid &&
+        a._canF1Age === 0 && a._canF2Age === 0 && t - (this._vowelPlotPoints.at(-1)?.t ?? -1) >= 0.04) {
+      this._vowelPlotPoints.push({ x: a.canonicalF2, y: a.canonicalF1, t });
       if (this._vowelPlotPoints.length > this._vowelPlotMax) this._vowelPlotPoints.shift();
     }
 
@@ -7445,15 +7385,17 @@ export class VoxBallGame {
     };
     const MIN_N = live ? 1 : 5; // need a few samples for a stable window average
 
-    // Pitch — mean Hz plus min/max and semitone range (range is the most training-useful cue).
+    // Pitch — median and middle 80% to limit the effect of isolated pitch errors.
     {
       const s = within(B.pitch);
       if (s.length >= MIN_N) {
-        let sum = 0, min = Infinity, max = -Infinity;
-        for (const p of s) { sum += p.v; if (p.v < min) min = p.v; if (p.v > max) max = p.v; }
-        const meanHz = sum / s.length;
+        const values = s.map(p => p.v).sort((a,b) => a - b);
+        const mid = Math.floor(values.length / 2);
+        const medianHz = (values[mid] + values[(values.length - 1) - mid]) / 2;
+        const trim = Math.floor(values.length / 10);
+        const min = values[trim], max = values[values.length - 1 - trim];
         const rangeSemitones = (min > 0 && max > 0) ? 12 * Math.log2(max / min) : 0;
-        this._avgCache.pitch = { n: s.length, meanHz, minHz: min, maxHz: max, rangeSemitones };
+        this._avgCache.pitch = { n: s.length, medianHz, minHz: min, maxHz: max, rangeSemitones };
       } else this._avgCache.pitch = null;
     }
 
@@ -7502,15 +7444,15 @@ export class VoxBallGame {
   _pitchReadout(rich = false) {
     const s = this._avgSummary('pitch');
     if (!s) return (rich || this.pitchDisplayMode === 'hz') ? '— Hz' : '—';
-    const note = this._pitchHzToNoteLabel(s.meanHz);
+    const note = this._pitchHzToNoteLabel(s.medianHz);
     if (rich) {
-      const range = this._avgWindowSecs > 0 ? ' · ' + s.rangeSemitones.toFixed(1) + ' st span' : '';
-      return Math.round(s.meanHz) + ' Hz · ' + note + range;
+      const range = this._avgWindowSecs > 0 ? ' · ' + s.rangeSemitones.toFixed(1) + ' st span (10–90%)' : '';
+      return Math.round(s.medianHz) + ' Hz · ' + note + range;
     }
     switch (this.pitchDisplayMode) {
       case 'note': return note;
       case 'range': return `${s.rangeSemitones.toFixed(1)} st`;
-      default: return `${Math.round(s.meanHz)} Hz`;
+      default: return `${Math.round(s.medianHz)} Hz`;
     }
   }
 
@@ -7547,7 +7489,8 @@ export class VoxBallGame {
       case 'attack': return this._attackReadout();
       case 'vowels': {
         const point = this._vowelPlotPoints.at(-1);
-        return point && performance.now() / 1000 - point.t < 0.15 && measuredPitch(this.analyzer) != null
+        const a = this.analyzer;
+        return a.frameValid && a._canF1Age === 0 && a._canF2Age === 0 && point && performance.now() / 1000 - point.t < 0.15 && measuredPitch(this.analyzer) != null
           ? 'F1 ' + Math.round(point.y) + ' · F2 ' + Math.round(point.x) + ' Hz' : '—';
       }
       default: return '';

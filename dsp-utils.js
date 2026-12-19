@@ -1442,12 +1442,12 @@ function coherentShift(pool) {
   const n = pool.length;
   if (n < 16) return false;
   const first = pool[n - 16], last = pool[n - 1];
-  const shift = last.deltaF / first.deltaF - 1;
+  const shift = last.patternHz / first.patternHz - 1;
   if (Math.abs(shift) < 0.04) return false;
   for (let i = 0; i < 4; i++) {
     const before = pool[n - 16 + i], after = pool[n - 4 + i];
     if (before.recentWeight !== before.weight || !before.pattern || !after.pattern) return false;
-    if (Math.abs(after.deltaF / before.deltaF - 1 - shift) > 0.03) return false;
+    if (Math.abs(after.patternHz / before.patternHz - 1 - shift) > 0.03) return false;
     for (let k = 0; k < 3; k++) {
       const change = after.pattern[k] / before.pattern[k] - 1;
       // F1 can stay pinned near a low harmonic. Require both F2 and
@@ -1464,9 +1464,17 @@ function coherentShift(pool) {
 // on the live meter. During a sustained sound the full window damps noise.
 export function addScaleFit(pool, { deltaF, weight, accepted }, afterGap) {
   const pattern = accepted[0] && accepted[1] && accepted[2] ? accepted : null;
-  pool.push({ deltaF, weight, recentWeight: weight, pattern });
+  // Compare shifts with the same unsmoothed observations as the pattern.
+  const patternHz = pattern ? fitFormantScale(pattern).deltaF : 0;
+  pool.push({ deltaF, weight, recentWeight: weight, pattern, patternHz });
   const end = afterGap ? pool.length - 1 : coherentShift(pool) ? pool.length - 4 : 0;
-  for (let i = 0; i < end; i++) pool[i].recentWeight /= end;
+  // Base each reset on the original weight, never multiply attenuations.
+  for (let i = 0; i < end; i++) pool[i].recentWeight = pool[i].weight / (afterGap ? Math.min(10, end) : end);
+  if (afterGap) pool.at(-1).postGap = true;
+  // Only corroborating votes may retire the older context further.
+  if (!afterGap && pool.at(-2)?.postGap) {
+    for (let i = 0; i < pool.length - 2; i++) pool[i].recentWeight = pool[i].weight / (pool.length - 2);
+  }
 }
 
 // Returns 0 when the window holds too little to pool — an explicit "no scale yet",
@@ -2321,7 +2329,7 @@ export function frameValidity(formants, {
   for (const i of present) {
     const bw = bandwidths[i];
     if (bw == null || !(bw > 0)) continue;
-    if (bw > Math.max(maxBwFloorHz, maxBwFraction * f[i] + maxBwOffsetHz)) perFormant[i].push('bandwidth');
+    if (bw > Math.min(i >= 2 ? 500 : Infinity, Math.max(maxBwFloorHz, maxBwFraction * f[i] + maxBwOffsetHz))) perFormant[i].push('bandwidth');
   }
 
   // CONTINUITY and SWAP both need a previous valid observation; on the first frame of a run

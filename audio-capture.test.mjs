@@ -94,7 +94,7 @@ test('a room transient cannot bury speech or poison the stored spectrum', () => 
   a.noiseCalibrationSamples = noisy;
   a.noiseSpectralProfile = new Float32Array(2048).fill(1);
   a.finalizeNoiseCalibration();
-  assert.equal(a.noiseFloor, 0.01);
+  assert.equal(a.noiseFloor, baseline.noiseFloor);
   assert.ok(Math.abs(a.pitchRoomFloor - baseline.pitchRoomFloor) < 1e-8);
   assert.equal(a.roomContaminated, true);
   assert.equal(a.noiseSpectralProfile, null);
@@ -111,6 +111,8 @@ test('clipping clears current feedback and cannot count as room silence', () => 
   assert.equal(a.pitchConfidence, 0);
   assert.equal(a.resonanceControl, null);
   assert.equal(a.noiseCalibrationSamples.length, 0);
+  assert.equal(clippedWindow([0.975, 0.97501, 0.975]), true);
+  assert.equal(clippedWindow(Float32Array.from({length:4096}, (_,i) => Math.max(-.99, Math.min(.99, 2 * Math.sin(i))))), true);
   assert.equal(clippedWindow([0.5, 1, 0.5]), false);
 });
 

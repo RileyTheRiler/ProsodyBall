@@ -53,8 +53,8 @@ export async function attachCapture(analyzer, highPass) {
       }
       const gap = index - previous - 1;
       stats.dropped += gap;
-      if (gap) analyzer._invalidateInput('gap');
-      const dt = gap || !lastEnd ? 1 / 60 : (end - lastEnd) / ctx.sampleRate;
+      if (gap >= 3) analyzer._invalidateInput('gap');
+      const dt = gap >= 3 || !lastEnd ? 1 / 60 : (end - lastEnd) / ctx.sampleRate;
       previous = index;
       lastEnd = end;
       if (analyzer.waitingForRoomCheck || analyzer.feedbackPaused) return;
@@ -88,12 +88,13 @@ export async function attachCapture(analyzer, highPass) {
 // A full-scale peak alone is not evidence of clipping. Look for a plateau
 // at a digital rail or values exceeding it. Cannot detect analog saturation.
 export function clippedWindow(samples) {
-  let flat = 0;
+  let flat = 0, hot = 0;
   for (let i = 0; i < samples.length; i++) {
     const x = samples[i];
     if (!Number.isFinite(x) || Math.abs(x) > 1.001) return true;
-    flat = Math.abs(x) >= 0.9999 && x === samples[i - 1] ? flat + 1 : 0;
-    if (flat >= 3) return true;
+    if (Math.abs(x) > 0.985 && ++hot > Math.max(2, 0.005 * samples.length)) return true;
+    flat = Math.abs(x) >= 0.97 && Math.abs(x - samples[i - 1]) <= 1e-4 ? flat + 1 : 0;
+    if (flat >= 2) return true;
   }
   return false;
 }

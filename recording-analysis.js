@@ -42,8 +42,9 @@ async function quietSpectrum(samples, frames, spectrum, checkpoint) {
     // An overloaded passage must not raise the reference level and
     // reclassify the rest of the recording as room sound.
     if (clippedWindow(samples.subarray(start, start + FRAME))) continue;
+    spectrum.transform(samples, start);
     let power = 0;
-    for (let j = start; j < start + FRAME; j++) power += samples[j] ** 2;
+    for (let j = Math.ceil(150 / BIN_HZ); j <= 3500 / BIN_HZ; j++) power += spectrum.magnitude[j] ** 2;
     if (Number.isFinite(power) && power > 1e-10) powers.push({ power, start });
   }
   if (powers.length < 15) return null;
@@ -58,7 +59,13 @@ async function quietSpectrum(samples, frames, spectrum, checkpoint) {
   for (let i = 0; i < candidates && powers[i].power < floor; i++) {
     if (checkpoint && i % 4 === 0) await checkpoint(0.02 + 0.01 * i / candidates);
     const { start } = powers[i];
-    if (!framePitch(samples.subarray(start, start + FRAME), yin).hz) quiet.push(powers[i]);
+    const { hz } = framePitch(samples.subarray(start, start + FRAME), yin);
+    if (!hz) quiet.push(powers[i]);
+    else if (Math.abs(hz - 50) < 1 || Math.abs(hz - 60) < 1) {
+      spectrum.transform(samples, start);
+      // A low voiced vowel has substantial power above the mains harmonics.
+      if (power(spectrum.magnitude, hz, 15) > 10 * powers[i].power) quiet.push(powers[i]);
+    }
   }
   if (quiet.length < 3) return null;
   const noise = new Float64Array(FRAME / 2);
@@ -77,6 +84,58 @@ function framePitch(frame, workspace) {
   });
 }
 
+// Aperiodic airflow can obscure the waveform period even with a stable
+// low harmonic series. Use this only for sustained, otherwise unvoiced
+// sections. A spectral line by itself is never enough to create a reading.
+function weakSource(mag) {
+  for (let i = Math.ceil(85 / BIN_HZ); i <= 400 / BIN_HZ; i++) {
+    if (!(mag[i] > 1e-5 && mag[i] >= mag[i-1] && mag[i] > mag[i+1])) continue;
+    const a = Math.log(mag[i-1]), b = Math.log(mag[i]), c = Math.log(mag[i+1]);
+    const f = BIN_HZ * (i + 0.5 * (a - c) / (a - 2*b + c));
+    const fundamental = power(mag, f, 18);
+    if (fundamental < 5 * (power(mag, f - 48, 18) + power(mag, f + 48, 18))) continue;
+    let count = 0;
+    for (let k = 2; k <= 4; k++) {
+      const line = power(mag, f*k, 20);
+      if (line > fundamental * 0.025 &&
+          line > 1.5 * (power(mag, f*k - 50, 20) + power(mag, f*k + 50, 20))) count++;
+    }
+    if (count >= 1) return f;
+  }
+  return 0;
+}
+
+// Smoothed local power compared with the two flanks, in a narrow
+// search around a measured pole. Only used with independent LPC votes.
+function prominent(mag, f) {
+  for (let offset = -120; offset <= 120; offset += 40) {
+    const peak = f + offset;
+    const mid = power(mag, peak, 90);
+    const left = power(mag, peak - 300, 90), right = power(mag, peak + 300, 90);
+    if (mid > 1e-12 && mid > Math.max(left, right) && mid > 10 ** 0.4 * Math.sqrt(left * right)) return true;
+  }
+  return false;
+}
+
+function airyScale(solvers, frame, mag, pitch) {
+  const votes = [];
+  for (const {lpc, ceiling} of solvers) {
+    const result = lpc.prepareRecording(frame, REVIEW_SAMPLE_RATE, ceiling)?.();
+    if (!result?.converged || hasRhoticBand(result)) continue;
+    const {valid, accepted} = frameValidity(result.measured, {
+      bandwidths: result.bandwidths, residual: result.modelResidual,
+    });
+    if (!valid || !accepted.every((f, i) => f > 3 * result.bandwidths[i])) continue;
+    if (!accepted.slice(1).every(f => supportedFormantBand(mag, f, pitch, BIN_HZ) || prominent(mag, f))) continue;
+    const fit = fitFormantScale(accepted);
+    if (fit.fitQuality > 0) votes.push(fit.deltaF);
+  }
+  votes.sort(ascending);
+  if (votes.length < 2) return 0;
+  const mid = quantile(votes, 0.5);
+  return votes.filter(v => close(v, mid, 0.02)).length >= 2 ? mid : 0;
+}
+
 // A moving F0 spreads energy between bins. A band clearly above the
 // background may corroborate a pole even when the harmonics move. Without
 // a usable background sample, require direct harmonic evidence instead.
@@ -84,7 +143,7 @@ function supportedBand(magnitude, noise, frequency, pitch) {
   if (noise) {
     const snr = formantBandSnrDb(magnitude, noise, frequency, BIN_HZ, 170);
     if (snr < 2) return false;
-    if (Number.isFinite(snr) && snr >= 8) return true;
+    if (Number.isFinite(snr) && snr >= 5) return true;
   }
   return supportedFormantBand(magnitude, frequency, pitch, BIN_HZ);
 }
@@ -185,11 +244,11 @@ function fitCeilings(models, pitch, magnitudes, noise, totalPower, reducedOrder,
   return agrees.length < 2 ? null : { hz: quantile(agrees, 0.5), hasF4: values === full };
 }
 
-function estimateScale(solvers, samples, pitch, magnitudes, noise) {
+function estimateScale(solvers, samples, pitch, magnitudes, noise, alreadyWindowed) {
   if (!adjacentHarmonics(magnitudes, pitch, noise)) return null;
   let totalPower = 0;
   for (let i = 1; i < magnitudes.length; i++) totalPower += magnitudes[i] ** 2;
-  const models = solvers.map(({ lpc, ceiling }) => lpc.prepareRecording(samples, REVIEW_SAMPLE_RATE, ceiling));
+  const models = solvers.map(({ lpc, ceiling }) => lpc.prepareRecording(samples, REVIEW_SAMPLE_RATE, ceiling, { alreadyWindowed }));
   const first = fitCeilings(models, pitch, magnitudes, noise, totalPower, false);
   if (first?.hasF4) return first;
   // Retry with one fewer pole pair. Each order must independently agree
@@ -204,9 +263,9 @@ function estimateScale(solvers, samples, pitch, magnitudes, noise) {
   const lower = fitCeilings(models, pitch, magnitudes, noise, totalPower, true, true);
   if (retry || lower) return lower?.hasF4 ? lower : retry ?? lower;
   // Excitation timing can be unreliable in noise. Keep an ordinary
-  // three-formant result only with measured background support in the
-  // F2 and F3 bands AND agreement across both orders.
-  return noise && first && second && close(first.hz, second.hz, 0.025) ? first : null;
+  // three-formant result only with cross-order agreement. Without a room
+  // profile require tighter agreement in addition to the harmonic checks.
+  return first && second && close(first.hz, second.hz, noise ? 0.025 : 0.015) ? first : null;
 }
 
 function supportedNeighbor(series, i, tolerance) {
@@ -318,10 +377,47 @@ export async function analyzeRecording(samples, {
     // original spectrum for every band and harmonic check.
     const noisy = noise && formantBandSnrDb(spectrum.magnitude, noise, 3400, BIN_HZ, 1400) < 15;
     const input = noisy ? spectrum.attenuateBackground(noise) : frame;
-    const estimate = estimateScale(solvers, input, hz, spectrum.magnitude, noise);
+    const estimate = estimateScale(solvers, input, hz, spectrum.magnitude, noise, !!noisy);
     if (estimate) {
       scales[i] = estimate.hz;
       hasF4[i] = Number(estimate.hasF4);
+    }
+  }
+  // Retain only sustained agreement across overlapping windows. This
+  // second pass requires four independent bands before accepting a hold.
+  if (!noise && frames >= 20 && !scales.some(Boolean) && pitches.filter(Boolean).length < frames * 0.5) {
+    const candidates = new Float32Array(frames);
+    for (let i = 0; i < frames; i++) {
+      if (overloaded[i]) continue;
+      if (checkpoint && i % 16 === 0) await checkpoint(0.99);
+      spectrum.transform(samples, i*HOP);
+      candidates[i] = weakSource(spectrum.magnitude);
+    }
+    const votes = new Float32Array(frames);
+    for (let i = 0; i < frames; i++) {
+      if (checkpoint && i % 8 === 0) await checkpoint(0.995);
+      const hz = candidates[i];
+      if (!hz) continue;
+      const group = candidates.subarray(Math.max(0, i - 10), i + 11);
+      if (group.filter(f => f && close(f, hz, 0.02)).length < 0.6 * group.length) continue;
+      const frame = samples.subarray(i*HOP, i*HOP + FRAME);
+      spectrum.transform(frame);
+      const spacing = airyScale(solvers, frame, spectrum.magnitude, hz);
+      if (spacing) votes[i] = spacing;
+    }
+    // Confirm the pitch independently of which frames resolved a spacing.
+    // Require sustained four-pole agreement nearby before enabling this route.
+    for (let i = 0; i < frames; i++) {
+      const hz = candidates[i];
+      if (!hz || (pitches[i] && !close(hz, pitches[i], .05))) continue;
+      const lo = Math.max(0, i-10), hi = Math.min(frames, i+11);
+      let support = 0;
+      for (let j = lo; j < hi; j++) if (votes[j] && close(candidates[j], hz, .02)) support++;
+      if (support >= 7) {
+        pitches[i] = hz;
+        scales[i] = votes[i];
+        hasF4[i] = Number(!!votes[i]);
+      }
     }
   }
   const evidence = { pitches, scales, hasF4, overloaded };

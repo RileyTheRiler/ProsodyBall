@@ -23,14 +23,28 @@ export function estimatePitchYin(input, {
   if (!workspace.cmnd || workspace.cmnd.length < high + 2) workspace.cmnd = new Float32Array(high + 2);
   if (!workspace.diff || workspace.diff.length < high + 2) workspace.diff = new Float64Array(high + 2);
   const { samples, cmnd, diff } = workspace;
+  // Butterworth high-pass in chronological order, before downsampling.
+  // Seed at the first sample to avoid turning a DC offset into an onset.
+  const t = Math.tan(Math.PI * (minHz < 65 ? 55 : 65) / sampleRate);
+  const b = 1 / (1 + Math.SQRT2*t + t*t);
+  const a1 = 2*(t*t - 1)*b, a2 = (1 - Math.SQRT2*t + t*t)*b;
+  const warmup = Math.max(0, input.length - n * stride - Math.ceil(0.03 * sampleRate));
+  let x1 = input[warmup], x2 = x1, y1 = 0, y2 = 0;
+  for (let i = warmup; i < input.length - n*stride; i++) {
+    const x = input[i];
+    const y = b * (x - 2*x1 + x2) - a1*y1 - a2*y2;
+    x2 = x1; x1 = x; y2 = y1; y1 = y;
+  }
   let sourcePower = 0, sourceMean = 0;
-  for (let i = 0; i < n; i++) {
+  for (let i = n - 1; i >= 0; i--) {
     let sum = 0;
     const start = input.length - stride * (i + 1);
     for (let j = 0; j < stride; j++) {
       const v = input[start + j];
       if (i < size) { sourcePower += v * v; sourceMean += v; }
-      sum += v;
+      const y = b * (v - 2*x1 + x2) - a1*y1 - a2*y2;
+      x2 = x1; x1 = v; y2 = y1; y1 = y;
+      sum += y;
     }
     samples[i] = sum / stride;
   }
@@ -54,7 +68,7 @@ export function estimatePitchYin(input, {
   const count = size * stride;
   const inputVariance = sourcePower / count - (sourceMean / count) ** 2;
   const variance = power / size - (sum / size) ** 2;
-  if (!(variance > Math.max(1e-12, minRms ** 2, 0.005 * inputVariance))) return silence;
+  if (!(inputVariance > 1e-12) || !(variance > Math.max(1e-12, minRms ** 2, 0.005 * inputVariance))) return silence;
   cmnd[0] = 1;
   let cumulative = 0;
   for (let lag = 1; lag <= high + 1; lag++) {
@@ -125,24 +139,54 @@ export function estimatePitchYin(input, {
       }
     }
   }
+  // Mains plus a vowel close to its third harmonic can make the common
+  // period win. Require a shorter trough AND several strong overtones at
+  // that spacing. H2 alone is insufficient (genuine weak fundamentals).
+  if (rate / best <= 65 && rate / best >= 48) {
+    const line = hz => {
+      let re = 0, im = 0;
+      for (let i = 0; i < n; i++) {
+        const v = samples[i] * (1 - Math.cos(2 * Math.PI * i / n));
+        const phase = 2 * Math.PI * hz * i / rate;
+        re += v * Math.cos(phase);
+        im += v * Math.sin(phase);
+      }
+      return re*re + im*im;
+    };
+    const base = rate / best;
+    for (const divisor of [3, 2]) {
+      let k = Math.round(best / divisor);
+      if (k < low) continue;
+      for (let i = Math.max(low, k - 2), end = k + 2; i <= end; i++) if (cmnd[i] < cmnd[k]) k = i;
+      if (cmnd[k] >= 0.18 || cmnd[k] >= cmnd[k-1] || cmnd[k] > cmnd[k+1]) continue;
+      const f = rate / k, fundamental = line(base);
+      const second = line(2*f), third = line(3*f);
+      if (line(f) + second + third > 10*fundamental && Math.min(second, third) > fundamental
+          && line(f + base) + line(2*f + base) < 0.1 * (second + third)) {
+        best = k;
+        break;
+      }
+    }
+  }
   let lag = refinePeriod(diff, best, high + 1);
   const confidence = Math.max(0, Math.min(1, 1 - cmnd[best] * confidenceFactor));
   if (rate / lag < minHz * .999 || rate / lag > maxHz * 1.001 || !(confidence > 0.35)) return silence;
-  if (live && 2 * lag <= 0.014 * rate) {
+  if (live && rate / lag >= 85) {
     // Only refine the fractional offset of an already accepted trough
-    // with at least two full periods inside the recent interval.
+    // Fade in the extra weight between 85 Hz and two cycles per 14 ms.
     // Index 0 is the newest sample. Give the newest 14 ms twice the
     // weight of the preceding 6 ms to follow glides a little more closely.
     // Keep the original lag on disagreement. This cannot change voicing,
     // confidence, the selected harmonic, or the centered LPC/clip analysis.
-    const recent = Math.round(0.014 * rate);
+    const recent = Math.round(Math.min(0.014 * rate, 1.5 * lag));
+    const blend = Math.min(1, (rate / lag - 85) / (2 / 0.014 - 85));
     for (let k = best - 1; k <= best + 1; k++) {
       let older = 0;
       for (let i = recent; i < size; ++i) {
         const delta = samples[i] - samples[i + k];
         older += delta * delta;
       }
-      diff[k] -= 0.5 * older;
+      diff[k] -= 0.5 * blend * older;
     }
     const refined = refinePeriod(diff, best, high + 1);
     if (Math.abs(refined - lag) < 0.003 * lag) lag = refined;

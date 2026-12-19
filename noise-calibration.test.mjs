@@ -144,5 +144,5 @@ test('a quiet room keeps every frame and the same mean + 4·std floor as before'
   const mean = rms.reduce((x, y) => x + y, 0) / rms.length;
   const std = Math.sqrt(rms.reduce((x, y) => x + (y - mean) ** 2, 0) / rms.length);
   assert.equal(a.noiseCalibrationRejectedFrames, 0);
-  assert.ok(Math.abs(a.noiseFloor - Math.max(0.01, mean + 4 * std)) < 1e-9);
+  assert.ok(Math.abs(a.noiseFloor - Math.max(0.001, mean + 4 * std)) < 1e-9);
 });

@@ -32,13 +32,15 @@ const RHOTIC_MAX_F3_F2_RATIO = 1.6;
 // 1969 Hz pole 579 Hz wide, which would otherwise be named /ɝ/ on 18 frames).
 const RHOTIC_STANDARD_F3_MIN_HZ = 3000;
 
-export function hasRhoticBand(canonical) {
+export function hasRhoticBand(canonical, refDeltaF = 1078) {
+  const ceiling = Math.max(F3_FLOOR_HZ, 1.95 * refDeltaF);
+  const standardMin = Math.max(RHOTIC_STANDARD_F3_MIN_HZ, 2.75 * refDeltaF);
   const rr = (canonical && canonical.measuredRhotic) || [0, 0, 0, 0];
   const std = (canonical && canonical.measured) || [0, 0, 0, 0];
   return rr[0] > 0 && rr[1] > 0
-    && rr[2] >= F3_RHOTIC_FLOOR_HZ && rr[2] < F3_FLOOR_HZ
+    && rr[2] >= F3_RHOTIC_FLOOR_HZ && rr[2] < ceiling
     && rr[2] / rr[1] <= RHOTIC_MAX_F3_F2_RATIO
-    && !(std[2] > 0 && std[2] < RHOTIC_STANDARD_F3_MIN_HZ);
+    && !(std[2] > 0 && std[2] < standardMin);
 }
 
 // A periodic signal can have a clear pitch but no measurable upper vocal
@@ -160,9 +162,9 @@ export class LpcEstimator {
   // One recording workspace per ceiling. Both orders and both weighting
   // methods can reuse the windowed signal and autocorrelations. A new
   // frame invalidates the old function before overwriting its buffers.
-  prepareRecording(td, sampleRate, ceilingHz) {
+  prepareRecording(td, sampleRate, ceilingHz, options) {
     if (!this.multiCeiling) return null;
-    const frame = this._recording = this._prepare(td, sampleRate, ceilingHz, 0);
+    const frame = this._recording = this._prepare(td, sampleRate, ceilingHz, 0, 0, 0, options);
     if (!frame) return null;
     return ({ reducedOrder = false, weightHz = 0 } = {}) => {
       if (frame !== this._recording || !Number.isFinite(weightHz) || weightHz < 0) return null;
@@ -170,7 +172,7 @@ export class LpcEstimator {
     };
   }
 
-  _prepare(td, sampleRate, ceilingHz, periodicHz, steadyPitch = 0, blend = 0) {
+  _prepare(td, sampleRate, ceilingHz, periodicHz, steadyPitch = 0, blend = 0, { alreadyWindowed = false } = {}) {
     const N = td.length;
     // --- Resample to 2·ceiling for proper formant resolution ---
     // The model is asked to describe exactly the band up to the ceiling and nothing above it.
@@ -240,7 +242,7 @@ export class LpcEstimator {
     // Hamming window
     const windowed = this._getBuffer('windowed', Float32Array, dsN);
     for (let i = 0; i < dsN; i++) {
-      windowed[i] = preEmph[i] * (0.54 - 0.46 * Math.cos(2 * Math.PI * i / (dsN - 1)));
+      windowed[i] = alreadyWindowed ? preEmph[i] : preEmph[i] * (0.54 - 0.46 * Math.cos(2 * Math.PI * i / (dsN - 1)));
     }
 
     // Adaptive LPC order: 2 + dsRate/1000 ≈ 13 for 11kHz
@@ -254,14 +256,16 @@ export class LpcEstimator {
     // the harmonic spacing to avoid merging neighboring formants.
     const lagHz = (1 - blend) * (averaged ? 60 : 0) + blend * Math.min(60, steadyPitch / 8);
     const lagFactor = 0.5 * (2 * Math.PI * lagHz / dsRate) ** 2;
+    const raw = this._getBuffer('raw', Float64Array, order + 1);
     const R = this._getBuffer('R', Float64Array, order + 1);
     for (let k = 0; k <= order; k++) {
       let sum = 0;
       for (let i = 0; i < dsN - k; i++) sum += windowed[i] * windowed[i + k];
+      raw[k] = sum;
       R[k] = lagFactor ? sum * Math.exp(-lagFactor * k * k) : sum;
     }
     if (R[0] < 1e-10) return null;
-    return { windowed, dsN, dsRate, cutoffHz, ceilingHz, R, averaged, order };
+    return { windowed, dsN, dsRate, cutoffHz, ceilingHz, R, averaged, order, raw, lagFactor };
   }
 
   _fit(frame, reducedOrder, weightHz, strength = 1) {
@@ -283,7 +287,7 @@ export class LpcEstimator {
     }
     if (weightHz) {
       this.weighting ??= new PulseWeighting();
-      E = this.weighting.refit(windowed, dsN, order, dsRate / weightHz, R, a, strength);
+      E = this.weighting.refit(windowed, dsN, order, dsRate / weightHz, R, a, strength, frame.raw, frame.lagFactor);
       if (E === null) return null;
     }
     // Normalised LPC residual: the fraction of the frame's energy the all-pole model failed to

@@ -72,7 +72,7 @@ function solve(matrix, order, coefficients, floor) {
 export class PulseWeighting {
   // Refit a[1..order] in place. x and R are reusable workspaces, so
   // only x[0..n-1] and R[0..order] belong to this frame and ceiling.
-  refit(x, n, order, period, R, a, strength = 1) {
+  refit(x, n, order, period, R, a, strength = 1, raw = R, lagFactor = 0) {
     if (!(period >= 8 && period <= n / 2 && n >= 4 * order && R[0] > 0
         && strength > 0 && strength <= 1)) return null;
     const stride = order + 1;
@@ -95,7 +95,7 @@ export class PulseWeighting {
     // Start from the zero-extended ordinary normal equations and
     // subtract just the attenuated part of each affected outer product.
     for (let j = 1; j <= order; j++) {
-      for (let k = 0; k <= j; k++) matrix[j * stride + k] = R[j - k];
+      for (let k = 0; k <= j; k++) matrix[j * stride + k] = raw[j - k];
     }
     for (let i = order; i < n; i++) {
       if (weights[i] === 1) continue;
@@ -103,6 +103,11 @@ export class PulseWeighting {
         const offset = j * stride, factor = strength * (1 - weights[i]) * x[i - j];
         for (let k = 0; k <= j; k++) matrix[offset + k] -= factor * x[i - k];
       }
+    }
+    // Window the whole weighted covariance, including the subtraction.
+    if (lagFactor) {
+      for (let j = 1; j <= order; j++) for (let k = 0; k < j; k++)
+        matrix[j * stride + k] *= Math.exp(-lagFactor * (j - k) ** 2);
     }
     if (!solve(matrix, order, a, R[0] * 1e-11)) return null;
 
