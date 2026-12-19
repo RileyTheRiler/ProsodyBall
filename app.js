@@ -3729,7 +3729,6 @@ export class VoxBallGame {
     this.isRunning = false;
     this._isStarting = false; // guard for startGame/stopGame race
     this.lastTime = 0;
-    this.idleAnimId = null;
     this._disposables = []; // cleanup callbacks for listeners/observers
     this._pendingTimeouts = []; // track setTimeout IDs for cleanup
     this.dialogManager = new ModalFocusManager({ root: document.getElementById('app') });
@@ -4086,6 +4085,15 @@ export class VoxBallGame {
     const onResize = () => this.resize();
     window.addEventListener('resize', onResize);
     this._disposables.push(() => window.removeEventListener('resize', onResize));
+    // The actual stage also changes when the header wraps or meters
+    // expand, with no corresponding window resize on many phones.
+    if (typeof ResizeObserver === 'function') {
+      const stageObserver = new ResizeObserver(([{ contentRect }]) => {
+        if (contentRect.width !== this.width || contentRect.height !== this.height) this.resize();
+      });
+      stageObserver.observe(this.canvas.parentElement);
+      this._disposables.push(() => stageObserver.disconnect());
+    }
     this.setupUI();
     const onPageHide = () => {
       this.cancelRecording('pagehide');
@@ -4098,7 +4106,6 @@ export class VoxBallGame {
     this._updateHelpContent();
     this._setupMobile();
     this._setupInfoPopups();
-    this.drawIdleScene();
   }
 
 
@@ -4174,7 +4181,7 @@ export class VoxBallGame {
     }
 
     // 3. Add active state feedback for mobile tap via event delegation
-    const mobileActiveSelector = '.btn, .btn-big, .rec-btn, .help-tab';
+    const mobileActiveSelector = '.btn, .rec-btn, .help-tab';
     const onTouchStart = (e) => {
       const el = e.target.closest(mobileActiveSelector);
       if (el) el.classList.add('mobile-active');
@@ -4347,8 +4354,6 @@ export class VoxBallGame {
     this.mountainLayers[1].color = mc[1];
     this.mountainLayers[2].color = mc[2];
     this._groundColors = groundColors[this.themeMode] || groundColors.highcontrast;
-
-    if (!this.isRunning) this.drawIdleScene();
   }
 
   // FIX: Infinite procedural terrain
@@ -6148,7 +6153,9 @@ export class VoxBallGame {
 
     // Audio file upload handling
     const audioUploadInput = document.getElementById('audioUploadInput');
-    document.getElementById('audioUploadBtn')?.addEventListener('click', () => audioUploadInput?.click());
+    for (const buttonId of ['audioUploadBtn', 'playFileBtn']) {
+      document.getElementById(buttonId)?.addEventListener('click', () => audioUploadInput?.click());
+    }
     let selectedAudioFile = null;
 
     audioUploadInput?.addEventListener('change', (e) => {
@@ -6262,11 +6269,6 @@ export class VoxBallGame {
       clearError();
       if (diagPanel) diagPanel.textContent = 'Opening audio input…';
       this._lastCaptureSecond = -1;
-      if (this.idleAnimId) {
-        cancelAnimationFrame(this.idleAnimId);
-        this.idleAnimId = null;
-      }
-
       // Check if we have an audio file OR microphone
       if (!selectedAudioFile && (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia)) {
         const errNode = document.createElement('div');
@@ -6290,7 +6292,6 @@ export class VoxBallGame {
           errNode.appendChild(document.createTextNode('Please use Chrome, Firefox, Safari, or Edge.'));
         }
         showError(errNode);
-        this.drawIdleScene();
         return;
       }
 
@@ -6331,7 +6332,6 @@ export class VoxBallGame {
         } catch (err) {
           cleanupPhoneMic();
           showError('📱 Phone mic failed: ' + (err.message || 'Connection error'));
-          this.drawIdleScene();
           return;
         }
       } else {
@@ -6386,7 +6386,6 @@ export class VoxBallGame {
           msg.textContent = '🎙 Could not access microphone: ' + (result.message || result.error);
         }
         showError(msg);
-        this.drawIdleScene();
         return;
       }
 
@@ -6610,12 +6609,10 @@ export class VoxBallGame {
       // Show session summary if session was meaningful (> 3 seconds)
       if (showSummary && this.session.duration > 3) {
         this._showSessionSummary();
-        this.drawIdleScene(); // animate behind semi-transparent summary
       } else {
         welcomeOverlay.classList.remove('hidden');
         document.getElementById('app').classList.remove('playing');
         setHudSettingsVisible(false);
-        this.drawIdleScene();
       }
     };
 
@@ -6650,7 +6647,6 @@ export class VoxBallGame {
       document.getElementById('recordingsBtn')?.setAttribute('aria-expanded', 'false');
       document.getElementById('dafPanel')?.classList.remove('show');
       document.getElementById('dafBtn')?.setAttribute('aria-expanded', 'false');
-      this.drawIdleScene();
     });
     document.getElementById('summaryAgainBtn')?.addEventListener('click', () => {
       document.getElementById('summaryOverlay').classList.remove('show');
@@ -6707,7 +6703,6 @@ export class VoxBallGame {
           welcomeOverlay.classList.remove('hidden');
       document.getElementById('app').classList.remove('playing');
       setHudSettingsVisible(false);
-          this.drawIdleScene();
         }
       }
     });
@@ -6715,10 +6710,7 @@ export class VoxBallGame {
     // Single-mode (Vox Ball) setup — runs once during init.
     document.querySelectorAll('.ball-only').forEach(el => el.classList.add('show'));
     if (teleprompterOverlay) teleprompterOverlay.classList.toggle('show', this.teleprompterMode !== 'off');
-    document.querySelector('.hud-title').textContent = 'VOX BALL';
     this._updateHelpContent();
-    if (this.idleAnimId) { cancelAnimationFrame(this.idleAnimId); this.idleAnimId = null; }
-    if (!this.isRunning) this.drawIdleScene();
 
     const applyVoiceProfilePreset = (preset) => {
       this.voiceProfilePreset = preset;
@@ -6762,7 +6754,6 @@ export class VoxBallGame {
     colorModeSelect?.addEventListener('change', (e) => {
       this.colorMode = e.target.value === 'gender' ? 'gender' : 'pitch';
       safeStorage.setItem('vox:colorMode', this.colorMode);
-      if (!this.isRunning) this.drawIdleScene();
     });
 
     goalModeSelect?.addEventListener('change', (e) => {
@@ -6774,7 +6765,6 @@ export class VoxBallGame {
       input?.addEventListener('change', (e) => {
         this.genderCues[cue] = !!e.target.checked;
         safeStorage.setItem(`vox:genderCue:${cue}`, String(this.genderCues[cue]));
-        if (!this.isRunning) this.drawIdleScene();
       });
     }
 
@@ -7759,35 +7749,6 @@ export class VoxBallGame {
     });
 
 
-  }
-
-  // FIX: Idle scene animation behind the overlay
-  drawIdleScene() {
-    // Cancel any existing idle loop first so repeated calls (e.g. toggling color
-    // mode while idle) don't stack independent rAF loops.
-    if (this.idleAnimId) { cancelAnimationFrame(this.idleAnimId); this.idleAnimId = null; }
-    const idleScroll = { x: this.scrollX || 0 };
-    let idleTime = 0;
-    const animate = () => {
-      if (this.isRunning) return;
-      idleTime += 0.016;
-      idleScroll.x += 0.5;
-      this.scrollX = idleScroll.x;
-      this.ball.x = this.width * 0.45;
-      const ground = this.getGroundHeight(this.scrollX + this.ball.x);
-      this.ball.y = ground - this.ball.radius;
-      this.ball.rotation += 0.01;
-      this.ballHue = 275;
-      this.ballSat = 70;
-      this.ballLit = 55;
-      this.cameraY = 0;
-      this.targetCameraY = 0;
-      this.cameraZoom = 1.4;
-      this.targetZoom = 1.4;
-      this.drawSceneInternal(0);
-      this.idleAnimId = requestAnimationFrame(animate);
-    };
-    animate();
   }
 
   // A recalibration moves the span, and every `resonanceControl` threshold is a position inside

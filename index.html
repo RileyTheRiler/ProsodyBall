@@ -4,16 +4,14 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <meta name="theme-color" content="#12121f">
+  <meta name="theme-color" content="#0c0e1b">
   <meta name="mobile-web-app-capable" content="yes">
-  <title>Vox Ball — Voice Training Game</title>
+  <title>Vox Ball · Voice practice</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/app-icon.svg" type="image/svg+xml">
   <link rel="icon" href="icons/icon-192.png" type="image/png" sizes="192x192">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;700;800&family=Space+Mono:wght@400;700&display=swap">
+  <link rel="preload" href="fonts/outfit.woff2" as="font" type="font/woff2" crossorigin>
   <style>
     /* Critical resets: ensure hidden-by-default elements stay hidden until JS toggles them */
     .settings-panel,
@@ -117,29 +115,6 @@
       z-index: var(--z-hud);
       border-bottom: 1px solid rgba(255, 255, 255, 0.05);
       flex-shrink: 0;
-    }
-
-    .hud-title {
-      font-weight: 800;
-      font-size: 1.25rem;
-      letter-spacing: 0.02em;
-      white-space: nowrap;
-      background: linear-gradient(135deg, #ff6b6b, #c084fc, #4d96ff);
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-      background-clip: text;
-    }
-
-    :root.colorblind .hud-title {
-      background: linear-gradient(135deg, #D55E00, #CC79A7, #56B4E9);
-      -webkit-background-clip: text;
-      background-clip: text;
-    }
-
-    :root.colorblind .overlay-title {
-      background: linear-gradient(135deg, #D55E00, #CC79A7, #56B4E9);
-      -webkit-background-clip: text;
-      background-clip: text;
     }
 
     .hud-controls {
@@ -1695,252 +1670,6 @@
     .voicemap-reset-btn:active { transform: scale(0.97); }
     .metric-popup[data-metric="voicemap"] .voicemap-reset-btn { display: block; }
 
-    /* Overlay */
-    .overlay {
-      position: absolute;
-      inset: 0;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: flex-start;
-      z-index: var(--z-overlay);
-      background: rgba(10, 10, 18, 0.88);
-      backdrop-filter: blur(20px);
-      transition: opacity 0.4s;
-      padding: 16px 20px 12px;
-      overflow: hidden;
-    }
-
-    /* visibility follows the fade (delayed by its 0.4 s) so a hidden overlay also leaves
-       the accessibility tree and the tab order; opacity alone left the whole start menu
-       readable and focusable, invisibly, behind a running session. */
-    .overlay.hidden {
-      opacity: 0;
-      visibility: hidden;
-      transition: opacity 0.4s, visibility 0s linear 0.4s;
-      pointer-events: none;
-    }
-
-    .overlay-title {
-      font-size: 2rem;
-      font-weight: 800;
-      margin-bottom: 4px;
-      background: linear-gradient(135deg, #ff6b6b, #c084fc, #4d96ff);
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-      background-clip: text;
-    }
-
-    .overlay-subtitle {
-      font-size: 1rem;
-      color: rgba(190, 200, 220, 0.7);
-      margin-bottom: 12px;
-      text-align: center;
-      max-width: 700px;
-      line-height: 1.5;
-    }
-
-    /* Right column: detail + play button */
-    /* Sized to its content (and allowed to shrink, with the rules scrolling, when the
-       screen is short) rather than stretched to fill the overlay: stretched, it left a
-       large empty band between the rules and Start Speaking on desktop. */
-    .menu-right {
-      flex: 0 1 auto;
-      display: flex;
-      flex-direction: column;
-      min-height: 0;
-      background: rgba(255, 255, 255, 0.02);
-      border: 1px solid rgba(255, 255, 255, 0.07);
-      border-radius: 16px;
-      padding: 20px;
-      overflow: hidden;
-    }
-
-    .mode-detail-panel {
-      display: none;
-      flex-direction: column;
-      flex: 1;
-      min-height: 0;
-    }
-
-    .mode-detail-panel.show {
-      display: flex;
-      animation: fadeSlideIn 0.25s ease-out;
-    }
-
-    /* Detail header inside right pane */
-    .detail-header {
-      margin-bottom: 14px;
-      flex-shrink: 0;
-    }
-
-    .detail-title {
-      font-size: 1.4rem;
-      font-weight: 800;
-      color: var(--text-primary);
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-
-    .detail-blurb {
-      font-size: 1.05rem;
-      color: rgba(190, 200, 220, 0.75);
-      margin-top: 4px;
-      line-height: 1.5;
-    }
-
-    @keyframes fadeSlideIn {
-      from {
-        opacity: 0;
-        transform: translateY(8px);
-      }
-
-      to {
-        opacity: 1;
-        transform: translateY(0);
-      }
-    }
-
-    /* Micro-interaction: icon wiggle on hover */
-    @keyframes iconWiggle {
-      0%, 100% { transform: rotate(0deg) scale(1.15); }
-      20% { transform: rotate(-8deg) scale(1.15); }
-      40% { transform: rotate(6deg) scale(1.15); }
-      60% { transform: rotate(-4deg) scale(1.15); }
-      80% { transform: rotate(2deg) scale(1.15); }
-    }
-
-    /* Micro-interaction: icon glitch on hover */
-    @keyframes iconGlitch {
-      0%, 100% { transform: scale(1.15); filter: none; }
-      15% { transform: scale(1.15) translate(2px, -1px); filter: hue-rotate(90deg); }
-      30% { transform: scale(1.15) translate(-1px, 1px); filter: hue-rotate(-90deg); }
-      45% { transform: scale(1.15) translate(1px, 0px); filter: none; }
-      60% { transform: scale(1.15) translate(-1px, 1px); filter: hue-rotate(45deg); }
-      75% { transform: scale(1.15); filter: none; }
-    }
-
-
-
-    .mode-detail-panel.show {
-      animation: fadeSlideIn 0.25s ease-out;
-    }
-
-    /* Three rules: one row of three when there is room, instead of 2 + an empty cell. */
-    .rules-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-      gap: 10px;
-      width: 100%;
-      overflow-y: auto;
-      flex: 1;
-      min-height: 0;
-      align-content: start;
-    }
-
-    .rule-card {
-      padding: 14px 16px;
-      border-radius: 12px;
-      background: rgba(255, 255, 255, 0.04);
-      border: 1px solid rgba(255, 255, 255, 0.06);
-      transition: background 0.2s, border-color 0.2s;
-    }
-
-    .rule-card:hover {
-      background: rgba(255, 255, 255, 0.07);
-      border-color: rgba(255, 255, 255, 0.12);
-    }
-
-    .rule-name {
-      font-weight: 700;
-      font-size: 0.92rem;
-      margin-bottom: 4px;
-    }
-
-    .rule-desc {
-      font-size: 0.88rem;
-      color: rgba(200, 200, 220, 0.7);
-      line-height: 1.5;
-      overflow-wrap: break-word;
-    }
-
-    .rule-bounce .rule-name {
-      color: var(--accent-bounce);
-    }
-
-    .rule-tempo .rule-name {
-      color: var(--accent-tempo);
-    }
-
-    .rule-vowel .rule-name {
-      color: var(--accent-vowel);
-    }
-
-    .rule-artic .rule-name {
-      color: var(--accent-artic);
-    }
-
-    .rule-syllable .rule-name {
-      color: var(--accent-syllable);
-    }
-
-    .btn-big {
-      font-family: 'Outfit', sans-serif;
-      font-weight: 800;
-      font-size: 1.25rem;
-      padding: 18px 36px;
-      border: none;
-      border-radius: 14px;
-      cursor: pointer;
-      background: linear-gradient(135deg, #ff6b6b, #ff8e53);
-      color: #fff;
-      box-shadow: 0 4px 24px rgba(255, 107, 107, 0.4), 0 0 40px rgba(255, 107, 107, 0.15);
-      transition: transform 0.25s cubic-bezier(0.18, 0.89, 0.32, 1.15), box-shadow 0.25s ease;
-      flex-shrink: 0;
-      margin-top: 16px;
-      width: 100%;
-      letter-spacing: 0.03em;
-      position: relative;
-      overflow: hidden;
-    }
-
-    .btn-big::before {
-      content: '';
-      position: absolute;
-      inset: 0;
-      background: linear-gradient(135deg, rgba(255,255,255,0.15) 0%, transparent 50%);
-      opacity: 0;
-      transition: opacity 0.25s;
-    }
-
-    .btn-big:hover {
-      transform: translateY(-3px) scale(1.02);
-      box-shadow: 0 8px 32px rgba(255, 107, 107, 0.55), 0 0 50px rgba(255, 107, 107, 0.2);
-    }
-
-    .btn-big:hover::before {
-      opacity: 1;
-    }
-
-    .btn-big:active {
-      transform: translateY(0) scale(0.98);
-    }
-
-    :root.colorblind .btn-big {
-      background: linear-gradient(135deg, #D55E00, #E69F00);
-      box-shadow: 0 4px 24px rgba(213, 94, 0, 0.4);
-    }
-
-    .mic-note {
-      margin-top: 8px;
-      font-size: 0.8rem;
-      color: var(--text-muted);
-      opacity: 0.7;
-      text-align: center;
-      flex-shrink: 0;
-    }
-
     .tooltip {
       position: absolute;
       top: 60px;
@@ -2364,11 +2093,7 @@
         white-space: nowrap;
       }
 
-      /* On phones the small logo gives way so the timer, the session buttons and the gear
-         share the first line without squeezing (the timer used to wrap to two lines and the
-         title was cut to "VO"); the start menu shows "Vox Ball" large anyway.
-         Visually hidden, not display:none: it is the page's <h1>. */
-      .hud-title {
+      #app.playing .hud-title {
         position: absolute;
         width: 1px;
         height: 1px;
@@ -2547,26 +2272,6 @@
         display: none;
       }
 
-      /* --- OVERLAY / MENU: improved mobile layout --- */
-      .overlay-title {
-        font-size: 1.5rem;
-        margin-top: 4px;
-      }
-
-      .overlay-subtitle {
-        font-size: 0.92rem;
-        margin-bottom: 10px;
-        line-height: 1.5;
-        padding: 0 4px;
-      }
-
-      .overlay {
-        padding: 10px 8px calc(24px + env(safe-area-inset-bottom, 0px));
-        overflow-y: auto;
-        -webkit-overflow-scrolling: touch;
-        justify-content: flex-start;
-      }
-
       /* --- SCROLL FADE INDICATORS: show more content exists --- */
       .mobile-scroll-fade {
         position: relative;
@@ -2612,72 +2317,6 @@
       .mobile-scroll-fade.fade-both::before,
       .mobile-scroll-fade.fade-both::after {
         opacity: 1;
-      }
-
-      /* Detail panel takes full width with better padding */
-      .menu-right {
-        padding: 16px 14px;
-        flex: none;
-        border-radius: 14px;
-      }
-
-      .mode-detail-panel {
-        gap: 10px;
-      }
-
-      .detail-header {
-        margin-bottom: 12px;
-      }
-
-      .detail-title {
-        font-size: 1.2rem;
-      }
-
-      .detail-blurb {
-        font-size: 0.92rem;
-        line-height: 1.5;
-        color: rgba(255, 255, 255, 0.6);
-      }
-
-      .rules-grid {
-        grid-template-columns: 1fr;
-        gap: 8px;
-        margin-bottom: 6px;
-        max-height: 38vh;
-      }
-
-
-      .rule-card {
-        padding: 10px 12px;
-      }
-
-      .rule-card:last-child {
-        max-width: 100%;
-      }
-
-      .rule-name {
-        font-size: 0.88rem;
-        margin-bottom: 3px;
-      }
-
-      .rule-desc {
-        font-size: 0.85rem;
-        line-height: 1.45;
-        color: rgba(255, 255, 255, 0.6);
-      }
-
-      /* Start button: big, thumb-friendly, full width */
-      .btn-big {
-        font-size: 1.15rem;
-        padding: 16px 24px;
-        margin-top: 12px;
-        border-radius: 14px;
-        min-height: 52px;
-      }
-
-      .mic-note {
-        font-size: 0.78rem;
-        margin-top: 10px;
       }
 
       /* --- GAME AREA: guaranteed visible space for the ball --- */
@@ -3143,23 +2782,6 @@
         justify-content: center;
       }
 
-      .overlay-title {
-        font-size: 1.3rem;
-      }
-
-      .overlay-subtitle {
-        margin-bottom: 14px;
-        line-height: 1.45;
-        font-size: 0.88rem;
-      }
-
-      .btn-big {
-        width: 100%;
-        max-width: 320px;
-        padding: 14px 16px;
-        font-size: 1.1rem;
-      }
-
       /* Meters: 2-column grid, pitch spans full width */
       .meters-bar {
         grid-template-columns: 1fr 1fr;
@@ -3174,14 +2796,6 @@
       .meters-bar #resMethodSelect,
       .meters-bar #pitchDisplaySelect {
         display: none;
-      }
-
-      .detail-title {
-        font-size: 1.05rem;
-      }
-
-      .detail-blurb {
-        font-size: 0.85rem;
       }
 
       .summary-stat-value {
@@ -3358,73 +2972,6 @@
       .metric-card[data-metric="voicemap"] .metric-card-canvas {
         height: 70px;
       }
-
-      /* Overlay: side-by-side layout preserved, scroll vertically */
-      .overlay {
-        padding: 6px 12px;
-        padding-left: max(12px, env(safe-area-inset-left, 0px));
-        padding-right: max(12px, env(safe-area-inset-right, 0px));
-        overflow-y: auto;
-        -webkit-overflow-scrolling: touch;
-      }
-
-      .overlay-title {
-        font-size: 1.15rem;
-        margin-bottom: 2px;
-      }
-
-      .overlay-subtitle {
-        font-size: 0.82rem;
-        margin-bottom: 4px;
-      }
-
-      .menu-right {
-        flex: 1;
-        overflow-y: auto;
-        padding: 10px;
-        min-height: 0;
-      }
-
-      .detail-header {
-        margin-bottom: 6px;
-      }
-
-      .detail-title {
-        font-size: 1rem;
-      }
-
-      .detail-blurb {
-        font-size: 0.82rem;
-        line-height: 1.35;
-      }
-
-      .rules-grid {
-        grid-template-columns: 1fr 1fr;
-        gap: 5px;
-      }
-
-      .rule-card {
-        padding: 6px 8px;
-      }
-
-      .rule-name {
-        font-size: 0.78rem;
-      }
-
-      .rule-desc {
-        font-size: 0.72rem;
-        line-height: 1.35;
-      }
-
-      .btn-big {
-        padding: 10px 20px;
-        font-size: 0.95rem;
-        margin-top: 6px;
-        min-height: 40px;
-      }
-
-      /* Context bar: compact */
-
 
       /* Summary: landscape-optimized with horizontal layout */
       .summary-overlay {
@@ -4295,15 +3842,6 @@
       transform: translateX(0) translateY(0);
     }
 
-    :root.colorblind .btn-big {
-      background: linear-gradient(135deg, #D55E00, #E69F00);
-      box-shadow: 0 4px 24px rgba(213, 94, 0, 0.4), 0 0 40px rgba(213, 94, 0, 0.15);
-    }
-
-    :root.colorblind .btn-big:hover {
-      box-shadow: 0 8px 32px rgba(213, 94, 0, 0.55), 0 0 50px rgba(213, 94, 0, 0.2);
-    }
-
     :root.colorblind .btn-start:hover {
       box-shadow: 0 4px 20px rgba(213, 94, 0, 0.4);
     }
@@ -5040,6 +4578,7 @@
       }
     }
   </style>
+  <link rel="stylesheet" href="practice.css">
   <link rel="stylesheet" href="recording-review.css">
 </head>
 
@@ -5047,14 +4586,27 @@
   <div id="app">
     <header class="hud">
       <div class="hud-left">
-        <h1 class="hud-title">VOX BALL</h1>
+        <h1 class="hud-title overlay-title">
+          <svg viewBox="0 0 40 40" aria-hidden="true">
+            <defs>
+              <radialGradient id="orbMark" cx="28%" cy="18%" r="88%">
+                <stop stop-color="#c3fff9"/><stop offset=".35" stop-color="#74e3ed"/>
+                <stop offset=".76" stop-color="#9976ff"/><stop offset="1" stop-color="#ffa3cf"/>
+              </radialGradient>
+            </defs>
+            <circle cx="20" cy="18" r="14" fill="url(#orbMark)"/>
+            <path d="M3 23q-3 8 18 1T36 12" fill="none" stroke="#f1eaff" stroke-width="1.8" stroke-linecap="round"/>
+            <circle cx="34" cy="18" r="2.3" fill="#ffc599"/>
+          </svg>
+          Vox Ball
+        </h1>
         <span class="session-timer" id="sessionTimer">0:00</span>
       </div>
       <div class="hud-controls hud-primary" aria-label="Primary session controls">
         <button class="btn btn-start" id="startBtn">🎙 Start</button>
         <!-- A real button: the old <label for> wrapper could not take keyboard focus (the
              file input is display:none), and aria-label is not allowed on a label. -->
-        <button type="button" class="btn btn-help btn-upload" id="audioUploadBtn" title="Upload an audio file" aria-label="Upload an audio file">
+        <button type="button" class="btn btn-help btn-upload" id="audioUploadBtn" title="Play an audio file with the ball" aria-label="Play an audio file with the ball">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
             stroke-linecap="round" stroke-linejoin="round" style="pointer-events: none;">
             <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
@@ -5063,14 +4615,16 @@
           </svg>
         </button>
         <input type="file" id="audioUploadInput" accept="audio/*" hidden>
-        <button class="btn btn-voice-rec" id="voiceRecBtn" aria-pressed="false" title="Record your voice" aria-label="Record your voice"><span class="rec-dot"></span></button>
+        <button class="btn btn-voice-rec" id="voiceRecBtn" aria-pressed="false" title="Record your voice" aria-label="Record your voice"><span class="rec-dot"></span><span class="voice-rec-label">Record</span></button>
         <button class="btn btn-voice-play" id="voicePlayBtn" disabled title="Play your last recording"><span aria-hidden="true">▶</span><span class="voice-play-label">&nbsp;Play</span></button>
         <button class="btn btn-daf" id="dafBtn" title="Delayed Auditory Feedback" aria-label="DAF: delayed auditory feedback settings" aria-expanded="false" aria-controls="dafPanel">DAF</button>
         <!-- Legacy recorder button, superseded by #voiceRecBtn. Kept (hidden) because older code
              paths still toggle its classes; it used to take 73 px of the toolbar at opacity 0, an
              invisible button that started a recording when clicked. -->
         <button class="btn btn-rec" id="recBtn" hidden tabindex="-1" aria-hidden="true"><span class="rec-dot"></span><span class="rec-label">Rec</span></button>
-        <button class="btn btn-recordings" id="recordingsBtn" aria-expanded="false" aria-controls="recordingsDrawer"><span>Clips&nbsp;</span><span class="badge" id="recBadge">0</span></button>
+        <button class="btn btn-recordings" id="recordingsBtn" aria-expanded="false" aria-controls="recordingsDrawer"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <path d="M4 6v12m5-15v18m5-15v12m5-8v4"/>
+          </svg><span class="clips-label">Clips</span><span class="badge" id="recBadge">0</span></button>
       </div>
       <div class="hud-controls hud-secondary" aria-label="Secondary settings">
         <button class="btn btn-cb" id="settingsBtn" title="Open Settings" aria-label="Open Settings" aria-expanded="false" aria-controls="settingsPanel">
@@ -5080,6 +4634,7 @@
             <path
               d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
           </svg>
+          <span class="settings-label-hud">Settings</span>
         </button>
         <select id="teleprompterModeSelect" class="theme-select" aria-label="Teleprompter mode">
           <option value="off" selected>Teleprompter: Off</option>
@@ -5339,37 +4894,63 @@
         <button class="zoom-btn" id="zoomInBtn" type="button" aria-label="Zoom in on ball">+</button>
         <button class="zoom-btn" id="zoomOutBtn" type="button" aria-label="Zoom out from ball">&minus;</button>
       </div>
-      <div class="overlay" id="welcomeOverlay">
-        <div class="overlay-title">Vox Ball</div>
-        <div class="overlay-subtitle">Speak to control the ball, then press Start.</div>
-
-        <div class="menu-right">
-          <div class="mode-detail-panel show" id="ballDetails">
-                <div class="detail-header">
-                  <div class="detail-title">⚽ Vox Ball</div>
-                  <div class="detail-blurb">Control a bouncing ball with your voice. Pitch variance controls bounce height, vowels grow the ball and leave trails, and crisp consonants sparkle.</div>
-                </div>
-                <div class="rules-grid" role="region" aria-label="How the ball responds to your voice" tabindex="0">
-                  <div class="rule-card rule-bounce">
-                    <div class="rule-name">① Bounciness</div>
-                    <div class="rule-desc">Vary your pitch up and down. Bigger pitch swings = higher bounces.</div>
-                  </div>
-                  <div class="rule-card rule-vowel">
-                    <div class="rule-name">② Vowel Elongation</div>
-                    <div class="rule-desc">Stretch your vowels ("hellooo"). Sustained sounds create a glowing trail.</div>
-                  </div>
-                  <div class="rule-card rule-artic">
-                    <div class="rule-name">③ Articulation</div>
-                    <div class="rule-desc">Crisp consonants create sparkle effects. Pronounce clearly!</div>
-                  </div>
-                </div>
+      <div id="welcomeOverlay">
+        <div class="welcome-page">
+          <div class="welcome-main">
+            <div class="welcome-copy">
+              <h2>Explore <span>your voice.</span></h2>
+              <p class="welcome-intro">Follow your pitch and resonance as you speak. Record a take to hear it back and compare.</p>
+              <div class="welcome-actions">
+                <button type="button" id="playBtn" class="welcome-primary">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M9 22h6"/></svg>
+                  Start live practice
+                </button>
+                <button type="button" id="reviewFileBtn" class="welcome-secondary">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4m4-9v14m5-17v20m5-15v10m4-7v4"/></svg>
+                  Review a recording
+                </button>
               </div>
-              <button class="btn-big" id="playBtn">🎙 Start Speaking</button>
-              <button class="btn" type="button" id="reviewFileBtn">Review a recording</button>
-              <div class="mic-note">Requires microphone access · All processing is local</div>
+              <div class="welcome-choice">
+                <button type="button" id="playFileBtn">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 11 7-11 7Z"/></svg>
+                  Play a file with the ball
+                </button>
+              </div>
+              <div class="iframe-notice" id="iframeNotice"></div>
             </div>
-            <div class="iframe-notice" id="iframeNotice"></div>
+            <div class="welcome-art" aria-hidden="true">
+              <img src="icons/practice-orbit.svg" width="620" height="470" alt="">
+            </div>
           </div>
+          <section id="ballDetails" aria-label="How the ball responds to your voice">
+            <div class="ball-tip">
+              <svg viewBox="0 0 50 50" aria-hidden="true">
+                <path d="M3 30Q13 1 23 30t21-6" stroke-dasharray="3 5"/>
+                <circle cx="14" cy="15" r="6"/><path d="M3 42h43" opacity=".5"/>
+              </svg>
+              <div><h3>Change pitch</h3><p>Let your voice rise and fall to make the ball bounce.</p></div>
+            </div>
+            <div class="ball-tip">
+              <svg viewBox="0 0 50 50" aria-hidden="true">
+                <path d="M3 35q15 0 24-13M8 42q18-4 25-18M6 28q11 0 17-12" opacity=".7"/>
+                <circle cx="33" cy="16" r="10"/>
+              </svg>
+              <div><h3>Hold a vowel</h3><p>Stretch a sound like “oh” to grow the ball and leave a trail.</p></div>
+            </div>
+            <div class="ball-tip">
+              <svg viewBox="0 0 50 50" aria-hidden="true">
+                <path d="M20 10Q21 27 37 27 21 28 20 44 19 28 4 27 19 27 20 10Z"/>
+                <path d="M38 5v13m-6-6h12m-7 22v7m-3.5-3.5h7"/>
+              </svg>
+              <div><h3>Make sparks</h3><p>Try a crisp consonant like “t” or “k” and watch for sparks.</p></div>
+            </div>
+          </section>
+          <p class="welcome-privacy">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/></svg>
+            Voice analysis runs on this device. Live practice uses your mic.
+          </p>
+        </div>
+      </div>
 
           <!-- Siblings of #welcomeOverlay, not children: that overlay is faded out
                (opacity 0, pointer-events none) for the whole session and after it,
