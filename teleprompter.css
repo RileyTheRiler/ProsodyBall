@@ -1,0 +1,155 @@
+#teleprompterStack {
+  flex: none;
+  align-self: center;
+  width: min(1120px, calc(100% - 20px - var(--safe-l) - var(--safe-r)));
+  margin-inline: var(--safe-l) var(--safe-r);
+  margin-block: 3px 4px;
+  display: grid;
+  grid-template-columns: 44px minmax(0,1fr) auto 44px 44px;
+  align-items: center;
+  padding: 8px;
+  gap: 8px;
+  background: #1b1e35;
+  border: 1px solid #484c70;
+  border-radius: 18px;
+}
+#teleprompterStack[hidden], #app:has(#calibrationOverlay.show) #teleprompterStack { display: none; }
+#teleprompterStack button, #promptEditor button {
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  border: 1px solid #4f5577;
+  border-radius: 12px;
+  color: var(--ink);
+  background: #292d49;
+  padding: 0;
+  font: 550 .96rem/1.2 Outfit, system-ui, sans-serif;
+}
+#teleprompterStack :disabled, #promptEditor :disabled { opacity: .55; }
+#teleprompterStack svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#teleprompterStack #promptNext, #promptEditor #promptSave {
+  background: var(--mint);
+  color: #10172a;
+  border-color: transparent;
+  font-weight: 650;
+}
+#teleprompterStack #promptHide { font-size: 1.4rem; font-weight: 430; }
+#teleprompterStack #teleprompterOverlay {
+  background: transparent;
+  border: 0;
+  padding: 2px 4px;
+  display: block;
+  overflow-wrap: anywhere;
+  font-size: clamp(1.12rem, 1.9vw, 1.48rem);
+  font-weight: 480;
+  line-height: 1.32;
+  text-align: center;
+  text-wrap: balance;
+  max-height: 5.6em;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y pinch-zoom;
+}
+#promptPosition {
+  font-size: .94em;
+  color: var(--lilac);
+  font-weight: 530;
+  font-variant-numeric: tabular-nums;
+}
+#promptEditor {
+  width: min(630px, calc(100% - 22px - var(--safe-l) - var(--safe-r)));
+  max-width: none;
+  max-height: calc(100vh - var(--safe-t) - var(--safe-b) - 24px);
+  max-height: calc(100dvh - var(--safe-t) - var(--safe-b) - 24px);
+  margin: auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color: var(--ink);
+  border: 1px solid #505373;
+  background: #181b30;
+  border-radius: 22px;
+  padding: clamp(14px,3.6vw,26px);
+  box-shadow: 0 30px 90px #03031294;
+  text-align: left;
+  font-size: 1rem;
+  line-height: 1.4;
+  touch-action: pan-y pinch-zoom;
+}
+#promptEditor::backdrop { background: #060714ce; }
+#promptEditor h2 { font-size: 1.42em; font-weight: 620; margin: 0; }
+#promptIntro { margin: 6px 0 16px; color: var(--soft); }
+#promptEditor label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+  gap: 10px;
+  font-weight: 580;
+}
+#promptCount { color: var(--soft); font-size: .89em; font-weight: 440; font-variant-numeric: tabular-nums; }
+#promptText {
+  display: block;
+  width: 100%;
+  resize: vertical;
+  min-height: 96px;
+  max-height: 42vh;
+  padding: 12px;
+  font-size: max(16px, 1.08em);
+  font-weight: 420;
+  line-height: 1.42;
+  border-radius: 14px;
+  border: 1px solid #686f96;
+  color: var(--ink);
+  background: #101323;
+  touch-action: pan-y pinch-zoom;
+}
+#promptEditor .editor-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 20px;
+}
+#promptEditor .editor-actions button { padding-inline: 14px; }
+#promptEditor #promptClear { margin-inline-end: auto; color: var(--soft); background: transparent; }
+@media (hover: hover) {
+  #teleprompterStack button:enabled:hover, #promptEditor button:enabled:hover { filter: brightness(1.15); }
+}
+@media (max-width: 639px) and (min-height: 461px), (max-width: 459px) {
+  #teleprompterStack {
+    grid-template-columns: 44px 1fr 44px 44px;
+    grid-template-areas: "text text text text" "previous counter next hide";
+    gap: 5px 9px;
+    text-align: center;
+  }
+  #teleprompterOverlay { grid-area: text; }
+  #promptPrevious { grid-area: previous; }
+  #promptNext { grid-area: next; }
+  #promptPosition { grid-area: counter; }
+  #promptHide { grid-area: hide; }
+}
+@media (max-width: 380px) {
+  #promptEditor .editor-actions button { padding-inline: 10px; }
+}
+@media (max-height: 640px) {
+  #teleprompterStack { padding: 5px; gap: 4px; }
+  #teleprompterStack #teleprompterOverlay { font-size: 17px; line-height: 1.24; max-height: 4.2em; }
+  #promptEditor .editor-actions { margin-top: 12px; }
+  #app.meters-open #teleprompterStack { display: none; }
+}
+@media (max-height: 460px) {
+  #promptEditor { font-size: 16px; padding: 12px 16px; }
+  #promptEditor h2 { font-size: 1.22em; }
+  #promptIntro { margin-block: 2px 6px; font-size: 15px; }
+  #promptText { height: 96px; }
+  #promptEditor label { margin-bottom: 4px; }
+  #teleprompterStack { margin-block: 0; }
+  #promptPosition { font-size: 14px; }
+  #teleprompterStack #teleprompterOverlay { max-height: 3.95em; }
+}
+@media (max-width: 459px) and (max-height: 460px) {
+  #teleprompterStack #teleprompterOverlay { max-height: 2.8em; }
+}
+@media (max-width: 340px) {
+  #promptEditor .editor-actions button { font-size: 16px; padding-inline: 8px; }
+}

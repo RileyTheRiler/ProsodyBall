@@ -49,6 +49,7 @@ import {
   retainedMetricSamples,
 } from './recording-lifecycle.js';
 import { DafEngine } from './daf-engine.js';
+import { Teleprompter } from './teleprompter.js';
 import { DelayPanel } from './delay-panel.js';
 
 function escapeHtml(text) {
@@ -3906,11 +3907,6 @@ export class VoxBallGame {
     this.trustVividness = 1;
     this._lowTrustSecs = 0; // sustained red-tier time; gates the calm text nudge
     this.pitchGridStrength = 'strong';
-    this.teleprompterMode = 'off';
-    this.teleprompterCustomText = '';
-    this.teleprompterRainbowText = document.getElementById('rainbowExcerpt')?.textContent || '';
-    this.teleprompterIndex = 0;
-    this.teleprompterSentenceIndex = 0; // current sentence for manual (Space/Tap) advance
     this.metricHighlightTimers = { bounce: 0, tempo: 0, vowel: 0, articulation: 0, syllable: 0 };
     this.metricExtremeLatch = { bounce: false, tempo: false, vowel: false, articulation: false, syllable: false };
 
@@ -5033,7 +5029,7 @@ export class VoxBallGame {
     const helpTabs = Array.from(helpTooltip?.querySelectorAll('.help-tab') || []);
     const helpPanels = Array.from(helpTooltip?.querySelectorAll('.help-panel') || []);
 
-    const teleprompterModeSelect = document.getElementById('teleprompterModeSelect');
+    this.teleprompter = new Teleprompter();
     const micDeviceSelect = document.getElementById('micDeviceSelect');
     const colorModeSelect = document.getElementById('colorModeSelect');
     const goalModeSelect = document.getElementById('goalModeSelect');
@@ -5048,11 +5044,9 @@ export class VoxBallGame {
     const cameraZoom = document.getElementById('cameraZoom');
     const cameraHeader = document.getElementById('cameraHeader');
 
-    const teleprompterCustomBtn = document.getElementById('teleprompterCustomBtn');
     const recordingsBtn = document.getElementById('recordingsBtn');
     const recordingsDrawer = document.getElementById('recordingsDrawer');
     const perfBtn = document.getElementById('perfBtn');
-    const teleprompterOverlay = document.getElementById('teleprompterOverlay');
     const diagPanel = document.getElementById('diagPanel');
 
     const errorBanner = document.getElementById('errorBanner');
@@ -5336,7 +5330,9 @@ export class VoxBallGame {
       const action = event.target.closest('button');
       if (action && action.id !== 'cbToggle') toggleTools(false, true);
     }, true);
-    sessionTools.addEventListener('change', () => toggleTools(false, true));
+    sessionTools.addEventListener('change', event => {
+      toggleTools(false, event.target.id !== 'teleprompterModeSelect');
+    });
     this._disposables.push(() => {
       document.removeEventListener('pointerdown', dismissTools);
       document.removeEventListener('focusin', dismissTools);
@@ -5499,7 +5495,7 @@ export class VoxBallGame {
       else if (this._recordingFinalizePromise) await this._recordingFinalizePromise;
       if (signal.aborted) return;
       this.stopPlayback();
-      this.teleprompterSentenceIndex = 0; // start each session at the first sentence
+      this.teleprompter.reset();
       clearError();
       if (diagPanel) diagPanel.textContent = 'Opening audio input…';
       this._lastCaptureSecond = -1;
@@ -5991,8 +5987,8 @@ export class VoxBallGame {
       if (e.repeat) return;
       if (e.code === 'Space') {
         e.preventDefault();
-        if (this.isRunning && this.teleprompterMode !== 'off') {
-          this._advanceTeleprompterManual();
+        if (this.isRunning && this.teleprompter.mode !== 'off') {
+          this.teleprompter.advance();
           return;
         }
         if (document.getElementById('summaryOverlay').classList.contains('show')) {
@@ -6027,7 +6023,6 @@ export class VoxBallGame {
 
     // Single-mode (Vox Ball) setup — runs once during init.
     document.querySelectorAll('.ball-only').forEach(el => el.classList.add('show'));
-    if (teleprompterOverlay) teleprompterOverlay.classList.toggle('show', this.teleprompterMode !== 'off');
 
     micDeviceSelect?.addEventListener('change', (e) => {
       this.micInputPreferences.deviceId = e.target.value || 'default';
@@ -6071,40 +6066,6 @@ export class VoxBallGame {
         this.analyzer.speechGateEnabled = this.speechGateEnabled;
         this.analyzer.speechGate.reset();
       }
-    });
-
-    // Tap-to-advance for the teleprompter (mobile tap + desktop click)
-    if (teleprompterOverlay) {
-      teleprompterOverlay.addEventListener('click', () => {
-        if (this.isRunning && this.teleprompterMode !== 'off') {
-          this._advanceTeleprompterManual();
-        }
-      });
-    }
-
-    teleprompterModeSelect?.addEventListener('change', (e) => {
-      this.teleprompterMode = e.target.value;
-      this.teleprompterIndex = 0;
-      this.teleprompterSentenceIndex = 0;
-      if (teleprompterOverlay) teleprompterOverlay.classList.toggle('show', this.teleprompterMode !== 'off');
-      teleprompterCustomBtn?.classList.toggle('active', this.teleprompterMode === 'custom');
-    });
-
-    teleprompterCustomBtn?.addEventListener('click', () => {
-      const existing = this.teleprompterCustomText || '';
-      const input = window.prompt('Paste or type your teleprompter text:', existing);
-      if (input === null) return;
-      this.teleprompterCustomText = input.trim();
-      if (!this.teleprompterCustomText) {
-        this.teleprompterMode = 'rainbow';
-      } else {
-        this.teleprompterMode = 'custom';
-      }
-      if (teleprompterModeSelect) teleprompterModeSelect.value = this.teleprompterMode;
-      this.teleprompterIndex = 0;
-      this.teleprompterSentenceIndex = 0;
-      if (teleprompterOverlay) teleprompterOverlay.classList.toggle('show', this.teleprompterMode !== 'off');
-      teleprompterCustomBtn.classList.toggle('active', this.teleprompterMode === 'custom');
     });
 
     // This selector controls the vowel plot. The spacing estimate is independent.
@@ -6522,9 +6483,8 @@ export class VoxBallGame {
       helpTooltip.scrollTop = 0;
     }));
     document.getElementById('showRainbow').addEventListener('click', () => {
-      teleprompterModeSelect.value = 'rainbow';
-      teleprompterModeSelect.dispatchEvent(new Event('change'));
       closeHelp();
+      this.teleprompter.setMode('rainbow', true);
     });
 
     // Recording controls
@@ -6783,7 +6743,6 @@ export class VoxBallGame {
     this.updateMeters();
     this._updateLiveGuidance(now);
     this._updateExpandedMetrics();
-    this.renderTeleprompter(dt);
     this.checkVibrationAlerts(dt);
     this.perfMonitor.render(`Particles: ${this.particles.length} · Trail: ${this.trailPoints.length}`);
 
@@ -7261,67 +7220,6 @@ export class VoxBallGame {
     const hasClip = this.recordings?.some(clip => clip.sessionId === this.session.startTimeId);
     document.getElementById('summaryAgainBtn').textContent = this.session.fromFile ? 'Start live practice' : 'Practice again';
     renderSummary(this.session, hasClip);
-  }
-
-  // Split a passage into sentences, keeping terminal punctuation with each
-  // sentence and capturing any trailing fragment that lacks final punctuation.
-  _splitSentences(text) {
-    if (!text) return [];
-    const parts = text.match(/[^.!?]+[.!?]+(?:["')\]]+)?|\S[^.!?]*$/g);
-    return (parts || [text]).map((s) => s.trim()).filter(Boolean);
-  }
-
-  _teleprompterSourceText() {
-    return this.teleprompterMode === 'custom' ? this.teleprompterCustomText : this.teleprompterRainbowText;
-  }
-
-  // Manual advance: speaker presses Space (desktop) or taps (mobile) to reveal
-  // the next sentence. Wraps back to the start at the end of the passage.
-  _advanceTeleprompterManual() {
-    const enabled = this.teleprompterMode !== 'off';
-    if (!enabled) return;
-    const sentences = this._splitSentences(this._teleprompterSourceText());
-    if (!sentences.length) return;
-    this.teleprompterSentenceIndex = (this.teleprompterSentenceIndex + 1) % sentences.length;
-  }
-
-  renderTeleprompter(dt) {
-    const overlay = document.getElementById('teleprompterOverlay');
-    if (!overlay) return;
-    const hint = document.getElementById('teleprompterHint');
-    const enabled = this.teleprompterMode !== 'off';
-    overlay.classList.toggle('show', enabled);
-    if (hint) hint.classList.toggle('show', enabled && this.isRunning);
-    if (!enabled) { this._tpLastIdx = -1; return; }
-
-    // This runs every frame — only re-split and rebuild the overlay DOM when the
-    // passage text or sentence index actually changed.
-    const sourceText = this._teleprompterSourceText();
-    if (this.teleprompterSentenceIndex === this._tpLastIdx && sourceText === this._tpLastText) return;
-
-    const sentences = this._splitSentences(sourceText);
-    if (!sentences.length) return;
-    if (this.teleprompterSentenceIndex >= sentences.length) {
-      this.teleprompterSentenceIndex = sentences.length - 1;
-    }
-    const idx = this.teleprompterSentenceIndex;
-    this._tpLastIdx = idx;
-    this._tpLastText = sourceText;
-
-    overlay.textContent = '';
-    const frag = document.createDocumentFragment();
-    const cur = document.createElement('span');
-    cur.className = 'active-sentence';
-    cur.textContent = sentences[idx];
-    frag.append(cur);
-    if (idx + 1 < sentences.length) {
-      frag.append(document.createTextNode(' '));
-      const nxt = document.createElement('span');
-      nxt.className = 'next-sentence';
-      nxt.textContent = sentences[idx + 1];
-      frag.append(nxt);
-    }
-    overlay.append(frag);
   }
 
   _updateLiveGuidance(now, force = false) {

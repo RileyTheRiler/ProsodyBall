@@ -140,97 +140,6 @@
       background: rgba(30, 30, 50, 0.9);
     }
 
-    /* Positioning container: stacks the teleprompter card and the advance-hint pill in a
-       column with a gap, so the hint always sits below the card's actual height — no overlap
-       however many lines the sentence wraps to. */
-    .teleprompter-stack {
-      /* Sits between .hud and .game-area in #app's flex column.
-         height:0 + overflow:visible means it takes no layout space but
-         translateY(72px) shifts its content visually into the game-area,
-         matching the old position:absolute top:72px behaviour. */
-      position: relative;
-      height: 0;
-      overflow: visible;
-      flex-shrink: 0;
-      width: 100%;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 8px;
-      z-index: var(--z-overlay);
-      pointer-events: none;
-      transform: translateY(72px);
-    }
-
-    .teleprompter-overlay {
-      position: relative;
-      width: min(860px, calc(100% - 40px));
-      padding: 12px 16px;
-      background: rgba(18, 22, 36, 0.76);
-      border: 1px solid rgba(255, 255, 255, 0.14);
-      border-radius: 12px;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
-      backdrop-filter: blur(8px);
-      -webkit-backdrop-filter: blur(8px);
-      text-align: center;
-      font-size: 0.95rem;
-      color: rgba(255, 255, 255, 0.8);
-      line-height: 1.45;
-      overflow-wrap: break-word;
-      word-break: break-word;
-      pointer-events: none;
-      opacity: 0;
-      transform: translateY(-4px);
-      transition: opacity 0.2s ease, transform 0.2s ease;
-    }
-
-    .teleprompter-overlay.show {
-      opacity: 1;
-      transform: translateY(0);
-      pointer-events: auto;
-      cursor: pointer;
-    }
-
-    .teleprompter-overlay .active-word {
-      color: #ffd93d;
-      text-shadow: 0 0 10px rgba(255, 217, 61, 0.45);
-      font-weight: 700;
-    }
-
-    .teleprompter-overlay .active-sentence {
-      color: #ffd93d;
-      text-shadow: 0 0 10px rgba(255, 217, 61, 0.45);
-      font-weight: 700;
-    }
-
-    .teleprompter-overlay .next-sentence {
-      color: rgba(255, 255, 255, 0.4);
-      font-weight: 400;
-    }
-
-    .teleprompter-hint {
-      position: relative;
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      padding: 4px 14px;
-      font-size: 0.65rem;
-      letter-spacing: 0.03em;
-      color: rgba(200, 210, 255, 0.55);
-      background: rgba(10, 10, 20, 0.65);
-      backdrop-filter: blur(8px);
-      -webkit-backdrop-filter: blur(8px);
-      border: 1px solid rgba(255, 255, 255, 0.06);
-      border-radius: 10px;
-      opacity: 0;
-      transition: opacity 0.3s ease;
-      pointer-events: none;
-    }
-
-    .teleprompter-hint.show {
-      opacity: 1;
-    }
-
     .meter .meter-label.active-ping,
     .map-term.active-ping {
       color: #ffd93d;
@@ -730,58 +639,6 @@
         display: none;
       }
 
-      /* Teleprompter: in-flow above game-area on mobile (not an overlay).
-         Only reserve the 22svh strip while a teleprompter is actually showing —
-         otherwise it sat there empty and ate ~22% of the viewport on every
-         mobile session, squeezing the game area and toolbar below it. */
-      .teleprompter-stack {
-        transform: none;
-        height: 0;
-        max-height: 0;
-        overflow: hidden;
-        width: 100%;
-        flex-direction: column;
-        align-items: stretch;
-      }
-
-      .teleprompter-stack:has(.teleprompter-overlay.show) {
-        height: 22svh;
-        max-height: 22svh;
-        overflow-y: auto;
-        -webkit-overflow-scrolling: touch;
-        display: flex;
-        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-      }
-
-      .teleprompter-overlay {
-        position: static;
-        top: auto;
-        bottom: auto;
-        left: auto;
-        right: auto;
-        width: 100%;
-        font-size: 0.88rem;
-        padding: 10px 14px;
-        max-height: none;
-        overflow: visible;
-        transform: none;
-        opacity: 0;
-        border-radius: 0;
-        border: none;
-        box-shadow: none;
-        transition: opacity 0.2s ease;
-      }
-
-      .teleprompter-overlay.show {
-        opacity: 1;
-        transform: none;
-        pointer-events: auto;
-      }
-
-      .teleprompter-hint {
-        display: none;
-      }
-
       /* --- GAME AREA: guaranteed visible space for the ball --- */
       .game-area {
         min-height: 150px;
@@ -830,16 +687,6 @@
         height: 100svh;
         min-height: -webkit-fill-available;
       }
-
-      /* Teleprompter: very compact in landscape to preserve canvas height */
-      .teleprompter-stack {
-        max-height: 18vh;
-      }
-
-      .teleprompter-overlay {
-        font-size: 0.82rem;
-      }
-
 
     }
 
@@ -1327,6 +1174,7 @@
   <link rel="stylesheet" href="settings.css">
   <link rel="stylesheet" href="calibration.css">
   <link rel="stylesheet" href="utilities.css">
+  <link rel="stylesheet" href="teleprompter.css">
   <link rel="stylesheet" href="session-summary.css">
   <link rel="stylesheet" href="clips.css">
   <link rel="stylesheet" href="guided-practice.css">
@@ -1395,7 +1243,7 @@
             <option value="rainbow">Rainbow Passage</option>
             <option value="custom">Custom text</option>
           </select>
-          <button class="btn" id="teleprompterCustomBtn" aria-label="Edit text for the teleprompter">Edit text</button>
+          <button class="btn" id="teleprompterCustomBtn" aria-haspopup="dialog" aria-controls="promptEditor" aria-label="Edit text for the teleprompter">Edit text</button>
         </div>
         <div class="tool-grid">
           <button type="button" class="btn btn-help btn-upload" id="audioUploadBtn" title="Play an audio file with the ball" aria-label="Play a file with the ball">
@@ -1701,10 +1549,29 @@
       <button type="button" hidden id="resumeInput">Resume</button>
       <span id="liveAlert" class="sr-only" role="status" aria-atomic="true"></span>
     </div>
-    <div class="teleprompter-stack" id="teleprompterStack" role="region" aria-label="Teleprompter">
-      <div class="teleprompter-overlay" id="teleprompterOverlay"></div>
-      <div class="teleprompter-hint" id="teleprompterHint"><span class="kbd-hint">Space</span> / <span class="kbd-hint">Tap</span> advance sentence</div>
-    </div>
+    <section class="teleprompter-stack" id="teleprompterStack" aria-label="Teleprompter" hidden>
+      <button type="button" id="promptPrevious" aria-label="Previous line">
+        <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+      </button>
+      <button type="button" id="teleprompterOverlay" dir="auto" aria-live="polite" aria-atomic="true" aria-describedby="promptPosition promptHint"></button>
+      <span id="promptHint" class="sr-only">Tap or press Space to advance. Use left and right arrows to move between lines.</span>
+      <span id="promptPosition"></span>
+      <button type="button" id="promptNext" aria-label="Next line">
+        <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
+      </button>
+      <button type="button" id="promptHide" aria-label="Hide teleprompter">×</button>
+    </section>
+    <dialog id="promptEditor" aria-labelledby="promptTitle">
+      <h2 id="promptTitle">Your reading text</h2>
+      <p id="promptIntro">Type or paste a passage. Each new line starts a fresh prompt. Text stays in this tab until you reload.</p>
+      <label for="promptText">Passage <span id="promptCount"></span></label>
+      <textarea id="promptText" rows="6" maxlength="8000" aria-describedby="promptIntro" dir="auto" spellcheck="false" autocomplete="off" autofocus></textarea>
+      <div class="editor-actions">
+        <button type="button" id="promptClear">Clear</button>
+        <button type="button" id="promptCancel">Cancel</button>
+        <button type="button" id="promptSave">Use text</button>
+      </div>
+    </dialog>
     <main class="game-area">
       <canvas id="gameCanvas" role="img" aria-label="Voice animation. Read current values in the live meters below."></canvas>
       <div class="zoom-controls ball-only" id="zoomControls">

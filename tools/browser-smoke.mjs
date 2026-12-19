@@ -413,6 +413,45 @@ async function checkInputCancellation(browser) {
 }
 
 // Exercise the real session buttons and audio graph without requiring mic access.
+async function checkTeleprompter(p) {
+  await p.click('#helpBtn');
+  await p.click('.help-tab[data-tab="rainbow"]');
+  await p.click('#showRainbow');
+  const line = () => p.$eval('#teleprompterOverlay', b => b.textContent);
+  const first = await line();
+  if (!first.startsWith('When the sunlight')) throw new Error('missing Rainbow Passage');
+  await p.keyboard.press('Space');
+  const second = await line();
+  if (second === first) throw new Error('Space did not advance the text');
+  await p.click('#promptPrevious');
+  if (await line() !== first) throw new Error('previous line did not restore the text');
+  await p.click('#toolsBtn');
+  await p.select('#teleprompterModeSelect', 'custom');
+  await p.waitForSelector('#promptEditor[open]');
+  await p.keyboard.type('Retry');
+  await p.keyboard.press('Escape');
+  await p.waitForFunction(() => document.activeElement.id === 'toolsBtn');
+  if (!await p.evaluate(() => !window.voxGame.isRecording &&
+      document.getElementById('teleprompterModeSelect').value === 'rainbow') || await line() !== first)
+    throw new Error('cancel changed the passage or started a recording');
+
+  await p.click('#toolsBtn');
+  await p.click('#teleprompterCustomBtn');
+  await p.keyboard.type('Read this line.\nOne more line');
+  await p.click('#promptSave');
+  await p.waitForFunction(() => document.activeElement.id === 'teleprompterOverlay');
+  await p.keyboard.press('ArrowLeft');
+  if (await line() !== 'One more line') throw new Error('custom text did not wrap to the last line');
+  await p.click('#teleprompterOverlay');
+  if (await line() !== 'Read this line.') throw new Error('tap did not advance to the first line');
+  await p.click('#toolsBtn');
+  await p.click('#teleprompterCustomBtn');
+  await p.click('#promptClear');
+  await p.click('#promptSave');
+  await p.waitForFunction(() => document.getElementById('teleprompterStack').hidden &&
+    document.activeElement.id === 'toolsBtn' && window.voxGame.teleprompter.custom === '');
+}
+
 async function checkMonitoring(p) {
   // The connected test mic is silent. Substitute only the output selector
   // so cancellation and changes of route exercise the real audio graph.
@@ -521,6 +560,7 @@ async function checkSessionTransitions(browser) {
     await click('calCloseBtn');
     await p.waitForFunction(() => document.activeElement.id === 'settingsBtn' &&
       !window.voxGame.calibrationWizard.isWizardLoopActive);
+    await checkTeleprompter(p);
     await checkMonitoring(p);
     // Exercise both a camera in use and permission arriving after leaving.
     // Never request real camera access, even in a headed smoke test.
