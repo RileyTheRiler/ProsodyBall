@@ -2329,7 +2329,7 @@ export function frameValidity(formants, {
   for (const i of present) {
     const bw = bandwidths[i];
     if (bw == null || !(bw > 0)) continue;
-    if (bw > Math.min(i >= 2 ? 500 : Infinity, Math.max(maxBwFloorHz, maxBwFraction * f[i] + maxBwOffsetHz))) perFormant[i].push('bandwidth');
+    if (bw > Math.max(maxBwFloorHz, maxBwFraction * f[i] + maxBwOffsetHz)) perFormant[i].push('bandwidth');
   }
 
   // CONTINUITY and SWAP both need a previous valid observation; on the first frame of a run

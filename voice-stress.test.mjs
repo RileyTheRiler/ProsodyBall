@@ -17,9 +17,11 @@ test('real FFT reconstructs the even log spectrum cepstrum', () => {
   realCepstrum(magnitude).forEach((x,i) => assert.ok(Math.abs(x - expected[i]) < 1e-11));
 });
 
-test('broad upper poles cannot count as new measurements', () => {
+test('broad upper poles are screened proportionally to frequency', () => {
   const v = frameValidity([550, 1500, 2550, 3600], {bandwidths: [70,110,520,540]});
-  assert.deepEqual(v.accepted.slice(2), [0,0]);
+  assert.deepEqual(v.accepted.slice(2), [2550,3600]);
+  const bad = frameValidity([550, 1500, 2550, 3600], {bandwidths: [70,110,900,1200]});
+  assert.deepEqual(bad.accepted.slice(2), [0,0]);
 });
 
 test('airy held vowel, jitter, and mains hum retain pitch and spacing', async () => {
