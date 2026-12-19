@@ -65,3 +65,10 @@ test('reset removes all app-owned storage but preserves other applications', () 
   assert.equal(storage.getItem('unrelated'), 'z');
   assert.equal(storage.length, 1);
 });
+
+test('an open-ended practice preference survives export and import', () => {
+  const source = new MemoryStorage({ 'vox:goalMode': 'explore' });
+  const target = new MemoryStorage();
+  importPortableSettings(target, exportPortableSettings(source));
+  assert.equal(target.getItem('vox:goalMode'), 'explore');
+});

@@ -504,7 +504,7 @@ async function checkSessionTransitions(browser) {
       return !a.waitingForRoomCheck && a.isCalibrated && a.captureStats.frames > 0;
     }, { timeout: 5000 });
 
-    // Stop Ball must flush and score a real MediaRecorder take even without Done.
+    // Stop Ball must flush and label a real MediaRecorder take even without Done.
     await click('practiceBtn');
     await p.evaluate(() => {
       if (window.voxGame.practice.stage === 'goal') {
@@ -534,9 +534,10 @@ async function checkSessionTransitions(browser) {
       const game = window.voxGame;
       const clip = game.recordings[0];
       return game.recordings.length === 1 && clip.blob.size > 0 && clip.label?.includes(clip.phrase)
-        && Number.isFinite(clip.phraseScore?.score) && !game.practice.active && !game.isRecording;
+        && Math.abs(clip.metrics?.pitchAvgHz - 180) < 4 && clip.phraseScore == null
+        && clip.goalMode === 'masculinization' && !game.practice.active && !game.isRecording;
     });
-    if (!saved) throw new Error('Stop Ball failed to save and score the Practice recording');
+    if (!saved) throw new Error('Stop Ball failed to save a labeled Practice recording with measured pitch');
     await p.reload({ waitUntil: 'domcontentloaded' });
     const restored = await p.evaluate(() => window.voxGame.goalMode === 'masculinization' &&
       document.getElementById('goalModeSelect').value === 'masculinization' && !window.voxGame.recordings.length);
@@ -662,7 +663,14 @@ async function checkOfflinePractice(browser) {
       await p.waitForFunction(() => window.voxGame._recordingAttempt?.metricSamples
         .filter(sample => sample.voiced).length >= 20, { timeout: 5000 });
       await click('practiceRecordBtn');
-      await p.waitForFunction(() => window.voxGame.practice.stage === 'results', { timeout: 8000 });
+      await p.waitForFunction(() => window.voxGame.practice.stage === 'results' &&
+        window.voxGame.practiceView.result?.pitch, { timeout: 8000 });
+      if (!await p.evaluate(() => {
+        const g = window.voxGame;
+        return g.analyzer.feedbackPaused && Math.abs(g.practiceView.result.pitch.medianHz - 180) < 4 &&
+          !g.practiceView.result.resonance && document.getElementById('practiceSpacing').textContent === '—' &&
+          !document.getElementById('practiceFacts').hidden && document.activeElement.id === 'practicePhrase';
+      })) throw new Error('Guided practice should measure the decoded pitch and withhold unsupported spacing');
     };
     await take();
     await click('practiceReviewBtn');
@@ -675,9 +683,14 @@ async function checkOfflinePractice(browser) {
         Math.abs(game.review.result.pitch.medianHz - 180) < 4 && !game.review.result.resonance;
     });
     if (!pause) throw new Error('Review changed live measurement or treated a sine wave as a vowel');
+    if (!await p.evaluate(() => window.voxGame.review.result === window.voxGame.practiceView.result))
+      throw new Error('Practice Review did not use the analyzed take');
     await click('reviewClose');
-    await p.waitForFunction(() => !window.voxGame.analyzer.feedbackPaused && window.voxGame.analyzer.lastPitch > 0);
+    if (!await p.evaluate(() => !window.voxGame.review.active && window.voxGame.analyzer.feedbackPaused))
+      throw new Error('Live feedback resumed on the Practice results screen');
     await click('practiceRetryBtn');
+    await p.waitForFunction(() => !window.voxGame.analyzer.feedbackPaused && window.voxGame.analyzer.lastPitch > 0 &&
+      !window.voxGame.practiceView.result, { timeout: 5000 });
     await take();
     const reviewed = await p.evaluate(() => {
       const game = window.voxGame;
@@ -690,6 +703,31 @@ async function checkOfflinePractice(browser) {
         document.getElementById('practiceResults').hidden;
     });
     if (!reviewed) throw new Error('Offline retry playback or clip cleanup failed');
+    await p.click('#practiceChooseBtn');
+    await p.select('#practiceOptions', '1');
+    if (!await p.evaluate(() => window.voxGame.practice.index === 1 && !window.voxGame.analyzer.feedbackPaused))
+      throw new Error('Steady vowel shortcut lost live feedback');
+    await p.click('#practiceChooseBtn');
+    const phrase = 'Ahoj <em>dobrý den</em> مرحبا';
+    await p.focus('#practiceCustom');
+    await p.keyboard.sendCharacter(phrase);
+    await p.click('#practiceUseBtn');
+    if (!await p.evaluate(text => {
+      const prompt = document.getElementById('practicePhrase');
+      return prompt.textContent === text && !prompt.childElementCount && !window.voxGame.analyzer.feedbackPaused;
+    }, phrase)) throw new Error('Custom phrase was lost or treated as markup');
+    await p.keyboard.press('r');
+    await p.waitForFunction(() => window.voxGame._recordingAttempt?.metricSamples.length >= 20, { timeout: 5000 });
+    await p.keyboard.press('r');
+    await p.waitForFunction(() => !!window.voxGame.practiceView.result?.pitch, { timeout: 8000 });
+    if (!await p.evaluate(text => {
+      const g = window.voxGame;
+      return g.practiceView.clip.phrase === text && !Object.values(localStorage).some(value => value.includes(text));
+    }, phrase)) throw new Error('Custom phrase recording mislabeled or persisted');
+    await p.keyboard.press('Escape');
+    if (!await p.evaluate(() => !window.voxGame.practice.active && !window.voxGame.practiceView.result &&
+      !document.getElementById('practiceCustom').value && document.activeElement.id === 'practiceBtn'))
+      throw new Error('Escape did not leave Practice cleanly');
     await p.waitForFunction(() => window.voxGame.session.duration > 3);
     await click('startBtn');
     await p.waitForSelector('#summaryOverlay.show');

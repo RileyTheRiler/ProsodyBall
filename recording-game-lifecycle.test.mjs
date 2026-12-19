@@ -188,17 +188,20 @@ async function startVoicedTake(game) {
   }
 }
 
-test('session stop scores the original Practice phrase and goal', async () => {
+test('session stop preserves the original Practice phrase and goal without inferring a score', async () => {
   const game = makeGame();
   await startVoicedTake(game);
   game.goalMode = 'masculinization';
   await game.stopRecording();
   const clip = game.recordings[0];
-  assert.ok(clip.phrase && clip.phraseScore && clip.label.includes(clip.phrase));
+  assert.ok(clip.phrase && clip.label.includes(clip.phrase));
+  assert.equal(clip.metrics.pitchAvgHz, 180);
+  assert.equal(clip.metrics.resonanceAvg, 0.5);
+  assert.equal('phraseScore' in clip, false);
   assert.equal(clip.goalMode, 'feminization');
 });
 
-test('empty retry cannot substitute the previous score', async () => {
+test('empty retry cannot substitute the previous take', async () => {
   const game = makeGame();
   await startVoicedTake(game);
   await game._practiceRecordToggle();

@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'prosodyball-shell-';
-const CACHE_NAME = `${CACHE_PREFIX}v22`;
+const CACHE_NAME = `${CACHE_PREFIX}v23`;
 const APP_SHELL = [
   './',
   './index.html',
@@ -27,6 +27,8 @@ const APP_SHELL = [
   './dsp-constants.generated.js',
   './speech-gate.js',
   './phrase-coach.js',
+  './guided-practice.js',
+  './guided-practice.css',
   './speech-feedback.js',
   './performance-monitor.js',
   './calibration-wizard.js',

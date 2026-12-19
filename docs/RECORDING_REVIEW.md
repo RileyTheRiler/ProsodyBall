@@ -8,6 +8,28 @@ Listen back first. Move through the graph with a pointer or the arrow keys. A ga
 means there was too little evidence for a reading at that moment. The app leaves
 gaps in place when you play or scrub through the audio.
 
+## Guided practice
+
+Open **Practice** during a live session. Start with **Explore freely** or
+choose a brighter or darker sound to try. The choice changes a listening
+prompt. There is no correct pitch or spacing for a gender. **Exercises**
+includes a steady vowel and space to type your own phrase in any language.
+The text stays in the tab with that take.
+
+Press **Record** or R, read the phrase, then press **Done** or R. The results
+screen uses the recorded audio. **Play take** follows the pitch graph.
+**Review & compare** opens the same analysis with more detail. The microphone
+stays open while the app pauses live measurement. **Repeat** or **Next
+exercise** resumes it. **Hear feedback** is available if the browser reports
+an English voice that runs locally.
+
+The ending describes the last 0.4 seconds of pitch relative to the preceding
+0.8 seconds. A median change over one semitone counts as rising or falling.
+This description needs at least 0.12 seconds of pitch in each window and
+stops at a gap over 0.24 seconds. These are listening cues. The app cannot
+verify which words were spoken, their boundaries or how clearly a consonant
+was produced.
+
 ## What the numbers mean
 
 - Pitch is the median fundamental frequency (F0) of accepted frames, in Hz. The

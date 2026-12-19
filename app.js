@@ -6,7 +6,7 @@ import { attachCapture, clippedWindow, captureSuffix } from './audio-capture.js'
 import { RecordingReview } from './recording-review.js';
 import { isGuestSession, safeStorage } from './safe-storage.js';
 import { setupGuestSession } from './guest-session.js';
-import { computeProsodyScore, computeRawProsody, getMicDiagnostics, ensureAudioContextRunning, clamp01, computeFrameReliability, normalizeAgainstPercentiles, normalizeAgainstRange, computeWeightTarget, computeAttackHardness, genderScoreToHue, computeSpectralCentroid, fitFormantDispersion, formantEstimateConfidence, computeCepstrum, computeCPP, computeGenderScoreMulti, computeModalF0Femininity, computeSibilantFemininity, dispersionToFemininity, cppToFemininity, aPosterioriSnrDb, snrToConfidence, snrTier, adaptiveOverSubtraction, NOISE_PROFILE_UPDATE_RATE, steadyStateWeight, selectResonanceMethod, FEMINIZATION_CUE_WEIGHTS, MASCULINIZATION_CUE_WEIGHTS, pitchHzToLogPosition, semitoneSpread, noiseCalibrationKeepMask, roomCheckLooksLikeSpeech, summarizeVoiceCloud, voiceMapZoneFromRules, fitPersonalRange, rangeFromExtremeSamples, summarizeClipMetrics, summarizePhraseTake, fitFormantScale, formantPatternResiduals, resonanceAbsoluteV2, poolFormantScale, resonanceScoreV1, classifyVowel, f2PositionFromResidual, normalizeResidualScale, VOWEL_TEMPLATE_FORMANTS, VOWEL_TEMPLATES, adaptVowelTemplates, ResonanceAggregator, frameValidity, formantMeasurementNoise, crossEstimatorAgreement, resonanceConfidence, RESONANCE_CONFIDENCE_FLOOR, spectralBrightness, windowHomogeneity, rhoticFromRho, residualScaleFactor, selectLpcCeiling, LPC_DEFAULT_CEILING_HZ, LPC_CEILING_CANDIDATES_HZ, LPC_CEILING_MIN_FRAMES, FORMANT_NOISE_F0_REF_HZ, formantMaskedByNoise, FORMANT_MASK_MIN_SNR_DB } from './dsp-utils.js';
+import { computeProsodyScore, computeRawProsody, getMicDiagnostics, ensureAudioContextRunning, clamp01, computeFrameReliability, normalizeAgainstPercentiles, normalizeAgainstRange, computeWeightTarget, computeAttackHardness, genderScoreToHue, computeSpectralCentroid, fitFormantDispersion, formantEstimateConfidence, computeCepstrum, computeCPP, computeGenderScoreMulti, computeModalF0Femininity, computeSibilantFemininity, dispersionToFemininity, cppToFemininity, aPosterioriSnrDb, snrToConfidence, snrTier, adaptiveOverSubtraction, NOISE_PROFILE_UPDATE_RATE, steadyStateWeight, selectResonanceMethod, FEMINIZATION_CUE_WEIGHTS, MASCULINIZATION_CUE_WEIGHTS, pitchHzToLogPosition, semitoneSpread, noiseCalibrationKeepMask, roomCheckLooksLikeSpeech, summarizeVoiceCloud, voiceMapZoneFromRules, fitPersonalRange, rangeFromExtremeSamples, summarizeClipMetrics, fitFormantScale, formantPatternResiduals, resonanceAbsoluteV2, poolFormantScale, resonanceScoreV1, classifyVowel, f2PositionFromResidual, normalizeResidualScale, VOWEL_TEMPLATE_FORMANTS, VOWEL_TEMPLATES, adaptVowelTemplates, ResonanceAggregator, frameValidity, formantMeasurementNoise, crossEstimatorAgreement, resonanceConfidence, RESONANCE_CONFIDENCE_FLOOR, spectralBrightness, windowHomogeneity, rhoticFromRho, residualScaleFactor, selectLpcCeiling, LPC_DEFAULT_CEILING_HZ, LPC_CEILING_CANDIDATES_HZ, LPC_CEILING_MIN_FRAMES, FORMANT_NOISE_F0_REF_HZ, formantMaskedByNoise, FORMANT_MASK_MIN_SNR_DB } from './dsp-utils.js';
 import {
   RESONANCE_METRIC_VERSION, RESONANCE_SCALE_ABSOLUTE, RESONANCE_SCALE_CONTROL,
   RESONANCE_POPULATION_SPAN, RESONANCE_PROFILE_KEY,
@@ -17,8 +17,9 @@ import {
 } from './resonance-metric.js';
 import { SNR_VOICE_BAND_LO_HZ, SNR_VOICE_BAND_HI_HZ } from './dsp-constants.generated.js';
 import { SpeechGate } from './speech-gate.js';
-import { PRACTICE_PHRASES, scorePhraseTake, buildContourSeries, practiceTipForGoal } from './phrase-coach.js';
-import { buildPhraseSpeechSummary } from './speech-feedback.js';
+import { PRACTICE_PHRASES, practiceGoal, practicePrompt } from './phrase-coach.js';
+import { GuidedPracticeView } from './guided-practice.js';
+import { localFeedbackVoice } from './speech-feedback.js';
 import { PerformanceMonitor } from './performance-monitor.js';
 import { CalibrationWizard } from './calibration-wizard.js';
 import { AnalysisClock } from './analysis-clock.js';
@@ -61,10 +62,6 @@ function escapeHtml(text) {
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#039;");
 }
-
-// Guided phrase practice curriculum + scoring now live in phrase-coach.js:
-// each phrase declares what it trains (focus), the expected phrase-final
-// contour, a coaching tip, and its leniently-graded function words.
 
 // ============================================================
 // DSP TUNING CONSTANTS
@@ -3840,10 +3837,7 @@ export class VoxBallGame {
       dispersion: cueOn('vox:genderCue:dispersion', true),
       cpp: cueOn('vox:genderCue:cpp', true),
     };
-    // Goal direction: 'feminization' | 'masculinization'. Determines cue weights and
-    // incongruence-guard direction. Defaults to feminization.
-    const storedGoal = safeStorage.getItem('vox:goalMode');
-    this.goalMode = storedGoal === 'masculinization' ? 'masculinization' : 'feminization';
+    this.goalMode = practiceGoal(safeStorage.getItem('vox:goalMode'));
     this.gameMode = 'ball';
 
     // Recording
@@ -3866,7 +3860,6 @@ export class VoxBallGame {
     this.recordingStartTime = 0;
     this.currentPlayback = null;
     this.currentSpeech = null; // in-flight SpeechSynthesisUtterance for the practice results "Hear feedback" button
-    this._recTickSec = 1 / RECORDING_LIMITS.metricSamplesPerSecond;
 
     // Guided phrase practice flow state; stage: 'prompt' (read & record) | 'results' (review take)
     this.practice = { active: false, index: 0, stage: 'prompt', takeId: null };
@@ -4269,7 +4262,7 @@ export class VoxBallGame {
     });
     // Done, Stop, Home, shortcuts and capture limits all finalize this same take.
     attempt.phraseDef = this.practice?.active && this.practice.stage === 'prompt'
-      ? PRACTICE_PHRASES[this.practice.index] : null;
+      ? practicePrompt(this.practice) : null;
     attempt.goalMode = this.goalMode;
     // A later calibration must not silently reinterpret a saved take.
     attempt.reviewSettings = {
@@ -4287,10 +4280,6 @@ export class VoxBallGame {
 
       // Poll interval = window duration in ms (e.g. 512/44100*1000 ≈ 11.6ms)
       const intervalMs = Math.round(1000 * fftSize / this._recSampleRate);
-      // Metrics are intentionally sampled at 25 Hz. Phrase timing remains frame-indexed,
-      // while a ten-minute take retains at most 15,001 small snapshots.
-      this._recTickSec = 1 / RECORDING_LIMITS.metricSamplesPerSecond;
-
       this._recUseMediaRecorder = !!(a.stream && typeof MediaRecorder !== 'undefined');
       this.recordingStartTime = startedAtMs;
       this.isRecording = true;
@@ -4304,10 +4293,6 @@ export class VoxBallGame {
       };
       const collect = (data, nowMs) => {
         if (!this.isRecording || !attempt.accepts(token)) return;
-        let sum = 0;
-        for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
-        const localRms = Math.sqrt(sum / data.length);
-
         if (!this._recUseMediaRecorder) {
           // Preserve the raw waveform like MediaRecorder. Speech gating belongs to metrics.
           if (attempt.addPcmFrame(token, data)) this._requestRecordingLimitStop('memory', token);
@@ -4316,17 +4301,12 @@ export class VoxBallGame {
         // Snapshot live analysis so the clip can carry review metrics. The attempt owns
         // and rate-limits this array; the recorder timer itself may run faster for PCM.
         attempt.addMetric(token, nowMs, {
-          hz: a.lastPitch,
+          hz: measuredPitch(a),
           conf: a.pitchConfidence,
-          voiced: a.lastPitch > 0 && a.pitchConfidence > 0.35 && a.isSpeechFrame !== false && !a.inputClipped,
-          // Clip review is a presentation surface: it reads CONTROL, the same number the ball
-          // showed while the clip was being recorded. A suppressed frame has no reading and is
-          // excluded from the clip average by `voiced`, so it is never averaged in as 0.
-          res: a.resonanceHeld ? null : a.resonanceControl,
+          voiced: measuredPitch(a) != null,
+          res: measuredResonance(a),
           resMetricVersion: RESONANCE_METRIC_VERSION,
           prosody: this.prosodyScore,
-          energy: localRms,       // raw window RMS (pre-gate) → phrase segmentation contour
-          syl: a.syllableImpulse, // decaying onset impulse → word-split boundary hints
         });
         if (attempt.durationLimitReached(nowMs)) this._requestRecordingLimitStop('duration', token);
       };
@@ -4399,7 +4379,8 @@ export class VoxBallGame {
     this._recordingLimitStopRequested = true;
     queueMicrotask(async () => {
       if (!this._recordingAttempt?.accepts(token)) return;
-      const saved = await this.stopRecording();
+      const practice = this.practice?.active && this._recordingAttempt.phraseDef;
+      const saved = practice ? await this._practiceRecordToggle() : await this.stopRecording();
       if (!saved) {
         this._notifyRecording('Recording stopped. No clip was saved.');
         return;
@@ -4484,23 +4465,9 @@ export class VoxBallGame {
           const metricSamples = resources.metricSamples;
           // Summarize the metric snapshots into per-clip review stats (null = no usable voice)
           const metrics = summarizeClipMetrics(metricSamples);
-          // Practice takes carry the known phrase → segment + align + per-word analysis,
-          // then the coaching layer (phrase-coach.js) turns it into scores + a sparkline.
           const { phraseDef, goalMode } = attempt;
           const phrase = phraseDef?.text ?? null;
           const label = phrase ? `Practice: “${phrase}”` : null;
-          const phraseAnalysis = phrase
-            ? summarizePhraseTake(metricSamples, phrase, {
-                tickSec: this._recTickSec,
-                noiseFloor: this.analyzer.isCalibrated ? this.analyzer.noiseFloor : 0,
-              })
-            : null;
-          const phraseScore = phraseDef && phraseAnalysis
-            ? scorePhraseTake(phraseAnalysis, phraseDef, { goalMode })
-            : null;
-          const contourSeries = phraseAnalysis && phraseAnalysis.overall
-            ? buildContourSeries(metricSamples, { tickSec: this._recTickSec })
-            : null;
           resources.metricSamples = [];
 
           const duration = !this._recUseMediaRecorder
@@ -4523,9 +4490,6 @@ export class VoxBallGame {
             metrics,
             label,
             phrase,
-            phraseAnalysis,
-            phraseScore,
-            contourSeries,
             goalMode,
             reviewSettings: attempt.reviewSettings,
           };
@@ -4792,7 +4756,8 @@ export class VoxBallGame {
   // calibration, and pause delayed feedback for the whole review.
   _syncReviewAudio() {
     const a = this.analyzer;
-    const pause = !!(this.review?.active || this.currentPlayback || this.currentSpeech);
+    const pause = !!(this.review?.active || this.currentPlayback || this.currentSpeech ||
+      (this.practice?.active && this.practice.stage !== 'prompt'));
     if (!this.isRunning || !a || pause === !!a.feedbackPaused) return;
     a.feedbackPaused = pause;
     document.getElementById('app')?.classList.toggle('listening-back', pause);
@@ -4827,6 +4792,7 @@ export class VoxBallGame {
 
   _reviewClip(clip) {
     if (clip) this.review?.open({
+      prepared: this.practiceView?.clip === clip ? this.practiceView.result : null,
       ...clip, name: 'Take ' + (this.recordings.indexOf(clip) + 1) + ' · ' + clip.timestamp,
     });
   }
@@ -4864,6 +4830,7 @@ export class VoxBallGame {
       const currentIndex = this.recordings.findIndex((item) => item.id === playback.recordingId);
       const el = document.getElementById(`rec-progress-${currentIndex}`);
       if (el) el.style.width = progress + '%';
+      if (this.practiceView?.clip === rec) this.practiceView.playback(audio.currentTime);
     });
 
     on('ended', () => {
@@ -4908,6 +4875,7 @@ export class VoxBallGame {
     const oldProgress = document.getElementById(`rec-progress-${playback.indexAtStart}`);
     if (oldProgress) oldProgress.style.width = '0%';
     if (this.currentPlayback === playback) this.currentPlayback = null;
+    if (this.practiceView?.clip?.id === playback.recordingId) this.practiceView.playback(null);
     this._syncReviewAudio();
     this._updateVoiceRecBtn();
   }
@@ -4915,20 +4883,23 @@ export class VoxBallGame {
   // Speak a short summary of the practice results via the browser's built-in TTS.
   // Returns false (and does nothing) when speechSynthesis isn't available.
   speakPhraseSummary(text) {
-    if (!('speechSynthesis' in window) || this.isRecording || this.review?.active || !text) return false;
+    const voice = localFeedbackVoice(window.speechSynthesis);
+    if (!voice || !window.SpeechSynthesisUtterance || this.isRecording || this.review?.active || !text) return false;
     this.stopPlayback(); // mutual exclusion with recorded-clip playback (also cancels prior speech)
     const utter = new SpeechSynthesisUtterance(text);
+    utter.voice = voice;
+    utter.lang = voice.lang;
     utter.onend = utter.onerror = () => {
       if (this.currentSpeech !== utter) return;
       this.currentSpeech = null;
       this._syncReviewAudio();
-      this._updatePracticeSpeakBtn();
+      this.practiceView?.updateSpeech();
     };
     this.currentSpeech = utter;
     this._syncReviewAudio();
     try { window.speechSynthesis.speak(utter); }
     catch { utter.onerror(); return false; }
-    this._updatePracticeSpeakBtn();
+    this.practiceView?.updateSpeech();
     return true;
   }
 
@@ -4937,15 +4908,8 @@ export class VoxBallGame {
       this.currentSpeech = null;
       window.speechSynthesis.cancel();
       this._syncReviewAudio();
-      this._updatePracticeSpeakBtn();
+      this.practiceView?.updateSpeech();
     }
-  }
-
-  // Keep the "Hear feedback" button label in sync with in-flight speech.
-  _updatePracticeSpeakBtn() {
-    const btn = document.getElementById('practiceSpeakBtn');
-    if (!btn) return;
-    btn.textContent = this.currentSpeech ? '⏹ Stop speaking' : '🔊 Hear feedback';
   }
 
   updateRecItemState(index, isPlaying) {
@@ -4990,42 +4954,37 @@ export class VoxBallGame {
     }
   }
 
-  // ============================================
-  // GUIDED PHRASE PRACTICE
-  // Two-stage flow per phrase: 'prompt' (read & record the phrase) → 'results'
-  // (word-by-word + overall breakdown of the take, with Retry / Next). Takes are
-  // saved as labeled clips; finishing opens the Clips drawer so the per-clip
-  // metrics are reviewable side by side.
-  // ============================================
+  // Guided practice owns the prompt only until Done. The result always
+  // comes from the recorded bytes, including when live tracking was quiet.
   startPractice() {
-    this.practice.active = true;
-    this.practice.index = 0;
-    // Resonance tips and scores point one way or the other, so the first time someone opens
-    // Practice they choose the direction, instead of silently getting the default.
-    this.practice.stage = VoxBallGame.hasChosenGoal() ? 'prompt' : 'goal';
-    this.practice.notice = null;
-    this.practice.takeId = null;
+    if (this.isRecording || this._recordingFinalizePromise) {
+      this._notifyRecording('Finish this recording before opening guided practice.', 'info');
+      return;
+    }
+    if (this.analyzer.audioElement) {
+      this._notifyRecording('Start with a microphone to record a guided exercise.', 'info');
+      return;
+    }
+    this.stopPlayback();
+    if (this.metersExpanded) document.getElementById('metersExpandToggle').click();
+    this.practice = {
+      active: true, index: 0, stage: VoxBallGame.hasChosenGoal() ? 'prompt' : 'goal',
+      notice: null, takeId: null, custom: '', saving: false,
+    };
     this._renderPractice();
-    document.getElementById('practicePanel')?.classList.add('show');
-    document.getElementById('practiceBtn')?.setAttribute('aria-expanded', 'true');
   }
 
   async endPractice(openDrawer) {
-    this.practice.active = false;
-    this.practice.index = 0;
-    this.practice.stage = 'prompt';
-    this.practice.notice = null;
-    this.practice.takeId = null;
-    document.getElementById('practicePanel')?.classList.remove('show');
-    document.getElementById('practiceBtn')?.setAttribute('aria-expanded', 'false');
-    this.stopSpeech();
+    Object.assign(this.practice, { active: false, index: 0, stage: 'prompt', notice: null, takeId: null, custom: '' });
+    this.practiceView?.close();
+    this.stopPlayback();
+    this._syncReviewAudio();
     if (this.isRecording && this._recordingAttempt?.phraseDef) await this.stopRecording();
-    if (openDrawer && this.recordings.length > 0) {
-      // Deferred: the click that ends practice is still bubbling, and the global
-      // outside-click handler would immediately close the drawer we just opened.
+    if (openDrawer && this.recordings.length > 0 && this.isRunning) {
+      // Let the last practice click finish before the outside-click
+      // handler sees a newly opened drawer.
       this._pendingTimeouts.push(setTimeout(() => {
-        document.getElementById('recordingsDrawer')?.classList.add('show');
-        document.getElementById('recordingsBtn')?.setAttribute('aria-expanded', 'true');
+        if (this.isRunning && !this.practice.active) document.getElementById('recordingsBtn')?.click();
       }, 0));
     }
   }
@@ -5048,296 +5007,76 @@ export class VoxBallGame {
   }
 
   _practiceChooseGoal(goal) {
-    this.goalMode = goal === 'masculinization' ? 'masculinization' : 'feminization';
-    try { safeStorage.setItem('vox:goalMode', this.goalMode); } catch { /* private mode */ }
+    this.goalMode = practiceGoal(goal);
+    safeStorage.setItem('vox:goalMode', this.goalMode);
     const select = document.getElementById('goalModeSelect');
     if (select) select.value = this.goalMode;
-    if (this.practice.stage === 'goal') this.practice.stage = 'prompt';
+    if (this.practice.stage === 'goal') {
+      Object.assign(this.practice, { stage: 'prompt', index: 0, custom: '', notice: null });
+    }
     this._renderPractice();
   }
 
   async _practiceRecordToggle() {
-    if (!this.practice.active || this.practice.stage === 'goal') return;
+    const state = this.practice;
+    if (!state.active || state.stage !== 'prompt' || state.saving) return;
+    let saved = null;
     if (this.isRecording) {
+      state.saving = true;
+      this._renderPractice();
       const rec = await this.stopRecording();
-      if (!this.practice.active) return;
-      if (rec?.phraseAnalysis?.overall && rec.phrase === PRACTICE_PHRASES[this.practice.index].text) {
-        this.practice.stage = 'results';
-        this.practice.notice = null;
-        this.practice.takeId = rec.id;
+      state.saving = false;
+      saved = rec;
+      if (state !== this.practice || !state.active) return rec;
+      if (rec?.phrase === practicePrompt(state).text && this.recordings.includes(rec)) {
+        state.stage = 'results';
+        state.notice = null;
+        state.takeId = rec.id;
       } else {
-        this.practice.notice = !rec ? 'Take could not be saved — try again.'
-          : rec.phrase ? 'No speech detected — try again.' : 'Clip saved. Press Record to start this phrase.';
+        state.notice = !rec ? 'Take could not be saved. Please try again.'
+          : 'Clip saved. Press Record to start this exercise.';
       }
     } else {
-      this.practice.notice = null;
+      state.notice = null;
       this.startRecording();
       this._updateVoiceRecBtn();
     }
     this._renderPractice();
+    return saved;
   }
 
-  // From the results stage: re-record the same phrase.
   _practiceRetry() {
-    if (!this.practice.active) return;
-    this.practice.stage = 'prompt';
-    this.practice.takeId = null;
+    if (!this.practice.active || this.practice.stage !== 'results') return;
+    this.stopPlayback();
+    Object.assign(this.practice, { stage: 'prompt', takeId: null, notice: null });
     this._renderPractice();
   }
 
-  // From the results stage: advance to the next phrase, or finish after the last one.
   async _practiceNext() {
     if (!this.practice.active || this.practice.stage !== 'results') return;
-    if (this.practice.index + 1 >= PRACTICE_PHRASES.length) {
-      await this.endPractice(true); // done — open the drawer to review the takes
+    if (this.practice.custom || this.practice.index + 1 >= PRACTICE_PHRASES.length) {
+      await this.endPractice(true);
       return;
     }
     this.practice.index++;
-    this.practice.stage = 'prompt';
-    this.practice.takeId = null;
-    this._renderPractice();
+    this._practiceRetry();
   }
 
   _practiceSkip() {
-    if (!this.practice.active || this.isRecording || this.practice.stage === 'results') return;
-    this.practice.notice = null;
-    if (this.practice.index + 1 >= PRACTICE_PHRASES.length) {
-      this.endPractice(this.recordings.length > 0);
+    const state = this.practice;
+    if (!state.active || this.isRecording || state.saving || state.stage !== 'prompt') return;
+    state.notice = null;
+    if (state.index + 1 >= PRACTICE_PHRASES.length) {
+      this.endPractice(true);
       return;
     }
-    this.practice.index++;
+    state.index++;
     this._renderPractice();
   }
 
   _renderPractice() {
-    const idx = this.practice.index;
-    const def = PRACTICE_PHRASES[idx];
-    const results = this.practice.stage === 'results';
-    const choosingGoal = this.practice.stage === 'goal';
-    const goalChoice = document.getElementById('practiceGoalChoice');
-    if (goalChoice) goalChoice.hidden = !choosingGoal;
-    // Results stage grows the phone sheet to full height (see .has-results) so
-    // the word-by-word breakdown gets the screen instead of a sliver.
-    const panel = document.getElementById('practicePanel');
-    panel?.classList.toggle('has-results', results);
-    // The panel body scrolls (results can be taller than the screen); a new
-    // phrase or stage should start at the top rather than mid-scroll.
-    const body = document.getElementById('practiceBody');
-    const key = `${idx}:${this.practice.stage}`;
-    if (body && this._practiceViewKey !== key) {
-      this._practiceViewKey = key;
-      body.scrollTop = 0;
-    }
-    const progress = document.getElementById('practiceProgress');
-    if (progress) progress.textContent = choosingGoal ? 'Before you start' : `Phrase ${idx + 1} of ${PRACTICE_PHRASES.length}`;
-    const phrase = document.getElementById('practicePhrase');
-    if (phrase) phrase.textContent = choosingGoal ? 'Which way are you training your voice?' : def.text;
-    const hint = document.getElementById('practiceHint');
-    if (hint) {
-      hint.textContent = choosingGoal
-        ? 'This sets which direction resonance tips and scores point. You can change it anytime in Settings ⚙ → Voice Training Goal.'
-        : results
-        ? 'Word-by-word breakdown of your take.'
-        : this.isRecording
-          ? 'Recording — read the phrase, then press Done.'
-          : (this.practice.notice || practiceTipForGoal(def, this.goalMode) || 'Press Record, read the phrase aloud, then press Done.');
-    }
-    const recBtn = document.getElementById('practiceRecordBtn');
-    if (recBtn) {
-      recBtn.hidden = results || choosingGoal;
-      recBtn.classList.toggle('recording', !!this.isRecording);
-      recBtn.textContent = '';
-      recBtn.append(
-        Object.assign(document.createElement('span'), { className: 'rec-dot' }),
-        document.createTextNode(this.isRecording ? ' Done — see analysis' : ' Record')
-      );
-    }
-    const skipBtn = document.getElementById('practiceSkipBtn');
-    if (skipBtn) {
-      skipBtn.hidden = results || choosingGoal;
-      skipBtn.disabled = !!this.isRecording;
-    }
-    const retryBtn = document.getElementById('practiceRetryBtn');
-    if (retryBtn) retryBtn.hidden = !results;
-    const nextBtn = document.getElementById('practiceNextBtn');
-    if (nextBtn) {
-      nextBtn.hidden = !results;
-      nextBtn.textContent = idx + 1 >= PRACTICE_PHRASES.length ? 'Finish' : 'Next phrase';
-    }
-    const playBtn = document.getElementById('practicePlayBtn');
-    if (playBtn) playBtn.hidden = !results;
-    const reviewBtn = document.getElementById('practiceReviewBtn');
-    if (reviewBtn) reviewBtn.hidden = !results;
-    const speakBtn = document.getElementById('practiceSpeakBtn');
-    if (speakBtn) speakBtn.hidden = !results || !('speechSynthesis' in window);
-    if (!results) this.stopSpeech(); // don't keep talking about a take the user has left
-    const resultsEl = document.getElementById('practiceResults');
-    if (resultsEl) {
-      resultsEl.hidden = !results;
-      // Render after unhiding so the sparkline canvas measures a real width.
-      if (results) this._renderPracticeResults();
-    }
-  }
-
-  // Score → severity tier shared by the results word cards and the Clips drawer chips.
-  static scoreClass(score) {
-    return score >= 75 ? 'good' : score >= 50 ? 'ok' : 'low';
-  }
-
-  // Render the take shown in the results stage (practice.takeId) into
-  // #practiceResults: score + takeaway header, pitch-contour sparkline, word
-  // cards (with coaching scores when available), overall chips, and the
-  // segmentation caveat.
-  _renderPracticeResults() {
-    const box = document.getElementById('practiceResults');
-    const rec = this.recordings.find(clip => clip.id === this.practice.takeId);
-    const analysis = rec?.phraseAnalysis;
-    if (!box || !analysis) return;
-    const scored = rec.phraseScore;
-    box.textContent = '';
-
-    // Coaching header: take score + one-line takeaway.
-    if (scored) {
-      const header = Object.assign(document.createElement('div'), { className: 'practice-score-header' });
-      const scoreBox = Object.assign(document.createElement('div'), { className: 'practice-score-box' });
-      scoreBox.append(
-        Object.assign(document.createElement('span'), {
-          className: `practice-score ${VoxBallGame.scoreClass(scored.score)}`,
-          textContent: String(scored.score),
-        }),
-        Object.assign(document.createElement('span'), { className: 'practice-score-label', textContent: 'take score / 100' })
-      );
-      header.append(
-        scoreBox,
-        Object.assign(document.createElement('span'), { className: 'practice-takeaway', textContent: scored.takeaway })
-      );
-      box.appendChild(header);
-    }
-
-    // Pitch contour sparkline with word-boundary ticks.
-    if (rec.contourSeries && rec.contourSeries.length > 0) {
-      const canvas = Object.assign(document.createElement('canvas'), { className: 'practice-spark' });
-      canvas.setAttribute('role', 'img');
-      canvas.setAttribute('aria-label', 'Pitch contour of your take');
-      box.appendChild(canvas);
-      if (!this._drawPhraseSpark(canvas, rec.contourSeries, analysis.words)) canvas.remove();
-    }
-
-    const wordsRow = Object.assign(document.createElement('div'), { className: 'practice-words' });
-    (analysis.words || []).forEach((w, i) => {
-      const sw = scored?.words?.[i];
-      const tier = sw ? ` ${VoxBallGame.scoreClass(sw.score)}` : '';
-      const card = document.createElement('div');
-      card.className = `word-card${w.metrics ? '' : ' muted'}${w.matched ? '' : ' estimated'}${tier}`;
-      const titleBits = [];
-      if (!w.matched) titleBits.push('Estimated — this word boundary was inferred, not detected');
-      if (sw?.note) titleBits.push(sw.note);
-      if (titleBits.length) card.title = titleBits.join(' · ');
-      card.append(
-        Object.assign(document.createElement('div'), { className: 'word-card-text', textContent: w.word }),
-        Object.assign(document.createElement('div'), { className: 'word-card-metric', textContent: w.metrics ? `~${Math.round(w.metrics.pitchAvgHz)} Hz` : '—' }),
-        Object.assign(document.createElement('div'), { className: 'word-card-metric', textContent: `${w.durSec.toFixed(2)}s` })
-      );
-      if (sw) {
-        card.appendChild(Object.assign(document.createElement('div'), {
-          className: 'word-card-score', textContent: String(sw.score),
-        }));
-      }
-      const track = Object.assign(document.createElement('div'), { className: 'word-loud-bar' });
-      const fill = Object.assign(document.createElement('div'), { className: 'word-loud-fill' });
-      fill.style.width = `${Math.round(clamp01(w.relLoudness / 1.5) * 100)}%`;
-      track.appendChild(fill);
-      card.appendChild(track);
-      wordsRow.appendChild(card);
-    });
-    box.appendChild(wordsRow);
-
-    const overallRow = Object.assign(document.createElement('div'), { className: 'practice-overall' });
-    const chip = (text, extraClass = '', title = '') => Object.assign(
-      document.createElement('span'),
-      { className: `rec-chip${extraClass ? ' ' + extraClass : ''}`, textContent: text, title }
-    );
-    const o = analysis.overall;
-    if (o) {
-      // Spelled out: this is the screen people learn the numbers from.
-      overallRow.append(
-        chip(`avg pitch ${Math.round(o.pitchAvgHz)} Hz`),
-        chip(`pitch ${Math.round(o.pitchMinHz)}–${Math.round(o.pitchMaxHz)} Hz`, '', 'Lowest to highest pitch in the take'),
-        chip(o.resonanceAvg != null ? `resonance ${Math.round(o.resonanceAvg * 100)}%` : 'resonance —', '', 'Average resonance on the dark-to-bright scale'),
-        chip(`prosody ${Math.round(o.prosodyAvg * 100)}%`, '', 'How much your voice moved: pitch variation, stretched vowels, crisp consonants'),
-        chip(`range ${o.pitchRangeSemitones.toFixed(1)} semitones`, '', 'Spread of your pitch (10th to 90th percentile)'),
-        chip(`pace ${o.paceWps.toFixed(1)} words/s`),
-        chip(`pauses ${o.pauseCount} (${o.pauseTotalSec.toFixed(1)}s)`),
-        chip(`ending ${o.contour}`, '', 'Pitch over the last part of the phrase: rising, falling or flat')
-      );
-    } else {
-      overallRow.appendChild(chip('no voice data', 'muted'));
-    }
-    box.appendChild(overallRow);
-
-    const seg = analysis.segmentation;
-    if (seg && seg.status !== 'exact') {
-      const note = Object.assign(document.createElement('div'), { className: 'practice-seg-note' });
-      const chunks = `${seg.runCount} speech chunk${seg.runCount === 1 ? '' : 's'}`;
-      note.textContent = seg.lowConfidence
-        ? `Heard ${chunks} for ${seg.wordCount} words — word boundaries are rough estimates. A quieter room or clearer pauses will sharpen them.`
-        : `Heard ${chunks} for ${seg.wordCount} words — word stats are estimated.`;
-      box.appendChild(note);
-    }
-  }
-
-  // Draw the take's pitch contour (semitone-scaled) with word-boundary ticks.
-  // Returns false when there are too few voiced points to be worth drawing.
-  _drawPhraseSpark(canvas, series, words) {
-    const voiced = series.filter((p) => p.hz != null);
-    if (voiced.length < 4) return false;
-    const dpr = window.devicePixelRatio || 1;
-    const cssW = canvas.clientWidth || canvas.parentElement?.clientWidth || 300;
-    const cssH = 56;
-    canvas.width = Math.round(cssW * dpr);
-    canvas.height = Math.round(cssH * dpr);
-    const ctx = canvas.getContext('2d');
-    ctx.scale(dpr, dpr);
-    ctx.clearRect(0, 0, cssW, cssH);
-
-    const t0 = series[0].t;
-    const t1 = series[series.length - 1].t;
-    const spanT = Math.max(0.001, t1 - t0);
-    // Semitone scaling so equal musical moves get equal height anywhere in the range.
-    const sts = voiced.map((p) => 12 * Math.log2(p.hz / 100));
-    let stLo = Math.min(...sts), stHi = Math.max(...sts);
-    if (stHi - stLo < 2) { const mid = (stLo + stHi) / 2; stLo = mid - 1; stHi = mid + 1; }
-    const pad = 6;
-    const x = (t) => pad + ((t - t0) / spanT) * (cssW - 2 * pad);
-    const y = (hz) => {
-      const st = 12 * Math.log2(hz / 100);
-      return cssH - pad - ((st - stLo) / (stHi - stLo)) * (cssH - 2 * pad);
-    };
-
-    // Word-boundary ticks behind the contour (skip fallback slots with no span).
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
-    ctx.lineWidth = 1;
-    for (const w of words || []) {
-      if (!(w.durSec > 0)) continue;
-      ctx.beginPath();
-      ctx.moveTo(x(w.startSec), 2);
-      ctx.lineTo(x(w.startSec), cssH - 2);
-      ctx.stroke();
-    }
-
-    ctx.strokeStyle = 'rgba(127, 215, 255, 0.95)';
-    ctx.lineWidth = 2;
-    ctx.lineJoin = 'round';
-    ctx.lineCap = 'round';
-    let penDown = false;
-    ctx.beginPath();
-    for (const p of series) {
-      if (p.hz == null) { penDown = false; continue; }
-      if (!penDown) { ctx.moveTo(x(p.t), y(p.hz)); penDown = true; }
-      else ctx.lineTo(x(p.t), y(p.hz));
-    }
-    ctx.stroke();
-    return true;
+    this.practiceView?.render();
+    this._syncReviewAudio();
   }
 
   downloadRecording(index) {
@@ -5494,25 +5233,7 @@ export class VoxBallGame {
       } else {
         metricsRow.appendChild(chip('no voice data', 'muted'));
       }
-      // Practice takes carry word-by-word analysis: summarize as a chip + tooltip.
-      const pw = rec.phraseAnalysis?.words;
-      if (pw && pw.length > 0) {
-        const okCount = pw.filter((w) => w.metrics).length;
-        const wordChip = chip(`words ${okCount}/${pw.length}`);
-        wordChip.title = pw.map((w) => `${w.word}: ${w.metrics ? `${Math.round(w.metrics.pitchAvgHz)} Hz` : '—'}`).join('\n');
-        metricsRow.appendChild(wordChip);
-      }
       info.appendChild(metricsRow);
-
-      // Coached takes also get per-word score chips (tiered like the results cards).
-      if (rec.phraseScore?.words?.length) {
-        const scoreRow = Object.assign(document.createElement('div'), { className: 'rec-item-metrics' });
-        for (const w of rec.phraseScore.words) {
-          scoreRow.appendChild(chip(`${w.word} ${w.score}`, VoxBallGame.scoreClass(w.score)));
-        }
-        scoreRow.title = `Take score ${rec.phraseScore.score}/100 — ${rec.phraseScore.takeaway}`;
-        info.appendChild(scoreRow);
-      }
 
       const progress = Object.assign(document.createElement('div'), { className: 'rec-progress' });
       progress.appendChild(Object.assign(document.createElement('div'), { className: 'rec-progress-fill', id: `rec-progress-${i}` }));
@@ -5875,7 +5596,7 @@ export class VoxBallGame {
       const phoneMicPanel = document.getElementById('phoneMicPanel');
       if (phoneMicPanel) phoneMicPanel.style.display = this.micInputPreferences.deviceId === 'phone-mic' ? '' : 'none';
       if (colorModeSelect) colorModeSelect.value = this.colorMode || 'pitch';
-      if (goalModeSelect) goalModeSelect.value = this.goalMode || 'feminization';
+      if (goalModeSelect) goalModeSelect.value = practiceGoal(this.goalMode);
       for (const [cue, input] of Object.entries(genderCueInputs)) {
         if (input) input.checked = !!this.genderCues[cue];
       }
@@ -6639,11 +6360,25 @@ export class VoxBallGame {
         toggleTools(false, true);
         return;
       }
+      if (e.key === 'Escape' && this.practice.active && !this.dialogManager.active) {
+        e.preventDefault();
+        if (this.practice.stage === 'choose') document.getElementById('practiceChooseBtn').click();
+        else void this.endPractice(false);
+        return;
+      }
       // Don't capture when typing in inputs
       const tag = (e.target.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'select' || tag === 'textarea') return;
       if (e.code === 'Space' && (tag === 'button' || tag === 'summary' || e.target.isContentEditable)) return;
 
+      if (this.practice.active || this.dialogManager.active) {
+        if (this.practice.active && !this.dialogManager.active && e.code === 'KeyR' && !e.repeat) {
+          e.preventDefault();
+          void this._practiceRecordToggle();
+        }
+        return;
+      }
+      if (e.repeat) return;
       if (e.code === 'Space') {
         e.preventDefault();
         if (this.isRunning && this.teleprompterMode !== 'off') {
@@ -6734,7 +6469,7 @@ export class VoxBallGame {
     });
 
     goalModeSelect?.addEventListener('change', (e) => {
-      this.goalMode = e.target.value === 'masculinization' ? 'masculinization' : 'feminization';
+      this.goalMode = practiceGoal(e.target.value);
       safeStorage.setItem('vox:goalMode', this.goalMode);
     });
 
@@ -6855,6 +6590,7 @@ export class VoxBallGame {
     const voiceRecBtn = document.getElementById('voiceRecBtn');
     if (voiceRecBtn) {
       voiceRecBtn.addEventListener('click', async () => {
+        if (this.practice.active) return this._practiceRecordToggle();
         if (this.isRecording) {
           await this.stopRecording();   // pushes the clip + calls updateRecordingsUI → syncs buttons
           this._updateVoiceRecBtn();    // also reset if no clip was saved (silent recording)
@@ -6867,6 +6603,7 @@ export class VoxBallGame {
       });
     }
     // ---- Guided phrase practice: read short phrases, save labeled takes for review ----
+    this.practiceView = new GuidedPracticeView(this);
     const practiceBtn = document.getElementById('practiceBtn');
     if (practiceBtn) {
       practiceBtn.addEventListener('click', () => {
@@ -6895,15 +6632,6 @@ export class VoxBallGame {
       if (this.currentPlayback && this.currentPlayback.recordingId === this.recordings[idx]?.id) this.stopPlayback();
       else this.playRecording(idx);
     });
-    document.getElementById('practiceSpeakBtn')?.addEventListener('click', () => {
-      if (this.currentSpeech) { this.stopSpeech(); return; }
-      const rec = this.recordings.find(clip => clip.id === this.practice.takeId);
-      if (!rec) return;
-      const phraseDef = PRACTICE_PHRASES[this.practice.index];
-      const text = buildPhraseSpeechSummary({ scored: rec.phraseScore, phraseDef, goalMode: rec.goalMode });
-      this.speakPhraseSummary(text);
-    });
-
     const voicePlayBtn = document.getElementById('voicePlayBtn');
     if (voicePlayBtn) {
       voicePlayBtn.addEventListener('click', () => {
@@ -8265,7 +7993,7 @@ export class VoxBallGame {
       intonation: g.intonation,
     };
 
-    const gMode = this.goalMode || 'feminization';
+    const gMode = practiceGoal(this.goalMode);
     const gWeights = gMode === 'masculinization' ? MASCULINIZATION_CUE_WEIGHTS : FEMINIZATION_CUE_WEIGHTS;
     const { score, uncertainty } = computeGenderScoreMulti({
       cues,

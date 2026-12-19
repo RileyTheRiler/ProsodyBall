@@ -9,7 +9,10 @@ that fit your own goals. Start with [Voice acoustics for practice and review](do
 - **Start live practice** uses the microphone. Do the room check in quiet.
   Try changing pitch, holding a vowel, or making a crisp consonant.
 - **Record** and **Done** save a take in this tab. **Clips** lets you listen,
-  review, download or delete. Use **Practice** for a phrase prompt.
+  review, download or delete.
+- **Practice** opens guided exercises. Pick **Explore freely** or a resonance
+  prompt. **Exercises** lets you jump to a steady vowel or enter your own
+  words. **Done** analyzes your recording and **Repeat** keeps the prompt.
 - **Review a recording** opens a file directly, without a mic. The
   [recording guide](docs/RECORDING_REVIEW.md) covers comparisons, gaps,
   measurement limitations and the reproducible speech benchmark.

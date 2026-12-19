@@ -1,6 +1,6 @@
 import { checkRecordingSize, reviewAudio } from './recording-review-client.js';
 
-const AXIS = 33; // keep the cursor and time series clear of the Hz labels
+export const AXIS = 33; // keep the cursor and time series clear of the Hz labels
 
 const formatTime = seconds => {
   const total = Math.max(0, Math.floor(seconds));
@@ -79,7 +79,7 @@ export function recordingGuidance(r) {
   return 'Listen back and notice what feels comfortable. Repeat the same vowel or phrase at a similar pitch and mic distance to compare resonance.';
 }
 
-function drawTrack(canvas, series, result, isPitch) {
+export function drawTrack(canvas, series, result, isPitch) {
   const width = canvas.clientWidth, height = canvas.clientHeight;
   if (!width || !height) return;
   const dpr = Math.min(3, window.devicePixelRatio || 1);
@@ -225,7 +225,7 @@ export class RecordingReview {
       const duration = source.duration ?? await this.readDuration(signal);
       if (signal.aborted) return;
       this.el('Status').textContent = 'Checking pitch and resonance…';
-      const result = await reviewAudio(source.blob, {
+      const result = source.prepared ?? await reviewAudio(source.blob, {
         settings: source.reviewSettings, signal, duration,
         onProgress: percent => {
           if (!signal.aborted) this.el('Progress').value = percent;

@@ -43,7 +43,7 @@ export function normalizePortableSetting(key, value) {
   if (BOOLEAN_KEYS.has(key) || key.startsWith('vox:genderCue:')) return normalizeBoolean(value);
 
   if (key === 'vox:colorMode') return new Set(['pitch', 'gender']).has(value) ? value : null;
-  if (key === 'vox:goalMode') return new Set(['feminization', 'masculinization']).has(value) ? value : null;
+  if (key === 'vox:goalMode') return new Set(['explore', 'feminization', 'masculinization']).has(value) ? value : null;
   if (key === 'vox:motionPreference') return new Set(['auto', 'low', 'full']).has(value) ? value : null;
   if (key === 'vox:daf:delayMs') {
     const delay = Number(value);
