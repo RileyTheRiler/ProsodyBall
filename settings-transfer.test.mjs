@@ -34,6 +34,15 @@ test('exports portable preferences without credentials or unrelated storage', ()
   });
 });
 
+test('each live color choice survives a local settings transfer', () => {
+  for (const mode of ['pitch', 'resonance', 'blend']) {
+    const bundle = exportPortableSettings(new MemoryStorage({ 'vox:colorMode': mode }));
+    const target = new MemoryStorage();
+    assert.equal(importPortableSettings(target, bundle), 1);
+    assert.equal(target.getItem('vox:colorMode'), mode);
+  }
+});
+
 test('imports only supported string preferences', () => {
   const storage = new MemoryStorage();
   const count = importPortableSettings(storage, {

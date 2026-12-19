@@ -2589,35 +2589,14 @@
       </div>
 
       <div class="settings-group">
-        <span class="settings-label">Orb Color</span>
-        <select id="colorModeSelect" class="theme-select btn-fill" aria-label="Orb color mode">
-          <option value="pitch" selected>Color: Pitch</option>
-          <option value="gender">Color: Perceived gender</option>
+        <label class="settings-label" for="colorModeSelect">Ball color</label>
+        <select id="colorModeSelect" class="theme-select btn-fill" aria-describedby="colorModeHint">
+          <option value="pitch" selected>Pitch</option>
+          <option value="resonance">Resonance</option>
+          <option value="blend">Pitch + resonance</option>
         </select>
-      </div>
-
-      <div class="settings-group">
-        <span class="settings-label">Perceived-gender cues</span>
-        <div class="settings-row">
-          <label for="genderCueModalF0">Modal (median) pitch</label>
-          <label class="toggle-switch"><input id="genderCueModalF0" type="checkbox" aria-label="Use modal pitch cue" checked><span class="toggle-slider"></span></label>
-        </div>
-        <div class="settings-row">
-          <label for="genderCueDispersion">Resonance spacing (vocal-tract size)</label>
-          <label class="toggle-switch"><input id="genderCueDispersion" type="checkbox" aria-label="Use formant dispersion cue" checked><span class="toggle-slider"></span></label>
-        </div>
-        <div class="settings-row">
-          <label for="genderCueSibilant">/s/ brightness</label>
-          <label class="toggle-switch"><input id="genderCueSibilant" type="checkbox" aria-label="Use sibilant centroid cue" checked><span class="toggle-slider"></span></label>
-        </div>
-        <div class="settings-row">
-          <label for="genderCueCpp">Breathiness</label>
-          <label class="toggle-switch"><input id="genderCueCpp" type="checkbox" aria-label="Use breathiness cue" checked><span class="toggle-slider"></span></label>
-        </div>
-        <div class="settings-row">
-          <label for="genderCueIntonation">Intonation dynamism <em>(stereotype, not anatomy)</em></label>
-          <label class="toggle-switch"><input id="genderCueIntonation" type="checkbox" aria-label="Use intonation dynamism cue"><span class="toggle-slider"></span></label>
-        </div>
+        <p class="settings-hint" id="colorModeHint">Color follows the meter markers. The combined option averages their positions. Color fades when a reading is missing.</p>
+        <p class="settings-hint" id="colorModeChange" hidden>The old perceived gender color now follows pitch and resonance equally. It can’t tell how someone hears your gender.</p>
       </div>
 
       <div class="settings-group">
@@ -2724,14 +2703,14 @@
           <select id="necklaceHapticSrcSelect" class="theme-select btn-fill" aria-label="Necklace haptic trigger metric">
             <option value="0" selected>Train: Pitch</option>
             <option value="1">Train: Resonance</option>
-            <option value="2">Train: Vocal weight</option>
+            <option value="2">Tone balance (estimate)</option>
           </select>
           <div id="necklacePitchFields" class="bulb-fields">
             <input id="necklaceTargetLoHz" class="bulb-input" type="number" min="50" max="500" step="5" placeholder="Target low (Hz)" aria-label="Necklace pitch target low (Hz)">
             <input id="necklaceTargetHiHz" class="bulb-input" type="number" min="50" max="500" step="5" placeholder="Target high (Hz)" aria-label="Necklace pitch target high (Hz)">
           </div>
           <div id="necklaceThrFields" class="bulb-fields" style="display:none">
-            <input id="necklaceHapticThr" class="bulb-input" type="number" min="0" max="100" step="5" placeholder="Threshold (%, don't exceed)" aria-label="Necklace resonance/weight threshold percent">
+            <input id="necklaceHapticThr" class="bulb-input" type="number" min="0" max="100" step="5" placeholder="Threshold (%, don't exceed)" aria-label="Necklace resonance or tone threshold percent">
           </div>
         </div>
         <button class="btn btn-help btn-fill" id="necklacePushBtn" aria-label="Push calibration to necklace" title="Send the settings above to the necklace" style="margin-top:6px">Push to necklace</button>

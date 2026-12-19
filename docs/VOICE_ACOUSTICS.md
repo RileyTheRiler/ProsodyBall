@@ -40,6 +40,12 @@ levels](https://pubmed.ncbi.nlm.nih.gov/17471742/) and [nasalization affects
 cepstral prominence](https://pmc.ncbi.nlm.nih.gov/articles/PMC6767134/).
 Neither establishes vocal effort or strain.
 
+The ball's hue can follow the pitch marker, the resonance marker or a blend.
+The blend averages both positions on their displayed scales and fades if
+either measurement is missing. Older settings that selected perceived
+gender open in this blend mode. Changing the practice direction leaves
+the colors for the same measurements unchanged.
+
 ## End a session
 
 Choose **End** to release the microphone. The summary shows median pitch

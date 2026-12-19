@@ -1,3 +1,4 @@
+import { colorMode, updateBallColor } from './voice-color.js';
 import { ClipList } from './clips.js';
 import { PitchDistribution, renderSummary } from './session-summary.js';
 import { sampleHistory, drawHistory, pitchAxis, sizeChart } from './meter-charts.js';
@@ -8,7 +9,7 @@ import { attachCapture, clippedWindow, captureSuffix } from './audio-capture.js'
 import { RecordingReview } from './recording-review.js';
 import { isGuestSession, safeStorage } from './safe-storage.js';
 import { setupGuestSession } from './guest-session.js';
-import { computeProsodyScore, computeRawProsody, getMicDiagnostics, ensureAudioContextRunning, clamp01, computeFrameReliability, normalizeAgainstPercentiles, normalizeAgainstRange, computeWeightTarget, computeAttackHardness, genderScoreToHue, computeSpectralCentroid, fitFormantDispersion, formantEstimateConfidence, computeCepstrum, computeCPP, computeGenderScoreMulti, computeModalF0Femininity, computeSibilantFemininity, dispersionToFemininity, cppToFemininity, aPosterioriSnrDb, snrToConfidence, snrTier, adaptiveOverSubtraction, NOISE_PROFILE_UPDATE_RATE, steadyStateWeight, selectResonanceMethod, FEMINIZATION_CUE_WEIGHTS, MASCULINIZATION_CUE_WEIGHTS, pitchHzToLogPosition, semitoneSpread, noiseCalibrationKeepMask, roomCheckLooksLikeSpeech, summarizeVoiceCloud, voiceMapZoneFromRules, fitPersonalRange, rangeFromExtremeSamples, summarizeClipMetrics, fitFormantScale, formantPatternResiduals, resonanceAbsoluteV2, poolFormantScale, resonanceScoreV1, classifyVowel, f2PositionFromResidual, normalizeResidualScale, VOWEL_TEMPLATE_FORMANTS, VOWEL_TEMPLATES, adaptVowelTemplates, ResonanceAggregator, frameValidity, formantMeasurementNoise, crossEstimatorAgreement, resonanceConfidence, RESONANCE_CONFIDENCE_FLOOR, spectralBrightness, windowHomogeneity, rhoticFromRho, residualScaleFactor, selectLpcCeiling, LPC_DEFAULT_CEILING_HZ, LPC_CEILING_CANDIDATES_HZ, LPC_CEILING_MIN_FRAMES, FORMANT_NOISE_F0_REF_HZ, formantMaskedByNoise, FORMANT_MASK_MIN_SNR_DB } from './dsp-utils.js';
+import { computeProsodyScore, computeRawProsody, getMicDiagnostics, ensureAudioContextRunning, clamp01, computeFrameReliability, normalizeAgainstPercentiles, normalizeAgainstRange, computeWeightTarget, computeAttackHardness, computeSpectralCentroid, fitFormantDispersion, formantEstimateConfidence, computeCepstrum, computeCPP, aPosterioriSnrDb, snrToConfidence, snrTier, adaptiveOverSubtraction, NOISE_PROFILE_UPDATE_RATE, steadyStateWeight, selectResonanceMethod, pitchHzToLogPosition, semitoneSpread, noiseCalibrationKeepMask, roomCheckLooksLikeSpeech, summarizeVoiceCloud, voiceMapZoneFromRules, fitPersonalRange, rangeFromExtremeSamples, summarizeClipMetrics, fitFormantScale, formantPatternResiduals, resonanceAbsoluteV2, poolFormantScale, resonanceScoreV1, classifyVowel, f2PositionFromResidual, normalizeResidualScale, VOWEL_TEMPLATE_FORMANTS, VOWEL_TEMPLATES, adaptVowelTemplates, ResonanceAggregator, frameValidity, formantMeasurementNoise, crossEstimatorAgreement, resonanceConfidence, RESONANCE_CONFIDENCE_FLOOR, spectralBrightness, windowHomogeneity, rhoticFromRho, residualScaleFactor, selectLpcCeiling, LPC_DEFAULT_CEILING_HZ, LPC_CEILING_CANDIDATES_HZ, LPC_CEILING_MIN_FRAMES, FORMANT_NOISE_F0_REF_HZ, formantMaskedByNoise, FORMANT_MASK_MIN_SNR_DB } from './dsp-utils.js';
 import {
   RESONANCE_METRIC_VERSION, RESONANCE_SCALE_ABSOLUTE, RESONANCE_SCALE_CONTROL,
   RESONANCE_POPULATION_SPAN, RESONANCE_PROFILE_KEY,
@@ -273,7 +274,7 @@ export class VoiceAnalyzer {
 
     // ====== RESONANCE v2 (docs/RESONANCE_REDESIGN.md §5 — instrumented only) ======
     // Computed alongside v1 every frame and displayed nowhere. v1 above remains the
-    // metric the ball, HUD, haptics, gender score, necklace and bulb all read.
+    // metric the ball, HUD, haptics, necklace and bulb all read.
     this.smoothF4 = 0;           // 0 = F4 never measured. No default: unlike F1/F2/F3 there is
                                  // no fallback value that is better than admitting absence,
                                  // and F3/F4 carry the scale regression between them, so a
@@ -442,18 +443,9 @@ export class VoiceAnalyzer {
     this._resFrameSeq = 0;
     this._lpcCacheFrame = -1; this._lpcCacheCeiling = 0; this._lpcCache = null;
 
-    // ====== PERCEIVED-GENDER CUES (multi-cue model) ======
-    // Modal (habitual median) pitch over a voiced window, not the momentary note.
-    this.modalF0Buf = [];
-    this.modalF0BufMax = 90;     // ~1.5s of voiced frames
-    this.modalF0Hz = 0;
-    this.modalF0Confidence = 0;
-    // Sibilant /s/ center-of-gravity (higher = shorter front cavity = feminine).
-    this.sibilantCentroidHz = 0;
-    this.sibilantConfidence = 0;
     // Mean formant spacing (ΔF) -> apparent vocal-tract length.
     this.formantDispersionHz = 0;
-    // Cepstral Peak Prominence (breathiness; lower = breathier = feminine).
+    // Cepstral peak prominence for the optional tone feedback device.
     this.cppDb = 12;
     this.cppConfidence = 0;
     this._cppFrameCounter = 0;   // CPP runs every Nth frame (cost control)
@@ -597,7 +589,7 @@ export class VoiceAnalyzer {
     this.metrics = {
       bounce: 0, vowel: 0,
       articulation: 0,
-      pitch: 0, pitchEffort: 0, pitchZone: 0.5,
+      pitch: 0, pitchEffort: 0,
       energy: 0, resonance: 0,
       attack: 0, weight: 0,
       // Noise-trust surfaced to renderers/haptics (read-only, see docs/DSP_CONTRACT.md)
@@ -606,7 +598,6 @@ export class VoiceAnalyzer {
       // (resolves 'auto'). Read-only; surfaced for the eval harness / UI debugging.
       resSteadiness: 1, resMethod: 'harmonic'
     };
-    this.pitchZoneLabel = 'Ambiguous';
     this.frameConfidence = 0; // overall frame confidence for game-level gating
 
     // Optional speech-only gate (see speech-gate.js). Off by default: it is a
@@ -897,12 +888,6 @@ export class VoiceAnalyzer {
     this._rhoWindow = [];
     this._resFrameSeq = 0;
     this._lpcCacheFrame = -1; this._lpcCacheCeiling = 0; this._lpcCache = null;
-    // Perceived-gender cue state
-    this.modalF0Buf = [];
-    this.modalF0Hz = 0;
-    this.modalF0Confidence = 0;
-    this.sibilantCentroidHz = 0;
-    this.sibilantConfidence = 0;
     this.formantDispersionHz = 0;
     this.cppDb = 12;
     this.cppConfidence = 0;
@@ -947,7 +932,6 @@ export class VoiceAnalyzer {
     this.sustainedDuration = 0;
     this._phonationDurations = [];
     this._currentPhonationStart = -1;
-    this.pitchZoneLabel = 'Ambiguous';
     this.syllableImpulse = 0;
     this.syllableState = 'silent';
     this.noiseCalibrationSamples = [];
@@ -965,7 +949,6 @@ export class VoiceAnalyzer {
     this.resonanceProfile = { samples: [], f1Min: 300, f1Max: 900, f2Min: 1000, f2Max: 2400, dispMin: 1029, dispMax: 1250, isLearned: false, voicedTime: 0, learningDuration: 6.0 };
     for (const k in this.metrics) this.metrics[k] = 0;
     this.metrics.resonance = null;
-    this.metrics.pitchZone = 0.5;
     this.wasLastFrameReliable = false;
     this.noiseSpectralProfile = null;
     if (this._profileBeforeFile) {
@@ -1710,20 +1693,6 @@ export class VoiceAnalyzer {
       this.lastVoicedHz = pitch;
       this.pitchHistory.push(pitch);
       if (this.pitchHistory.length > this.pitchHistoryMax) this.pitchHistory.shift();
-      // --- MODAL (median) F0 over a voiced window — habitual pitch, not the momentary note ---
-      if (this.pitchConfidence > 0.4) {
-        this.modalF0Buf.push(pitch);
-        if (this.modalF0Buf.length > this.modalF0BufMax) this.modalF0Buf.shift();
-      }
-      if (this.modalF0Buf.length >= 8) {
-        const p10 = this._percentile(this.modalF0Buf, 0.10);
-        const p50 = this._percentile(this.modalF0Buf, 0.50);
-        const p90 = this._percentile(this.modalF0Buf, 0.90);
-        this.modalF0Hz = p50;
-        const fill = Math.min(1, this.modalF0Buf.length / this.modalF0BufMax);
-        const relSpread = p50 > 0 ? (p90 - p10) / (2 * p50) : 1;
-        this.modalF0Confidence = Math.max(0, Math.min(1, fill * (1 - relSpread)));
-      }
       // Only update smooth Hz when confident — prevents flicker during breathy/whispered speech
       if (this.pitchConfidence > 0.4) {
         const lerpRate = 0.08 + this.pitchConfidence * 0.12; // faster lerp when more confident
@@ -1872,24 +1841,6 @@ export class VoiceAnalyzer {
     const hasEnough = gatedRms > this.sustainedThreshold;
     const rawVowelLike = hasEnough ? Math.max(0, vowelRatio - fricativeRatio) : 0;
     this.vowelLikelihood += (rawVowelLike - this.vowelLikelihood) * 0.2;
-
-    // --- Sibilant /s/ spectral centroid (gender cue that works on UNVOICED speech) ---
-    // Only sample during clear fricative frames; otherwise let confidence decay so a silent
-    // or voiced frame never injects a bogus centroid into the blend.
-    if (fricativeRatio > 0.5 && hfEnergy > 0 && rms > this.noiseFloor * 1.3) {
-      const hfBinHz = this.audioCtx.sampleRate / this.analyserHF.fftSize;
-      // Lower bound raised to 4 kHz to exclude /ʃ/ (~2.5–3.5 kHz) so only /s/ frames
-      // are measured. Upper bound 8500 Hz reaches the feminine /s/ ceiling without
-      // requiring > 44.1 kHz sample rate (Nyquist must exceed 8.5 kHz).
-      const rawCentroid = computeSpectralCentroid(this.hfFrequencyData, hfBinHz, 4000, 8500);
-      if (rawCentroid > 0) {
-        this.sibilantCentroidHz += (rawCentroid - this.sibilantCentroidHz) * 0.25;
-        const target = Math.min(1, fricativeRatio);
-        this.sibilantConfidence += (target - this.sibilantConfidence) * 0.25;
-      }
-    } else {
-      this.sibilantConfidence *= 0.9;
-    }
 
     // --- Stage 2: Resonance estimation (method-selectable) ---
     // Only run during confident voiced vowels
@@ -2058,7 +2009,7 @@ export class VoiceAnalyzer {
         if (f4Candidate > 0) { this.smoothF4 = this._kalmanUpdate(this._kalmanF4, f4Candidate, R); this._f4Age = 0; }
         this.formantConfidence += (conf - this.formantConfidence) * 0.15;
 
-        // --- Formant dispersion (ΔF) -> apparent vocal-tract length gender cue ---
+        // --- Formant dispersion (ΔF) ---
         // Computed BEFORE the resonance score, not after: ΔF is the score's largest single term,
         // and updating it afterwards meant every frame's resonance was built on the previous
         // frame's tract-length estimate (and, on the first voiced frame of a session, on 0).
@@ -2146,7 +2097,7 @@ export class VoiceAnalyzer {
         // ================= resonanceAbsolute v2 — instrumented only ==================
         // docs/RESONANCE_REDESIGN.md §5. Computed every frame beside v1 and displayed
         // nowhere: `smoothResonance` above is still the number the ball, HUD, haptics,
-        // gender score, necklace and bulb read. Nothing below writes to it.
+        // necklace and bulb read. Nothing below writes to it.
         //
         // Phase 3 moved this out of line and off the active estimator. It now runs on the
         // canonical LPC solve and its own Kalman filters, so nothing in it can be moved by
@@ -2413,19 +2364,6 @@ export class VoiceAnalyzer {
     this.metrics.pitchEffort = pitch > 0 ? Math.max(0, Math.min(1, (pitch - this.pitchProfile.min) / pitchRange)) : this.metrics.pitchEffort * 0.95;
     // Legacy alias so existing UI reads of metrics.pitch still work.
     this.metrics.pitch = this.metrics.pitchEffort;
-    // pitchZone: absolute position across the F0 range where perceived gender shifts
-    // (110 Hz → 230 Hz), independent of the user's own range. 0 = the low end of that range,
-    // 1 = the high end. F0 is the strongest single predictor of perceived gender, but the
-    // distributions overlap substantially, so a position on this axis is a tendency, not a
-    // verdict about a speaker.
-    if (this.modalF0Hz > 0) {
-      this.metrics.pitchZone = clamp01((this.modalF0Hz - 110) / 120);
-      const hz = this.modalF0Hz;
-      this.pitchZoneLabel = hz < 145 ? 'Masculine'
-        : hz < 175 ? 'Ambiguous'
-        : hz < 180 ? 'Transitional'
-        : 'Feminine';
-    }
     this.metrics.energy = normalizeAgainstPercentiles(gatedRms, this.energyPercentiles.p50, this.energyPercentiles.p90, 1.1);
     // §4: the ball, HUD and haptics read CONTROL. `metrics.resonance` is the shared bus every
     // presentation surface hangs off, so this one assignment is where v1 stops being displayed.
@@ -3808,8 +3746,7 @@ export class VoxBallGame {
     this.trailPoints = [];
     this.sparkles = [];
     this.colorblindMode = false;
-    // Orb color mode: 'pitch' (hue from F0) or 'gender' (hue from perceived vocal gender).
-    this.colorMode = safeStorage.getItem('vox:colorMode') || 'pitch';
+    this.colorMode = colorMode(safeStorage.getItem('vox:colorMode'));
     this.dafEnabled = safeStorage.getItem('vox:daf:enabled') === 'true';
     this.dafDelayMs = parseInt(safeStorage.getItem('vox:daf:delayMs') || '75');
     // Default OFF so DAF plays back the full raw voice band instead of cutting bass.
@@ -3820,25 +3757,6 @@ export class VoxBallGame {
     this.dafOutputDeviceId = safeStorage.getItem('vox:daf:outputDeviceId') || '';
     // Native Web Audio delay line; see daf-engine.js for why it is not a JS buffer loop.
     this.daf = new DafEngine({ delayMs: this.dafDelayMs, bassFilter: this.dafBassFilter });
-    this.smoothGenderScore = 0.5; // EMA of the 0..1 perceived-gender score (0.5 = androgynous)
-    this.genderUncertainty = 1;   // 0..1 spread/disagreement of the gender cues
-    // Per-cue toggles for the perceived-gender model. pitch + resonance are always on (the
-    // original baseline); these are user-toggleable. Intonation is a sociolinguistic stereotype
-    // (not anatomy) so it defaults OFF.
-    const cueOn = (key, dflt) => {
-      const v = safeStorage.getItem(key);
-      return v == null ? dflt : v === 'true';
-    };
-    this.genderCues = {
-      // pitchZone, resonance always on; weight defaults on (source-only, reliable).
-      weight: cueOn('vox:genderCue:weight', true),
-      sibilant: cueOn('vox:genderCue:sibilant', true),
-      intonation: cueOn('vox:genderCue:intonation', false),
-      // Legacy keys preserved so stored user prefs are not silently lost.
-      modalF0: cueOn('vox:genderCue:modalF0', true),
-      dispersion: cueOn('vox:genderCue:dispersion', true),
-      cpp: cueOn('vox:genderCue:cpp', true),
-    };
     this.goalMode = practiceGoal(safeStorage.getItem('vox:goalMode'));
     this.gameMode = 'ball';
 
@@ -5341,13 +5259,6 @@ export class VoxBallGame {
     const micDeviceSelect = document.getElementById('micDeviceSelect');
     const colorModeSelect = document.getElementById('colorModeSelect');
     const goalModeSelect = document.getElementById('goalModeSelect');
-    const genderCueInputs = {
-      modalF0: document.getElementById('genderCueModalF0'),
-      dispersion: document.getElementById('genderCueDispersion'),
-      sibilant: document.getElementById('genderCueSibilant'),
-      cpp: document.getElementById('genderCueCpp'),
-      intonation: document.getElementById('genderCueIntonation'),
-    };
     const echoCancelToggle = document.getElementById('echoCancelToggle');
     const noiseSuppressToggle = document.getElementById('noiseSuppressToggle');
     const autoGainToggle = document.getElementById('autoGainToggle');
@@ -5491,9 +5402,7 @@ export class VoxBallGame {
       if (phoneMicPanel) phoneMicPanel.style.display = this.micInputPreferences.deviceId === 'phone-mic' ? '' : 'none';
       if (colorModeSelect) colorModeSelect.value = this.colorMode || 'pitch';
       if (goalModeSelect) goalModeSelect.value = practiceGoal(this.goalMode);
-      for (const [cue, input] of Object.entries(genderCueInputs)) {
-        if (input) input.checked = !!this.genderCues[cue];
-      }
+      document.getElementById('colorModeChange').hidden = safeStorage.getItem('vox:colorMode') !== 'gender';
     };
 
     const populateMicDevices = async () => {
@@ -5821,6 +5730,7 @@ export class VoxBallGame {
       this.liveGuidance = new LiveGuidance();
       this._lowTrustSecs = 0;
       this.trustVividness = 1;
+      this._colorMode = null;
       if (!selectedAudioFile && !phone && !navigator.mediaDevices?.getUserMedia) {
         showError('Microphone access needs a secure page and a supported browser. You can still review a recording here.');
         return;
@@ -6367,7 +6277,8 @@ export class VoxBallGame {
     });
 
     colorModeSelect?.addEventListener('change', (e) => {
-      this.colorMode = e.target.value === 'gender' ? 'gender' : 'pitch';
+      this.colorMode = colorMode(e.target.value);
+      document.getElementById('colorModeChange').hidden = true;
       safeStorage.setItem('vox:colorMode', this.colorMode);
     });
 
@@ -6375,13 +6286,6 @@ export class VoxBallGame {
       this.goalMode = practiceGoal(e.target.value);
       safeStorage.setItem('vox:goalMode', this.goalMode);
     });
-
-    for (const [cue, input] of Object.entries(genderCueInputs)) {
-      input?.addEventListener('change', (e) => {
-        this.genderCues[cue] = !!e.target.checked;
-        safeStorage.setItem(`vox:genderCue:${cue}`, String(this.genderCues[cue]));
-      });
-    }
 
     echoCancelToggle?.addEventListener('change', (e) => {
       this.micInputPreferences.echoCancellation = !!e.target.checked;
@@ -7781,15 +7685,9 @@ export class VoxBallGame {
     if (this.particles.length > 80) this.particles.splice(0, this.particles.length - 80);
 
     // ==========================================================
-    // BALL COLOR — hue from pitch or perceived gender (see _computeBallHue),
-    // prosody drives saturation and brightness
+    // BALL COLOR — use the same readings as the meter markers.
     // ==========================================================
-    const pitchHue = this._computeBallHue(dt);
-    this.ballHue = pitchHue;
-    this.ballSat = 58 + ps * 42;
-    this.ballLit = this.colorblindMode
-      ? 50 + ps * 16 + (pitchHue < 100 ? 10 : 0)
-      : 58 + ps * 10;
+    updateBallColor(this, dt, now);
 
     // --- Reliability vividness ---
     // In noise (low SNR trust) desaturate + gently dim the ball, so it visibly reads as
@@ -7812,108 +7710,6 @@ export class VoxBallGame {
     this._lowTrustSecs = active && this.analyzer.metrics.snrTier === 'red'
       ? Math.min(6, this._lowTrustSecs + dt)
       : Math.max(0, this._lowTrustSecs - dt * 2);
-  }
-
-  // ==========================================================
-  // BALL HUE — single source of truth for ball color.
-  //
-  // colorMode 'pitch' (default): hue follows F0
-  //   ≤100 Hz → 210 (deep blue), 145 → 250, 160 → 275 (androgynous center),
-  //   175 → 310, ≥250 → 340 (hot pink)
-  //
-  // colorMode 'gender': hue follows perceived vocal gender (pitch + resonance)
-  //   blue (masculine) → purple ~275 (androgynous/nonbinary) → pink (feminine)
-  //
-  // Each mode has a colorblind sub-ramp (luminance-mapped blue→yellow).
-  // ==========================================================
-  _computeBallHue(dt) {
-    if (this.colorMode === 'gender') {
-      return this._updateGenderHue();
-    }
-    const hz = this.analyzer.smoothPitchHz;
-    let pitchHue;
-    if (this.colorblindMode) {
-      // Colorblind: blue(220)→cyan(190)→yellow(55) — luminance-mapped
-      // Works for protanopia, deuteranopia, tritanopia, and grayscale
-      if (hz <= 100) {
-        pitchHue = 220;
-      } else if (hz <= 160) {
-        pitchHue = 220 - ((hz - 100) / 60) * 30;  // 220 → 190
-      } else if (hz <= 220) {
-        pitchHue = 190 - ((hz - 160) / 60) * 135; // 190 → 55
-      } else {
-        pitchHue = 55;
-      }
-    } else {
-      if (hz <= 100) {
-        pitchHue = 210;
-      } else if (hz <= 145) {
-        pitchHue = 210 + ((hz - 100) / 45) * 40;  // 210 → 250
-      } else if (hz <= 175) {
-        pitchHue = 250 + ((hz - 145) / 30) * 60;  // 250 → 310
-      } else if (hz <= 250) {
-        pitchHue = 310 + ((hz - 175) / 75) * 30;  // 310 → 340
-      } else {
-        pitchHue = 340;
-      }
-    }
-    return pitchHue;
-  }
-
-  // Perceived-gender hue: combine all enabled acoustic cues into a 0..1 score, smooth it,
-  // then map to a hue. Smoothing rate rises with confidence so the hue settles quickly on
-  // confident voiced frames and coasts gently when the signal is weak. Every cue feeds only
-  // this score, so the smart bulb and colorblind ramp inherit it automatically.
-  _updateGenderHue() {
-    const a = this.analyzer;
-    const g = this.genderCues;
-
-    // Build per-cue {value (0..1 femininity), confidence}.
-    // pitchZone: absolute F0 position (110–230 Hz → 0–1) from modal F0 — no longer relative
-    //   to the user's own range, so it carries real gender-perceptual information.
-    // resonance: aVTL-primary score. Not vowel-robust — vowel identity moves it about 3x more
-    //   than speaker sex does (see the resonance-score comment in VoiceAnalyzer.update).
-    // weight: lower = lighter/breathier (more feminine); higher = heavier/pressed (more masculine).
-    // dispersion and cpp are now absorbed into resonance and weight respectively.
-    const cues = {
-      pitchZone: { value: clamp01(a.metrics.pitchZone), confidence: a.modalF0Confidence },
-      // §4: THE PERCEPTION MODEL CONSUMES ABSOLUTE ONLY. This is §2.7's accepted point — a
-      // personally-normalised resonance feeding a gender score means two speakers with
-      // completely different vocal tracts both score 1.0 at their own brightest, which is not a
-      // statement about how either of them sounds. A frame with no reading contributes the cue
-      // at zero confidence rather than a substituted value.
-      resonance: {
-        value: a.resonanceAbsolute != null ? clamp01(a.resonanceAbsolute) : 0,
-        confidence: a.resonanceAbsolute != null ? a.formantConfidence : 0,
-      },
-      weight: { value: 1 - clamp01(a.metrics.weight), confidence: a.spectralTiltConfidence }, // invert: low weight = light/feminine
-      sibilant: { value: computeSibilantFemininity(a.sibilantCentroidHz), confidence: a.sibilantConfidence },
-      intonation: { value: clamp01(a.metrics.bounce), confidence: a.pitchConfidence },
-    };
-
-    const enabledMap = {
-      pitchZone: true,
-      resonance: true,
-      weight: g.weight != null ? g.weight : true,
-      sibilant: g.sibilant,
-      intonation: g.intonation,
-    };
-
-    const gMode = practiceGoal(this.goalMode);
-    const gWeights = gMode === 'masculinization' ? MASCULINIZATION_CUE_WEIGHTS : FEMINIZATION_CUE_WEIGHTS;
-    const { score, uncertainty } = computeGenderScoreMulti({
-      cues,
-      weights: gWeights,
-      enabledMap,
-      goalMode: gMode,
-      modalF0Hz: a.modalF0Hz,
-    });
-
-    const conf = clamp01(1 - uncertainty);
-    const lerp = 0.05 + conf * 0.08;
-    this.smoothGenderScore += (score - this.smoothGenderScore) * lerp;
-    this.genderUncertainty = uncertainty;
-    return genderScoreToHue(this.smoothGenderScore, this.colorblindMode);
   }
 
   drawSceneInternal(prosodyGlow) {
