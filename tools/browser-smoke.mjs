@@ -889,7 +889,7 @@ async function checkOfflinePractice(browser) {
     await p.click('#practiceChooseBtn');
     const phrase = 'Ahoj <em>dobrý den</em> مرحبا';
     await p.focus('#practiceCustom');
-    await p.keyboard.sendCharacter(phrase);
+    for (const ch of phrase) await p.keyboard.sendCharacter(ch);
     await p.click('#practiceUseBtn');
     if (!await p.evaluate(text => {
       const prompt = document.getElementById('practicePhrase');
