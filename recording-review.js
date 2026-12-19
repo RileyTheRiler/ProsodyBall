@@ -1,6 +1,7 @@
 import { checkRecordingSize, reviewAudio, sectionAudio, playbackWav } from './recording-review-client.js';
 import { analyzeSection } from './recording-analysis.js';
 import { ReferencePlayer } from './review-listening.js';
+import { holdCaution, showMeasurements, spacingDirection, spacingMessage } from './hold-comparison.js';
 
 export const AXIS = 33; // keep the cursor and time series clear of the Hz labels
 
@@ -81,7 +82,8 @@ export function compareTakes(reference, result, phrase) {
 // Call only for separate recordings or disjoint sections, after the
 // speaker has confirmed a single matching vowel and microphone setup.
 export function compareHeldVowels(reference, result, phrase) {
-  const wait = message => ({ message, details: '' });
+  const wait = message => ({ message, details: '', rows: [] });
+  if (!reference || !result) return wait('Choose two separate vowel holds to compare.');
   if (reference.phrase && phrase && reference.phrase !== phrase) return wait('These prompts differ.');
   if (reference.ceilingHz !== result.ceilingHz || reference.version !== result.metricVersion) {
     return wait('Use the same analysis settings for both holds.');
@@ -101,20 +103,28 @@ export function compareHeldVowels(reference, result, phrase) {
   if (!reference.comparable || !comparableCoverage(result) || ![reference.holdSpacing, reference.holdPitch,
     reference.holdLow, reference.holdHigh, reference.holdSeconds, current.spacingHz, current.pitchHz,
     current.lowHz, current.highHz, current.supportedSec].every(positive)) return wait(guidance.coverage);
+  if (typeof reference.holdFourth !== 'boolean' || typeof current.useFourth !== 'boolean' ||
+      reference.holdLow > reference.holdSpacing || reference.holdHigh < reference.holdSpacing ||
+      current.lowHz > current.spacingHz || current.highHz < current.spacingHz) return wait(guidance.coverage);
   if (reference.holdFourth !== current.useFourth) {
     return wait('The fourth formant was clearer in one hold. Choose sections with similar sound quality.');
   }
   if (Math.abs(12 * Math.log2(current.pitchHz / reference.holdPitch)) > 2) {
     return wait('Pitch differed by over two semitones. Compare at a similar pitch if comfortable.');
   }
-  const message = current.lowHz > reference.holdHigh ? 'Spacing was higher on the repeat.'
-    : current.highHz < reference.holdLow ? 'Spacing was lower on the repeat.'
-      : 'The middle halves of the two spacing ranges overlap.';
+  const direction = spacingDirection(
+    { low: reference.holdLow, high: reference.holdHigh, median: reference.holdSpacing },
+    { low: current.lowHz, high: current.highHz, median: current.spacingHz },
+  );
+  const message = spacingMessage(direction) + ' ' + holdCaution(reference.holdPitch, current.pitchHz);
   const change = signed(Math.round(current.spacingHz - reference.holdSpacing));
-  const details = 'Median spacing ' + Hz(reference.holdSpacing) + ' → ' + Hz(current.spacingHz) +
-    ' (' + change + ' Hz). Pitch ' + Hz(reference.holdPitch) + ' → ' + Hz(current.pitchHz) +
-    '. Matched time ' + seconds(reference.holdSeconds) + ' → ' + seconds(current.supportedSec) + '.';
-  return { message: message + ' Small differences can come from measurement variation.', details };
+  const rows = [
+    ['Median spacing', Hz(reference.holdSpacing) + ' → ' + Hz(current.spacingHz)],
+    ['Pitch', Hz(reference.holdPitch) + ' → ' + Hz(current.pitchHz)],
+    ['Spacing change', change + ' Hz'],
+    ['Matched time', seconds(reference.holdSeconds) + ' → ' + seconds(current.supportedSec)],
+  ];
+  return { message, direction, rows, details: rows.map(row => row.join(' ')).join('. ') };
 }
 
 // A real gap always stays blank, including at the clip boundaries.
@@ -536,7 +546,7 @@ export class RecordingReview {
     this.el('Difference').textContent = show ? hold?.message ?? compareTakes(ref, this.result, current.phrase) : '';
     this.el('HoldDetails').hidden = !hold?.details;
     if (!hold?.details) this.el('HoldDetails').open = false;
-    this.el('HoldValues').textContent = hold?.details || '';
+    showMeasurements(this.el('HoldValues'), hold?.rows || []);
   }
 
   playReference() {

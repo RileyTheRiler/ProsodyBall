@@ -705,25 +705,26 @@
         </div>
         <details class="voice-inspect" id="vowelDrill">
           <summary>Compare a held vowel</summary>
-          <p id="vowelInstructions">Choose a vowel in any language. Hold it comfortably for two seconds, rest, then repeat it at a similar pitch. You choose the sound. The app can’t verify a match.</p>
+          <p id="vowelInstructions">Choose a vowel in any language. Hold it comfortably for two seconds, rest, then repeat at a similar pitch. The app can’t tell if the vowels match.</p>
           <div class="vowel-actions">
             <button id="vowelCapture" type="button" aria-describedby="vowelInstructions">Set baseline</button>
             <button id="vowelClear" type="button" hidden>Clear baseline</button>
           </div>
-          <p id="vowelStatus" role="status" aria-atomic="true"></p>
+          <p id="vowelStatus" class="sr-only" role="status" aria-atomic="true"></p>
           <progress id="vowelProgress" max="2" value="0" aria-label="Steady sound collected in seconds" hidden></progress>
           <p id="vowelChange" hidden></p>
           <div id="vowelResult" hidden>
-            <strong>Last completed comparison</strong>
+            <strong id="vowelResultTitle">Your comparison</strong>
             <p id="vowelSummary"></p>
-            <p>Small differences can come from pitch, pronunciation or the microphone.</p>
+            <p id="vowelCaution"></p>
           </div>
           <details id="vowelNumbers" hidden>
             <summary>See measurements</summary>
-            <p id="vowelValues"></p>
-            <p>F2 is the second formant. Shift combines matching formants in cents. Positive values mean higher frequencies.</p>
+            <dl class="hold-measurements" id="vowelValues"></dl>
+            <p>The arrow goes from baseline to repeat. F2 is the second formant. Shift combines matching formants. Positive values mean higher frequencies.</p>
+            <p>Each range covers the middle half of the readings. A direction appears only when the ranges are separate and the larger median is over 3% higher. This is a practice guide.</p>
           </details>
-          <p class="vowel-note">If a steady reading is hard to get, try recording the vowel and reviewing the middle. These comparisons clear when you end the session or change setup.</p>
+          <p class="vowel-note">For another way to compare, record two holds and review each section. Ending the session or changing setup clears the baseline.</p>
         </details>
         <details class="voice-inspect" id="envelopePanel">
           <summary>LPC envelope and harmonics</summary>
@@ -983,8 +984,9 @@
         <p id="reviewDifference" role="status" hidden></p>
         <details id="reviewHoldDetails" hidden>
           <summary>See hold measurements</summary>
-          <p id="reviewHoldValues"></p>
-          <p>Reference first, repeat second. Direction compares the middle half of the supported spacing readings in each hold. Only portions with similar fourth-formant support count.</p>
+          <dl class="hold-measurements" id="reviewHoldValues"></dl>
+          <p>The arrow goes from reference to repeat. Matched time includes only readings with similar fourth-formant support.</p>
+          <p>Each range covers the middle half of the readings. A direction appears only when the ranges are separate and the larger median is over 3% higher. This is a practice guide.</p>
         </details>
         <div class="review-actions">
           <button id="reviewPin" type="button">Use as reference</button>

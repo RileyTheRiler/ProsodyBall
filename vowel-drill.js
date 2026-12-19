@@ -1,6 +1,7 @@
 import { measuredResonance } from './live-feedback.js';
 import { fitFormantScale } from './dsp-utils.js';
 import { VowelBaseline, vowelReferencedReading } from './resonance-metric.js';
+import { holdCaution, showMeasurements, spacingDirection, spacingMessage } from './hold-comparison.js';
 
 const HOLD_SECONDS = 2;
 const MAX_PITCH_SHIFT = 2;
@@ -55,8 +56,7 @@ function comparison(ref, peaks, spacing) {
   const shift = vowelReferencedReading(peaks, 'ref', 1, ref.baseline);
   if (!shift) return null;
   const change = spacing.median - ref.spacing.median;
-  const direction = spacing.low > ref.spacing.high ? 'higher' :
-    spacing.high < ref.spacing.low ? 'lower' : 'overlap';
+  const direction = spacingDirection(ref.spacing, spacing);
   return {
     direction, change, count: shift.count,
     f2: peaks[1] - ref.peaks[1], cents: shift.cents,
@@ -69,9 +69,12 @@ function numbers(result) {
     ' Hz · Shift ' + signed(result.cents) + ' cents';
 }
 
-function describeResult(result) {
-  if (result.direction === 'overlap') return 'The middle halves of your two spacing ranges overlap.';
-  return 'Spacing was ' + result.direction + ' in the second hold. The middle halves of the readings were separate.';
+function differences(result) {
+  return [
+    ['Spacing change', signed(result.change) + ' Hz'],
+    ['F2 change', signed(result.f2) + ' Hz'],
+    ['Shift (F1–F' + result.count + ')', signed(result.cents) + ' cents'],
+  ];
 }
 
 export class VowelDrill {
@@ -162,7 +165,7 @@ export class VowelDrill {
     const next = comparison(this.reference[slots], hold[slots].peaks, hold[slots].spacing);
     if (!next) return this._endHold('Too few matching formants. Rest and try again when ready.');
     this.result = { ...next, pitch: hold.pitch };
-    this._endHold('Comparison ready.');
+    this._endHold('');
   }
 
   live(a) {
@@ -200,6 +203,7 @@ export function bindVowelDrill(panel, analyzer) {
   const primary = find('Capture'), clear = find('Clear'), status = find('Status');
   const progress = find('Progress'), change = find('Change'), result = find('Result');
   const details = find('Numbers'), values = find('Values'), summary = find('Summary');
+  const caution = find('Caution'), title = find('ResultTitle');
   const set = (node, value) => { if (node.textContent !== value) node.textContent = value; };
 
   function render(showLive = true) {
@@ -210,32 +214,38 @@ export function bindVowelDrill(panel, analyzer) {
     progress.hidden = !capturing;
     progress.value = Math.min(HOLD_SECONDS, drill.elapsed);
     const action = reference ? 'Repeat your vowel for two seconds.' : 'Hold your vowel for two seconds.';
-    set(status, capturing ? action : drill.message);
+    const feedback = capturing ? action : drill.message;
+    status.classList.toggle('sr-only', !feedback);
+    set(status, feedback || (last ? 'Comparison complete. ' + spacingMessage(last.direction) : ''));
     result.hidden = !last;
-    set(summary, last ? describeResult(last) : '');
+    set(title, capturing || drill.message ? 'Previous comparison' : 'Your comparison');
+    set(summary, last ? spacingMessage(last.direction) : '');
+    set(caution, last ? holdCaution(drill.pitch, last.pitch) : '');
 
-    let live = '', detail = '';
+    let live = '', rows = [];
     if (capturing) live = drill.describe(analyzer);
-    else if (last) {
-      detail = 'Last comparison · ' + numbers(last) + '. Median spacing ' + Math.round(last.from) + ' → ' +
-        Math.round(last.to) + ' Hz with F1–F' + last.count + '. Pitch ' + Math.round(drill.pitch) +
-        ' → ' + Math.round(last.pitch) + ' Hz.';
+    if (last) {
+      rows = [
+        ['Median spacing', Math.round(last.from) + ' → ' + Math.round(last.to) + ' Hz'],
+        ['Pitch', Math.round(drill.pitch) + ' → ' + Math.round(last.pitch) + ' Hz'],
+        ...differences(last),
+      ];
     } else if (reference) {
-      const now = showLive && drill.live(analyzer);
-      detail = 'Baseline pitch ' + Math.round(drill.pitch) + ' Hz.';
+      const now = !capturing && showLive && drill.live(analyzer);
+      rows = [['Baseline pitch', Math.round(drill.pitch) + ' Hz']];
       if (now) {
-        const position = now.direction === 'overlap' ? 'within' : now.direction === 'higher' ? 'above' : 'below';
-        live = 'Live spacing is ' + position + ' the middle half of your baseline readings.';
-        detail += ' Live · ' + numbers(now) + '.';
-      } else if (showLive && steady(analyzer)) live = drill.describe(analyzer);
-    } else if (showLive && !drill.message && analyzer.resonanceVowelCents != null) {
-      detail = drill.describe(analyzer);
+        const position = { overlap: 'near', close: 'near', higher: 'above', lower: 'below' };
+        live = 'Live spacing is ' + position[now.direction] + ' your baseline.';
+        rows.push(...differences(now));
+      } else if (!capturing && showLive && steady(analyzer)) live = drill.describe(analyzer);
+    } else if (!capturing && showLive && !drill.message && analyzer.resonanceVowelCents != null) {
+      rows = [['Estimated /' + analyzer.resonanceVowelId + '/ vs setup', signed(analyzer.resonanceVowelCents) + ' cents']];
     }
     set(change, live);
     change.hidden = !live;
-    set(values, detail);
-    details.hidden = !detail;
-    if (!detail && !capturing) details.open = false;
+    showMeasurements(values, rows);
+    details.hidden = !rows.length;
+    if (!rows.length && !capturing) details.open = false;
   }
   const cancel = () => {
     drill.cancel();

@@ -81,6 +81,16 @@ test('recorded single holds compare only the matching centers and keep scalar su
   assert.match(up.details, /\+60 Hz/);
   assert.match(compare({ spacingHz: 940, lowHz: 930, highHz: 950 }).message, /lower/);
   assert.match(compare().message, /overlap/);
+  const near = compare({ spacingHz: 1020, lowHz: 1015, highHz: 1025 });
+  assert.equal(near.direction, 'close');
+  assert.match(near.message, /close/);
+  assert.doesNotMatch(near.message, /higher|lower/);
+  assert.match(near.details, /\+20 Hz/);
+  assert.match(compare({ pitchHz: 280 }, { ...base, holdPitch: 275 }).message, /higher pitches/);
+  assert.deepEqual(compareHeldVowels(null, null).rows, []);
+  for (const change of [{ lowHz: 1100 }, { highHz: 990 }, { useFourth: undefined }]) {
+    assert.deepEqual(compare(change).rows, []);
+  }
   for (const reason of ['clipped', 'short', 'gap', 'coverage', 'pitch', 'spacing']) {
     assert.equal(compare({ reason }).details, '');
     assert.match(compare({ reason }).message, /Repeat/);

@@ -2,9 +2,24 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { VowelBaseline, vowelReferencedReading, makeResonanceProfile, serializeResonanceProfile, parseResonanceProfile } from './resonance-metric.js';
 import { VowelDrill, envelopeDb } from './vowel-drill.js';
+import { spacingDirection } from './hold-comparison.js';
 import { readFileSync } from 'node:fs';
 
 const ref = [400, 1500, 2700, 3700];
+
+test('separate but close ranges do not imply a directional change in either order', () => {
+  const base = { low: 998, median: 1000, high: 1002 };
+  for (const median of [1003, 1010, 1030]) {
+    const repeat = { low: median, median, high: median + 1 };
+    assert.equal(spacingDirection(base, repeat), 'close');
+    assert.equal(spacingDirection(repeat, base), 'close');
+  }
+  const wider = { low: 1002, median: 1050, high: 1060 };
+  assert.equal(spacingDirection(base, wider), 'overlap');
+  const higher = { ...wider, low: 1040 };
+  assert.equal(spacingDirection(base, higher), 'higher');
+  assert.equal(spacingDirection(higher, base), 'lower');
+});
 
 test('a uniform 6% shift reads 101 cents from each H95 adult’s own vowel, including missing F4', () => {
   const { speakers } = JSON.parse(readFileSync(new URL('./fixtures/hillenbrand-1995.json', import.meta.url)));
