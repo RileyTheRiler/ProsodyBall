@@ -1,3 +1,4 @@
+import { VowelDrill, drawEnvelope } from './vowel-drill.js';
 import { colorMode, meterColor, updateBallColor } from './voice-color.js';
 import { Spectrum, realCepstrum } from './audio-spectrum.js';
 import { ClipList } from './clips.js';
@@ -16,7 +17,7 @@ import {
   RESONANCE_POPULATION_SPAN, RESONANCE_PROFILE_KEY,
   resonanceControl, spanFromPostures, makeResonanceProfile, serializeResonanceProfile,
   parseResonanceProfile, spanIdFor, makeReading, aggregateReadings,
-  migrateResonanceRules,
+  migrateResonanceRules, vowelReferencedReading,
   resonanceSpanNotice, isReturningUser, RESONANCE_NOTICE_KEY,
 } from './resonance-metric.js';
 import { CENTROID_LO_HZ, CENTROID_HI_HZ, SNR_VOICE_BAND_LO_HZ, SNR_VOICE_BAND_HI_HZ } from './dsp-constants.generated.js';
@@ -378,6 +379,7 @@ export class VoiceAnalyzer {
     this.vowelAdaptation = null;
     // Frame validity (§5). `frameValid` is this frame's verdict; the history behind it is what
     // reaches confidence, because one bad frame is not a reason to stop showing a number.
+    this._steadyId = null;
     this.frameValid = false;
     this.frameInvalidReasons = [];
     this.canonicalRaw = [0, 0, 0, 0];      // this frame's raw LPC solve, pre-gate
@@ -830,6 +832,7 @@ export class VoiceAnalyzer {
     this._canF1Age = Infinity; this._canF2Age = Infinity;
     this._canF3Age = Infinity; this._canF4Age = Infinity;
     this._prevCanF1 = 0; this._prevCanF2 = 0;
+    this._steadyId = null;
     this.frameValid = false;
     this.frameInvalidReasons = [];
     this.canonicalRaw = [0, 0, 0, 0];
@@ -1213,7 +1216,7 @@ export class VoiceAnalyzer {
   // rather than pushing zeros, and `minSamples` is what stops a span being fitted to two frames.
   applyVowelSetCalibration({
     postures, ceilingHz = null, phraseAbsolute = null, at = null, minSamples = 8,
-    vowelExcursion = null, vowelPatterns = null,
+    vowelExcursion = null, vowelPatterns = null, vowelBaseline = null,
   } = {}) {
     const counts = {
       habitual: (postures?.habitual || []).length,
@@ -1235,7 +1238,7 @@ export class VoiceAnalyzer {
       calibratedAt: at || new Date().toISOString(),
       postureSamples: counts,
       phraseAbsolute,
-      vowelPatterns,
+      vowelPatterns, vowelBaseline,
     });
     if (!this.applyResonanceProfile(profile)) return { ok: false, reason: 'apply-failed', counts };
     return { ok: true, profile, span, counts };
@@ -2696,7 +2699,22 @@ export class VoiceAnalyzer {
     return hasRhoticBand(canonical) && !this._noiseMaskedFormants(canonical.measuredRhotic, canonical?.periodicHz)[2];
   }
 
+  get resonanceVowelId() {
+    if (!this.vowelId || this._steadyId !== this.vowelId || !(this._steadySeconds >= 0.3)
+        || !this.frameValid || this.rhoticFrame || measuredResonance(this) == null) return null;
+    return this.vowelId;
+  }
+
+  get resonanceVowelCents() {
+    const id = this.resonanceVowelId;
+    if (!id) return null;
+    return vowelReferencedReading(this.canonicalAccepted, id, this.vowelPosterior,
+      this.resonanceProfileV2?.vowelBaseline)?.cents ?? null;
+  }
+
   _updateResonanceV2(canonical, pitchHz, pitchDevSt, frameSec) {
+    const previousId = this._steadyId;
+    this._steadyId = null;
     // The MEASUREMENT runs on the standard assignment, except on a frame the band rule reads as
     // a rhotic. Using the rhotic-capable assignment as the measurement on EVERY frame names /ɝ/
     // where /ɝ/ is, but its F3 then feeds the scale fit and the classifier, and the rhotic F3
@@ -3157,6 +3175,11 @@ export class VoiceAnalyzer {
         : 0;
     }
 
+    if (this.frameValid && !this.rhoticFrame && !this.resonanceHeld && this.vowelId &&
+        this.canonicalSteadiness >= 0.5 && this.vowelPosterior >= 0.6) {
+      this._steadyId = this.vowelId;
+      this._steadySeconds = (previousId === this.vowelId ? this._steadySeconds : 0) + frameSec;
+    }
     const aggWeight = this.resonanceHeld ? 0 : Math.max(0, this.canonicalConfidence * this.canonicalSteadiness);
     const aggSample = { weight: aggWeight, vowel: this.vowelId, index: this._v2FrameIndex };
     // The aggregator carries ABSOLUTE, always. Session statistics that survive a recalibration
@@ -3192,6 +3215,7 @@ export class VoiceAnalyzer {
   _decayCanonicalStream() {
     this.resonanceHeld = false;
     this.metrics.resonance = null;
+    this._steadyId = null;
     this.frameValid = false;
     this.frameInvalidReasons = ['not-voiced'];
     this.resonanceSuppressed = true;
@@ -5000,7 +5024,14 @@ export class VoxBallGame {
     const cameraZoom = document.getElementById('cameraZoom');
     const recBtn = document.getElementById('recBtn');
     this.timerEl = document.getElementById('sessionTimer');
-    document.getElementById('liveGuest').hidden = !isGuestSession;
+    this.drill = new VowelDrill();
+    this.drillPanel = document.getElementById('vowelDrill');
+    this.drillButton = document.getElementById('vowelCapture');
+    this.drillOutput = document.getElementById('vowelChange');
+    this.drillButton.addEventListener('click', () => {
+      if (this.drill.active) this.drill.reset();
+      else this.drill.start(this.analyzer);
+    });
     const warmUp = document.getElementById('warmUp');
     const warmGuide = document.getElementById('warmUpGuide');
     warmUp.addEventListener('click', () => {
@@ -5378,6 +5409,7 @@ export class VoxBallGame {
       opening.abort();
       opening = null;
       this.isRunning = false;
+      this.drill.reset();
       cancelAnimationFrame(this._gameFrame);
       document.getElementById('app').classList.remove('playing');
       setHudSettingsVisible(false);
@@ -5741,6 +5773,7 @@ export class VoxBallGame {
       document.getElementById('dafPanel')?.classList.remove('show');
       document.getElementById('dafBtn')?.setAttribute('aria-expanded', 'false');
       this.isRunning = false;
+      this.drill.reset();
       cancelAnimationFrame(this._gameFrame);
       this.wakeLock.release();
       // Keep this input's room calibration for the next session (stop() resets the analyzer).
@@ -5753,7 +5786,7 @@ export class VoxBallGame {
       recBtn.classList.remove('visible');
 
       // Hide session timer
-      document.getElementById('sessionTimer').classList.remove('active');
+      this.timerEl.classList.remove('active');
 
       // Clear vibration alert tripped highlights on stop
       this.vibration.rules.forEach(resetAlert);
@@ -5801,6 +5834,7 @@ export class VoxBallGame {
       this.timerEl.classList.remove('active');
       abortOpening();
       this.isRunning = false;
+      this.drill.reset();
       cancelAnimationFrame(this._gameFrame);
       this.cancelRecording('pagehide');
       this.review?.remove();
@@ -6553,6 +6587,7 @@ export class VoxBallGame {
     const now = performance.now() / 1000;
     const lag = a.capture && Number.isFinite(end) ? Math.max(0, a.audioCtx.currentTime - end) : 0;
     const t = Math.max(this._metricHistory?.at(-1)?.t ?? 0, now - lag);
+    this.drill?.sample(a, dt);
     if (this._metricHistory) sampleHistory(this._metricHistory, a, t);
     if (!a.isSpeechFrame || a.inputClipped) {
       this.prosodyScore *= Math.exp(-dt * 3);
@@ -7582,6 +7617,16 @@ export class VoxBallGame {
     const now = performance.now();
     if (now - this._lastChartPaint < (this.lowMotion ? 160 : 50)) return;
     this._lastChartPaint = now;
+    if (this.drillPanel.open) {
+      const label = this.drill.reference ? 'Clear baseline' : this.drill.active ? 'Cancel hold' : 'Set baseline';
+      if (this.drillButton.textContent !== label) this.drillButton.textContent = label;
+      const message = this.drill.describe(this.analyzer);
+      if (this.drillOutput.textContent !== message) this.drillOutput.textContent = message;
+    }
+    if (document.getElementById('envelopePanel').open) {
+      document.getElementById('envelopeLegend').textContent =
+        drawEnvelope(document.getElementById('envelopeCanvas'), this.analyzer);
+    }
     if (this.metricPopupOpen) {
       this._renderPopupCanvas(this.metricPopupOpen);
       this._updatePopupValue(this.metricPopupOpen);

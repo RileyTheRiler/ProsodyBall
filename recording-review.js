@@ -194,6 +194,11 @@ export class RecordingReview {
         ? playbackWav(this.pcm, this.result.fromSec, this.result.toSec) : this.sourceBlob;
     });
     this.el('Seek').addEventListener('input', e => this.seek(Number(e.target.value)));
+    this.el('Seek').addEventListener('keydown', e => {
+      if (!this.result || !e.shiftKey || !['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+      e.preventDefault();
+      this.seek(this.audio.currentTime + (e.key === 'ArrowRight' ? 1 : -1));
+    });
     this.el('Focus').addEventListener('click', () => this.toggleEditor(this.el('SectionForm').hidden));
     this.el('Whole').addEventListener('click', () => this.displaySection(this.whole));
     this.el('Loop').addEventListener('change', e => { this.audio.loop = e.target.checked && !!this.result?.toSec; });
@@ -210,18 +215,37 @@ export class RecordingReview {
       });
     }
     const graph = this.el('Graph');
+    let anchor;
     const point = e => {
       if (!this.result) return;
       const rect = graph.getBoundingClientRect();
       const fraction = Math.max(0, Math.min(1, (e.clientX - rect.left - AXIS) / (rect.width - AXIS)));
-      this.seek(fraction * this.result.duration);
+      return fraction * this.result.duration;
     };
     graph.addEventListener('pointerdown', e => {
-      if (!e.isPrimary || e.button !== 0) return;
+      if (!e.isPrimary || e.button !== 0 || !this.result) return;
       graph.setPointerCapture(e.pointerId);
-      point(e);
+      anchor = { x: e.clientX, time: point(e), result: this.result };
+      this.seek(anchor.time);
     });
-    graph.addEventListener('pointermove', e => { if (graph.hasPointerCapture(e.pointerId)) point(e); });
+    graph.addEventListener('pointermove', e => {
+      if (!graph.hasPointerCapture(e.pointerId) || anchor?.result !== this.result || !this.result) return;
+      const time = point(e);
+      if (this.result !== this.whole || !this.whole.evidence || this.whole.duration <= 0.25) {
+        this.seek(time);
+        return;
+      }
+      if (!anchor.dragging && Math.abs(e.clientX - anchor.x) < 6) return;
+      if (!anchor.dragging) {
+        anchor.dragging = true;
+        this.audio.pause();
+        this.toggleEditor(true);
+      }
+      this.el('Start').value = Math.min(anchor.time, time).toFixed(2);
+      this.el('End').value = Math.max(anchor.time, time).toFixed(2);
+      this.markSection();
+    });
+    graph.addEventListener('lostpointercapture', () => { anchor = null; });
     this.audio.addEventListener('play', () => {
       if (!this.audio.paused) this.referencePlayer.stop();
       this.playState();
@@ -547,6 +571,7 @@ export class RecordingReview {
   seek(time) {
     if (!this.result) return;
     this.referencePlayer.stop();
+    time = Math.max(0, Math.min(this.result.duration, time));
     this.audio.currentTime = time;
     this.cursor(time);
   }

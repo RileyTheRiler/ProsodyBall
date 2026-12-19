@@ -710,8 +710,7 @@ body.low-motion #app *, body.low-motion #app *::before, body.low-motion #app *::
   #app .hud button[aria-pressed=true] { outline: 2px solid Highlight; outline-offset: -4px; }
 }
 
-#app [data-metric="weight"][hidden], #toneOptions[hidden], #app:not(.playing) #liveGuest { display:none; }
-#liveGuest { color: var(--mint); font-size: .85rem; font-weight: 600; }
+#app [data-metric="weight"][hidden], #toneOptions[hidden] { display:none; }
 #app #settingsPanel select, #app #teleprompterModeSelect {
   appearance: auto; min-height: 46px; height: 46px; padding: 5px 10px;
   border-color: #848db2; white-space: nowrap; text-overflow: ellipsis;

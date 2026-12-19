@@ -1,3 +1,4 @@
+import { VowelBaseline } from './resonance-metric.js';
 import { AnalysisClock, ANALYSIS_STEP_SEC } from './analysis-clock.js';
 
 // The vowel set §5's Phase 4 entry names, in the order it names them. Each is ONE production
@@ -173,10 +174,16 @@ export class CalibrationWizard {
     try {
       this.isWizardLoopActive = true;
       this._show(true);
+      const extended = document.getElementById('extendedVowels')?.checked;
+      const round = [VOWEL_SET_PROMPTS[1], { vowel: 'ɛ', say: 'eh', hint: 'the vowel in “bed”' },
+        VOWEL_SET_PROMPTS[4], { vowel: 'o', say: 'oh', hint: 'the first part of the vowel in “go”' },
+        VOWEL_SET_PROMPTS[2]];
+      const prompts = extended ? [...round, ...round, ...round] : VOWEL_SET_PROMPTS;
       this._clearVisual();
       this._setStep(
         'Find your resonance range',
-        'Try five vowels and read one sentence three ways. Start each sound when you’re ready. '
+        (extended ? 'Repeat five vowels three times' : 'Try five vowels')
+        + ' and read one sentence three ways. Start each sound when you’re ready. '
         + 'Use a comfortable voice and stop if anything feels strained. You can keep practicing without this setup.',
         0,
       );
@@ -187,13 +194,13 @@ export class CalibrationWizard {
       // ---- Part 1: the vowel set -> the analysis ceiling ----------------------------------
       const segments = [];
       const segmentVowels = [];   // which prompt each kept segment answered
-      for (let i = 0; i < VOWEL_SET_PROMPTS.length; i++) {
-        const v = VOWEL_SET_PROMPTS[i];
+      for (let i = 0; i < prompts.length; i++) {
+        const v = prompts[i];
         const seg = await this._guidedStep(analyzer, {
-          title: `Vowels · ${i + 1} of ${VOWEL_SET_PROMPTS.length}`,
+          title: `Vowels · ${i + 1} of ${prompts.length}`,
           instruction: [this._strong(v.say, 'cal-vowel'), 'Hold ', v.hint, ' for about two seconds.'],
-          progressBase: 4 + i * 7,
-          progressSpan: 7,
+          progressBase: 4 + i * 35 / prompts.length,
+          progressSpan: 35 / prompts.length,
           holdSecs: VOWEL_HOLD_SECS,
         });
         if (!this.isWizardLoopActive) { this._hide(); return { outcome: 'cancelled', reason: 'closed' }; }
@@ -256,6 +263,11 @@ export class CalibrationWizard {
       }
       // Release the raw vowel samples now, even if the user pauses for a
       // long time to read or prepare the next prompt.
+      const vowelBaseline = new VowelBaseline();
+      for (const id of new Set(segmentVowels)) {
+        const rows = segments.flatMap((seg, i) => segmentVowels[i] === id ? evidence?.get(seg) || [] : []);
+        if (rows.length >= VOWEL_MIN_WINDOWS) vowelBaseline.add(id, rows);
+      }
       evidence?.clear();
       segments.length = 0;
 
@@ -282,7 +294,7 @@ export class CalibrationWizard {
         // on the analysis the app will actually run. Null when too few vowels survived, and the
         // span then falls back to the published allowance rather than to none.
         vowelExcursion: vowelExcursionResult ? vowelExcursionResult.excursion : null,
-        vowelPatterns,
+        vowelPatterns, vowelBaseline,
         ceilingHz: ceiling && ceiling.selected ? ceiling.ceilingHz : null,
         // The habitual reading is stored on the profile so a later session can compare like
         // with like without re-running the whole flow.

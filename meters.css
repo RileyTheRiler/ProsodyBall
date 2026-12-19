@@ -255,3 +255,28 @@
   #metersPanel .meter-options p { font-size: 14px; }
   .metric-card-canvas { height: 110px; }
 }
+
+.voice-inspect {
+  margin: 0 0 10px;
+  padding: 0 14px;
+  background: #191e34;
+  color: #f3f5ff;
+  border: 1px solid #686f98;
+  border-radius: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.voice-inspect summary { cursor: pointer; padding: 11px 0; min-height: 46px; font-weight: 600; }
+.voice-inspect p { color: #ccd3eb; font-size: .95rem; margin: 0 0 12px; }
+.voice-inspect button {
+  padding: .6rem 1rem;
+  border-radius: 12px;
+  background: #79ecd4;
+  color: #121927;
+  border: 1px solid transparent;
+  min-height: 46px;
+  cursor: pointer;
+  font: inherit;
+}
+.voice-inspect span { display: block; margin: 10px 0 14px; font-variant-numeric: tabular-nums; }
+.voice-inspect canvas { display: block; width: 100%; height: auto; background: #101425; }

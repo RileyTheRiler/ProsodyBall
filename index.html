@@ -1327,6 +1327,7 @@
               <h4>Resonance</h4>
               <p id="resonanceProfileLearned">Typical adult range</p>
               <p>Use five vowels and a repeated phrase to personalize the ring and meter. Changing your range pauses existing resonance limits for review.</p>
+              <label><input type="checkbox" id="extendedVowels"> Extended setup · repeat five vowels three times</label>
               <button id="guidedResonanceBtn" type="button">Guided resonance setup</button>
               <button id="clearRangeBtn" type="button" hidden>Remove my calibration</button>
               <p id="clearRangeStatus" role="status"></p>
@@ -1555,7 +1556,6 @@
 
     <div id="liveStatus" tabindex="-1" role="group" aria-label="Live feedback">
       <span id="liveSource">Mic</span>
-      <span id="liveGuest" hidden>Guest</span>
       <span id="liveMessage">Listening</span>
       <button type="button" hidden id="resumeInput">Resume</button>
       <span id="liveAlert" class="sr-only" role="status" aria-atomic="true"></span>
@@ -1860,6 +1860,19 @@
           </label>
           <p>Markers follow your voice now. Gaps mean no clear reading. <span id="targetPitchText"></span><span id="targetResonanceText"></span><span id="liveScaleLabel">Resonance uses the default range.</span></p>
         </div>
+        <details class="voice-inspect" id="vowelDrill">
+          <summary>Compare a held vowel</summary>
+          <p>Set a baseline while holding one vowel for two seconds. Repeat the same sound at a similar pitch. You choose the sound. The app can’t verify a match.</p>
+          <button id="vowelCapture" type="button">Set baseline</button>
+          <span id="vowelChange">Choose any vowel in any language.</span>
+          <p>Positive values mean higher frequencies. Pitch and vowel changes can affect the result. This baseline clears when the session ends.</p>
+        </details>
+        <details class="voice-inspect" id="envelopePanel">
+          <summary>LPC envelope and harmonics</summary>
+          <p>The curve shows the fitted envelope. Bars sample the spectrum at multiples of the estimated pitch. Each is shown relative to its own peak, down to −60 dB.</p>
+          <canvas id="envelopeCanvas" width="800" height="200" aria-hidden="true"></canvas>
+          <span id="envelopeLegend">Waiting for a clear vowel</span>
+        </details>
         <div class="metric-cards-grid">
           <button class="metric-card" type="button" data-metric="pitch" aria-haspopup="dialog">
             <span class="metric-card-title">Pitch<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M4 20l6-6M20 4l-6 6"/></svg></span>
@@ -2045,7 +2058,7 @@
             <div id="reviewMark" aria-hidden="true" hidden></div>
             <div id="reviewCursor" aria-hidden="true"></div>
           </div>
-          <p class="review-caption">Drag to explore. Gaps mark uncertain or missing readings.</p>
+          <p class="review-caption">Tap to seek. Drag on the whole recording to select a section. Gaps mean no clear reading.</p>
         </div>
       </section>
       <audio id="reviewAudio" preload="metadata" aria-label="Recording"></audio>
@@ -2054,7 +2067,7 @@
           <svg id="reviewPlayIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4v16l13-8z"/></svg>
           <svg id="reviewPauseIcon" viewBox="0 0 24 24" aria-hidden="true" hidden><path d="M8 5v14M16 5v14"/></svg>
         </button>
-        <input type="range" min="0" max="1" value="0" step="0.02" id="reviewSeek" aria-label="Position in recording">
+        <input type="range" min="0" max="1" value="0" step="0.02" id="reviewSeek" aria-label="Position in recording. Shift and arrow keys move one second.">
         <span id="reviewTime"></span>
       </div>
       <p class="review-caption" id="reviewPlayerMessage" role="status" hidden></p>

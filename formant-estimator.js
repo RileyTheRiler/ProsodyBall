@@ -408,6 +408,7 @@ export class LpcEstimator {
     bwScore = nFound > 0 ? bwScore / Math.min(2, nFound) : 0;
 
     return {
+      coefficients: a.slice(0, order + 1), modelRate: dsRate,
       structure: (nFound / 3) * bwScore * (converged ? 1 : 0.5),
       measured: [f1, f2, f3, f4],
       measuredRhotic: [rhoticSlots.f1, rhoticSlots.f2, rhoticSlots.f3, rhoticSlots.f4],

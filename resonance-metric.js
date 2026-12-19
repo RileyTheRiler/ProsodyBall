@@ -242,7 +242,7 @@ export const RESONANCE_PROFILE_KEY = 'vox:resonance:profile:v1';   // v1 = STORA
 // intelligently rather than just discarding it.
 export function makeResonanceProfile({
   span = null, ceilingHz = null, calibratedAt = null, postureSamples = null, phraseAbsolute = null,
-  vowelPatterns = null,
+  vowelPatterns = null, vowelBaseline = null,
 } = {}) {
   const id = spanIdFor(span, calibratedAt);
   return {
@@ -266,6 +266,7 @@ export function makeResonanceProfile({
     // ({ vowel: [r′₁, r′₂, r′₃] }). A MEASUREMENT, not a template: the analyzer derives the
     // user's /æ/ template from it when the profile is installed (adaptVowelTemplates).
     vowelPatterns: cleanVowelPatterns(vowelPatterns),
+    vowelBaseline: cleanVowelBaseline(vowelBaseline),
   };
 }
 
@@ -302,6 +303,7 @@ export function serializeResonanceProfile(profile) {
     postureSamples: profile && profile.postureSamples,
     phraseAbsolute: profile && profile.phraseAbsolute,
     vowelPatterns: profile && profile.vowelPatterns,
+    vowelBaseline: profile?.vowelBaseline,
   }));
 }
 
@@ -357,6 +359,7 @@ export function parseResonanceProfile(raw) {
       postureSamples: value.postureSamples,
       phraseAbsolute: value.phraseAbsolute,
       vowelPatterns: value.vowelPatterns,
+      vowelBaseline: value.vowelBaseline,
     }),
     reason: 'ok',
     storedVersion,
@@ -558,4 +561,65 @@ export function resonanceSpanNotice({
     };
   }
   return null;
+}
+
+// Each row is one held vowel. Persist log-frequency summaries only, never the frames.
+const VOWEL_WEIGHTS = [0.15, 0.25, 0.35, 0.25];
+const validHz = f => Number.isFinite(f) && f >= 90 && f <= 7000;
+const validLog = x => Number.isFinite(x) && validHz(Math.exp(x));
+export class VowelBaseline {
+  constructor() {
+    this.version = 1;
+    this.entries = {};
+  }
+
+  add(id, frames) {
+    if (!/^\p{L}{1,3}$/u.test(id) || !Array.isArray(frames)) return;
+    const rows = frames.filter(row => Array.isArray(row) && row.filter(validHz).length >= 2);
+    const logs = VOWEL_WEIGHTS.map((_, i) => {
+      const values = rows.map(row => row[i]).filter(validHz).map(Math.log).sort((a, b) => a - b);
+      const n = values.length;
+      return n ? (values[(n - 1) >> 1] + values[n >> 1]) / 2 : null;
+    });
+    if (logs.filter(validLog).length >= 2) this.entries[id] = { logs, count: rows.length };
+  }
+}
+
+function cleanVowelBaseline(value) {
+  if (value?.version !== 1 || !value.entries || typeof value.entries !== 'object') return null;
+  const result = new VowelBaseline();
+  for (const [id, row] of Object.entries(value.entries)) {
+    if (!/^\p{L}{1,3}$/u.test(id) || !Number.isSafeInteger(row?.count) || row.count < 1
+        || !Array.isArray(row.logs) || row.logs.length !== 4 || row.logs.filter(validLog).length < 2) continue;
+    result.entries[id] = { count: row.count, logs: row.logs.map(x => validLog(x) ? x : null) };
+  }
+  return Object.keys(result.entries).length ? result : null;
+}
+
+// Adult means in fixtures/hillenbrand-1995.json, excluding absent formants.
+// Population ΔF is mean fitFormantScale over the 12 mean rows (including /ɝ/).
+// A population estimate requires a separate, multi-vowel speaker scale.
+const H95 = {
+  æ: [634.9, 2139, 2788.1, 3997.5], ɑ: [841.5, 1419.7, 2688.2, 4024.9],
+  ɔ: [732.5, 1107.5, 2677.6, 3732.6], ɛ: [659.7, 1936.9, 2784.1, 4009.4],
+  e: [506.7, 2314.8, 2870.9, 3974.5], ɪ: [457.7, 2206.9, 2878, 4018.7],
+  i: [391.5, 2549.1, 3190.9, 4043.8], o: [527.5, 975, 2649.7, 3673.6],
+  ʊ: [494.8, 1177.4, 2638.4, 3758.7], ʌ: [693, 1302.3, 2729.9, 3875.6],
+  u: [421, 1050.7, 2551.5, 3790.7],
+};
+
+export function vowelReferencedReading(formants, vowelId, posterior, baseline, speakerSpacing = null) {
+  if (!Array.isArray(formants) || !Number.isFinite(posterior) || posterior < 0.6 || posterior > 1) return null;
+  const personal = baseline?.version === 1 && baseline.entries?.[vowelId]?.logs;
+  const population = Object.hasOwn(H95, vowelId) && H95[vowelId];
+  if (!personal && !(population && validHz(speakerSpacing))) return null;
+  let total = 0, sum = 0, count = 0;
+  for (const [i, w] of VOWEL_WEIGHTS.entries()) {
+    const ref = personal ? personal[i] : Math.log(population[i] * speakerSpacing / 1093.2522);
+    if (!validHz(formants[i]) || !validLog(ref)) continue;
+    total += w;
+    sum += w * (Math.log(formants[i]) - ref);
+    count++;
+  }
+  return count >= 2 ? { cents: 1200 * sum / (total * Math.LN2), source: personal ? 'personal' : 'population', count } : null;
 }

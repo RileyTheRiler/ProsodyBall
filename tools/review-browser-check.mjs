@@ -95,6 +95,12 @@ export async function checkRecordingReview(page, { offline = false } = {}) {
   });
   await page.click('#reviewSpacingTab');
   await page.click('#reviewGraph');
+  await page.focus('#reviewSeek');
+  await page.keyboard.down('Shift');
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.up('Shift');
+  if (await page.$eval('#reviewAudio', el => el.currentTime) > 0.05) throw new Error('Coarse seek failed');
+  await page.click('#reviewGraph');
   await page.click('#reviewPlay');
   await page.waitForFunction(() => {
     const a = document.getElementById('reviewAudio');
@@ -120,7 +126,17 @@ export async function checkRecordingReview(page, { offline = false } = {}) {
   // Select and loop a portion, then compare two non-overlapping portions
   // of this same file. The player must physically end at the cut even if
   // background-tab timers and animation frames are suspended.
-  await page.click('#reviewFocus');
+  const chart = await page.$('#reviewGraph');
+  await chart.evaluate(el => el.scrollIntoView({ block: 'center' }));
+  const box = await chart.boundingBox();
+  await page.mouse.move(box.x + box.width * 0.85, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.35, box.y + box.height / 2, { steps: 5 });
+  await page.mouse.up();
+  if (!await page.evaluate(() => !document.getElementById('reviewMark').hidden &&
+      document.getElementById('reviewEnd').valueAsNumber > document.getElementById('reviewStart').valueAsNumber)) {
+    throw new Error('Reverse drag did not select a section');
+  }
   const seek = async position => page.$eval('#reviewSeek', (input, pos) => {
     input.value = pos;
     input.dispatchEvent(new Event('input'));
