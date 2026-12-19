@@ -625,7 +625,7 @@ body.low-motion #app *, body.low-motion #app *::before, body.low-motion #app *::
 
 .welcome-choice { display: flex; flex-wrap: wrap; gap: 0 16px; }
 #guestNotice { font-size: 15px; color: var(--mint); margin: 0 0 12px; font-weight: 550; }
-#guestSessionDialog {
+#guestSessionDialog, #inputDialog {
   margin: auto;
   text-align: left;
   width: min(440px, calc(100% - 28px));
@@ -640,9 +640,9 @@ body.low-motion #app *, body.low-motion #app *::before, body.low-motion #app *::
   background: var(--bg-surface);
   color: var(--ink);
 }
-#guestSessionDialog::backdrop { background: #060713db; }
-#guestSessionDialog h2 { font-size: 24px; line-height: 1.25; }
-#guestDescription { color: var(--soft); margin-block: 14px; }
+:is(#guestSessionDialog, #inputDialog)::backdrop { background: #060713db; }
+:is(#guestSessionDialog, #inputDialog) h2 { font-size: 24px; line-height: 1.25; }
+#guestDescription, #inputStatus { overflow-wrap: anywhere; color: var(--soft); margin-block: 14px; }
 #guestWarnings { color: #ffc7ae; }
 .guest-actions { margin-top: 20px; display: grid; gap: 10px; }
 .guest-actions button {

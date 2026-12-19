@@ -359,6 +359,55 @@ async function installTestMicrophone(p) {
   });
 }
 
+async function checkInputCancellation(browser) {
+  const p = await browser.newPage();
+  const errors = [];
+  p.on('pageerror', err => errors.push(err.message));
+  try {
+    await p.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+    await installTestMicrophone(p);
+    await p.evaluate(() => {
+      const mic = navigator.mediaDevices.getUserMedia;
+      navigator.mediaDevices.getUserMedia = async () => {
+        navigator.mediaDevices.getUserMedia = mic;
+        const stream = await mic();
+        window.abandonedTrack = stream.getTracks()[0];
+        return new Promise(resolve => { window.allowOldMic = () => resolve(stream); });
+      };
+    });
+    await p.click('#playBtn');
+    await p.waitForSelector('#inputDialog[open]', { timeout: 4000 });
+    await p.click('#cancelInput');
+    if (!await p.evaluate(() => !window.voxGame._isStarting && !window.voxGame.analyzer.audioCtx))
+      throw new Error('Cancelled permission left input open');
+    await p.click('#playBtn');
+    await p.waitForSelector('#calibrationOverlay.show', { timeout: 4000 });
+    await p.evaluate(() => window.allowOldMic());
+    await p.waitForFunction(() => window.abandonedTrack.readyState === 'ended' &&
+      window.voxGame.analyzer.stream?.getAudioTracks()[0].readyState === 'live', { timeout: 3000 });
+    await p.click('#calSkipBtn');
+    await p.waitForFunction(() => window.voxGame.isRunning, { timeout: 4000 });
+    await p.click('#voiceRecBtn');
+    await p.waitForFunction(() => window.voxGame.isRecording, { timeout: 4000 });
+    const released = await p.evaluate(() => {
+      const game = window.voxGame;
+      const track = game.analyzer.stream.getAudioTracks()[0];
+      const ctx = game.analyzer.audioCtx;
+      window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+      return !game.isRunning && !game.isRecording && !game.analyzer.audioCtx &&
+        track.readyState === 'ended' && ctx.state === 'closed';
+    });
+    await p.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+    if (!released || errors.length || !await p.evaluate(() =>
+      !document.getElementById('app').classList.contains('playing') && !window.voxGame.recordings.length)) {
+      throw new Error('Input cleanup failed ' + errors.join(', '));
+    }
+    console.log('Late microphone permission, cancellation, retry and page exit passed');
+  } finally {
+    await p.close();
+  }
+}
+
 // Exercise the real session buttons and audio graph without requiring mic access.
 async function checkSessionTransitions(browser) {
   const p = await browser.newPage();
@@ -676,6 +725,7 @@ try {
     : { headless: 'new', args: ['--no-sandbox', '--disable-setuid-sandbox'] };
 
   browser = await puppeteer.launch(launchArgs);
+  await checkInputCancellation(browser);
   await checkSessionTransitions(browser);
   await checkUnidentifiedInput(browser);
   const page = await browser.newPage();
@@ -1027,12 +1077,19 @@ try {
     }
 
     await page.setViewport({ width: 360, height: 640, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+    await installTestMicrophone(page);
+    await page.click('#playBtn');
+    await page.waitForSelector('#calibrationOverlay.show', { timeout: 5000 });
+    await page.click('#calSkipBtn');
+    await page.waitForFunction(() => window.voxGame.isRunning && window.voxGame.analyzer.audioCtx.state === 'running');
+    await page.click('#settingsBtn');
     await page.evaluate(() => {
-      window.voxGame.analyzer.isActive = true;
-      document.getElementById('settingsBtn').click();
-      document.getElementById('guidedResonanceBtn').click();
+      const button = document.getElementById('guidedResonanceBtn');
+      const toggle = button.closest('.settings-group')?.querySelector('.settings-section-toggle');
+      if (toggle?.getAttribute('aria-expanded') === 'false') toggle.click();
     });
-    await page.waitForSelector('#calibrationOverlay.show');
+    await page.click('#guidedResonanceBtn');
+    await page.waitForSelector('#calibrationOverlay.show', { timeout: 5000 });
     const guidedState = await page.evaluate(() => ({
       settingsVisible: document.getElementById('settingsPanel').classList.contains('show'),
       calibrationVisible: document.getElementById('calibrationOverlay').classList.contains('show'),
@@ -1043,6 +1100,8 @@ try {
     }
     await page.evaluate(() => document.getElementById('calSkipBtn').click());
     await page.waitForFunction(() => !document.getElementById('calibrationOverlay').classList.contains('show'));
+    await page.click('#startBtn');
+    await page.waitForFunction(() => !window.voxGame.analyzer.audioCtx);
   }
 
   // Reproduce the deployment policy on a fresh page and exercise file input
@@ -1054,6 +1113,12 @@ try {
     .match(/Content-Security-Policy: (.*)/)[1];
   await filePage.click('body', { offset: { x: 1, y: 1 } });
   await filePage.evaluate(policy => {
+    const game = window.voxGame;
+    game.analyzer.applyResonanceProfile({ span: { min: 0.42, max: 0.6 }, spanId: 'saved-range', ceilingHz: 5000 });
+    const preset = document.getElementById('voiceProfileSelect');
+    preset.value = 'lighter';
+    preset.dispatchEvent(new Event('change'));
+    if (game.analyzer.resonanceSpanId !== 'saved-range') throw new Error('Voice preset removed a saved range');
     const meta = document.createElement('meta');
     meta.httpEquiv = 'Content-Security-Policy';
     meta.content = policy;
@@ -1069,11 +1134,17 @@ try {
   }, policy);
   await filePage.waitForFunction(() => window.voxGame.isRunning && window.voxGame.session.pitchCount > 0,
     { timeout: 8000 });
+  if (!await filePage.evaluate(() => {
+    document.getElementById('guidedResonanceBtn').click();
+    return !document.querySelector('#calibrationOverlay.show') &&
+      document.getElementById('calibrationReadiness').textContent.includes('File playback') &&
+      !window.voxGame.analyzer.resonanceProfileV2 && !window.voxGame.analyzer.stream;
+  })) throw new Error('Imported audio could use or overwrite the microphone profile');
   await filePage.waitForFunction(() => !window.voxGame.isRunning, { timeout: 8000 });
   const fileStats = await filePage.evaluate(() => {
     const { session, analyzer } = window.voxGame;
     return { hz: session.pitchSum / session.pitchCount, frames: session.pitchCount,
-      released: !analyzer.audioCtx && !analyzer.audioElement };
+      released: !analyzer.audioCtx && !analyzer.audioElement && analyzer.resonanceSpanId === 'saved-range' };
   });
   if (!fileStats.released || !Number.isFinite(fileStats.hz) || Math.abs(fileStats.hz - 220) > 0.5 || fileStats.frames < 80) {
     throw new Error('File analysis failed: ' + JSON.stringify(fileStats));

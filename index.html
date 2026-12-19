@@ -3445,12 +3445,13 @@
       <div class="settings-group">
         <span class="settings-label">Voice Tracking</span>
         <select id="voiceProfileSelect" class="theme-select btn-fill" aria-label="Voice profile preset">
-          <option value="auto" selected>Profile: Auto</option>
-          <option value="deeper">Profile: Deep / Chest-Focus</option>
-          <option value="lighter">Profile: High-Range / Bright</option>
-          <option value="expressive">Profile: Expressive Practice</option>
+          <option value="auto" selected>Automatic response</option>
+          <option value="deeper">Lower starting range</option>
+          <option value="lighter">Higher starting range</option>
+          <option value="expressive">Wider starting range</option>
         </select>
-        <div class="settings-status" aria-live="polite">
+        <p class="settings-hint">Sets the initial response to your voice. Pitch detection and your saved resonance range stay the same.</p>
+        <div class="settings-status">
           <div class="settings-status-item"><span>Pitch profile</span><strong id="pitchProfileLearned">Learning… 0%</strong></div>
           <div class="settings-status-item"><span>Tilt profile</span><strong id="tiltProfileLearned">Learning… 0%</strong></div>
           <div class="settings-status-item"><span>Resonance range</span><strong id="resonanceProfileLearned">Typical adult range</strong></div>
@@ -4012,6 +4013,14 @@
       </div>
     </section>
   </div>
+
+  <dialog id="inputDialog" aria-labelledby="inputTitle" aria-describedby="inputStatus">
+    <h2 id="inputTitle">Opening audio</h2>
+    <p id="inputStatus" role="status"></p>
+    <div class="guest-actions">
+      <button type="button" id="cancelInput" autofocus>Cancel</button>
+    </div>
+  </dialog>
 
   <dialog id="guestSessionDialog" aria-labelledby="guestTitle" aria-describedby="guestDescription guestWarnings">
     <h2 id="guestTitle" tabindex="-1" autofocus>Practice as a guest</h2>

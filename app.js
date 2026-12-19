@@ -630,6 +630,12 @@ export class VoiceAnalyzer {
   }
 
   async start(audioFile = null, inputOptions = {}) {
+    // A browser permission prompt can outlive a cancelled start or a whole
+    // session. A late stream must never replace the new session's input.
+    if (this.audioCtx) this.stop();
+    const request = this._activeInputRequest = {};
+    const cancelled = () => this._activeInputRequest !== request;
+    const abort = { ok: false, error: 'AbortError', message: 'Input cancelled' };
     try {
       this.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
 
@@ -641,13 +647,17 @@ export class VoiceAnalyzer {
       }
 
       if (audioFile) {
-        // Handle audio file input
+        // A file can contain someone else's voice. Temporarily use the
+        // same default range and ceiling as an imported recording review.
+        this._profileBeforeFile = this.resonanceProfileV2;
+        this.clearResonanceProfile();
         this.audioElement = new Audio();
         this.audioElement.src = URL.createObjectURL(audioFile);
         this.audioElement.loop = false;
 
         if (this.audioCtx.state === 'suspended') {
           await this.audioCtx.resume();
+          if (cancelled()) return abort;
         }
 
         this.source = this.audioCtx.createMediaElementSource(this.audioElement);
@@ -667,7 +677,12 @@ export class VoiceAnalyzer {
         if (inputOptions.deviceId) {
           requestedConstraints.deviceId = { exact: inputOptions.deviceId };
         }
-        this.stream = await navigator.mediaDevices.getUserMedia({ audio: requestedConstraints });
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: requestedConstraints });
+        if (cancelled()) {
+          stream.getTracks().forEach(track => track.stop());
+          return abort;
+        }
+        this.stream = stream;
         this.source = this.audioCtx.createMediaStreamSource(this.stream);
       }
 
@@ -707,8 +722,14 @@ export class VoiceAnalyzer {
           .filter(key => settings[key] === true),
       };
       try {
-        this.capture = await attachCapture(this, hfFilter);
+        const capture = await attachCapture(this, hfFilter);
+        if (cancelled()) {
+          capture?.close();
+          return abort;
+        }
+        this.capture = capture;
       } catch (err) {
+        if (cancelled()) return abort;
         console.warn('Sample-clock capture unavailable. Using display timing.', err);
       }
 
@@ -727,7 +748,9 @@ export class VoiceAnalyzer {
       if (this.audioElement) {
         try {
           await this.audioElement.play();
+          if (cancelled()) return abort;
         } catch (playErr) {
+          if (cancelled()) return abort;
           console.error("Autoplay prevented:", playErr);
           this.stop();
           return { ok: false, error: "AutoPlayError", message: playErr.message };
@@ -736,6 +759,7 @@ export class VoiceAnalyzer {
 
       return { ok: true, audioElement: this.audioElement };
     } catch (e) {
+      if (cancelled()) return abort;
       console.error('Mic/Audio access denied:', e);
       this.stop();
       return { ok: false, error: e.name, message: e.message };
@@ -743,6 +767,7 @@ export class VoiceAnalyzer {
   }
 
   stop() {
+    this._activeInputRequest = null;
     this.isActive = false;
     this.capture?.close();
     this.capture = null;
@@ -760,6 +785,7 @@ export class VoiceAnalyzer {
     this.lastSyllableTime = 0;
 
     if (this.audioElement) {
+      this.audioElement.onended = this.audioElement.onerror = null;
       this.audioElement.pause();
       URL.revokeObjectURL(this.audioElement.src);
       this.audioElement.src = "";
@@ -769,7 +795,7 @@ export class VoiceAnalyzer {
     if (this.source) { try { this.source.disconnect(); } catch (e) { } }
     // FIX: stop stream tracks so mic LED turns off
     if (this.stream) {
-      this.stream.getTracks().forEach(t => t.stop());
+      this.stream.getTracks().forEach(t => { t.onended = null; t.stop(); });
       this.stream = null;
     }
     if (this.audioCtx && this.audioCtx.state !== 'closed') {
@@ -943,6 +969,10 @@ export class VoiceAnalyzer {
     this.metrics.pitchZone = 0.5;
     this.wasLastFrameReliable = false;
     this.noiseSpectralProfile = null;
+    if (this._profileBeforeFile) {
+      this.applyResonanceProfile(this._profileBeforeFile);
+      this._profileBeforeFile = null;
+    }
   }
 
   /** Reset calibration state so a fresh calibration can run cleanly */
@@ -4077,14 +4107,6 @@ export class VoxBallGame {
     }
     this.setupUI();
     setupGuestSession(this);
-    const onPageHide = () => {
-      this.cancelRecording('pagehide');
-      this.review?.remove();
-      this.stopPlayback();
-      this._recordingUrls.releaseAll();
-    };
-    window.addEventListener('pagehide', onPageHide);
-    this._disposables.push(() => window.removeEventListener('pagehide', onPageHide));
     this._updateHelpContent();
     this._setupInfoPopups();
   }
@@ -4588,6 +4610,7 @@ export class VoxBallGame {
   // buffer loop. These wrappers just bind it to the analyzer's live graph.
   startDAF() {
     const a = this.analyzer;
+    if (a?.audioElement || a?.feedbackPaused) return;
     const started = this.daf.start(a?.audioCtx, a?.source);
     // Reapply the saved sink: a fresh context always comes up on the system
     // default, so without this the choice silently reverts every session.
@@ -6011,19 +6034,12 @@ export class VoxBallGame {
     for (const buttonId of ['audioUploadBtn', 'playFileBtn']) {
       document.getElementById(buttonId)?.addEventListener('click', () => audioUploadInput?.click());
     }
-    let selectedAudioFile = null;
-
-    audioUploadInput?.addEventListener('change', (e) => {
-      if (e.target.files && e.target.files.length > 0) {
-        selectedAudioFile = e.target.files[0];
-
-        // if a game is running, stop it and start again with file
-        if (this.isRunning) {
-          stopGame().then(() => startGame());
-        } else {
-          startGame();
-        }
-      }
+    audioUploadInput?.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file || this._isStarting || this._stopping) return;
+      if (this.isRunning) await stopGame(false);
+      await startGame(file);
     });
 
     const toolsBtn = document.getElementById('toolsBtn');
@@ -6066,8 +6082,12 @@ export class VoxBallGame {
       });
     };
 
-    const startPhoneMicSession = (onStatus) => new Promise((resolve, reject) => {
+    const startPhoneMicSession = (onStatus, signal) => new Promise((resolve, reject) => {
+      const abort = () => reject(signal.reason);
+      signal.addEventListener('abort', abort, { once: true });
       function initPeer() {
+        if (signal.aborted) return;
+        signal.removeEventListener('abort', abort);
         const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
         const bytes = new Uint8Array(6);
         crypto.getRandomValues(bytes);
@@ -6083,9 +6103,10 @@ export class VoxBallGame {
           try { peer?.destroy(); } catch (_) {}
           reject(err);
         };
-        peer = new window.Peer(peerId);
+        signal.addEventListener('abort', () => fail(signal.reason), { once: true });
+        try { peer = new window.Peer(peerId); } catch (err) { fail(err); return; }
         timeoutId = setTimeout(() => fail(new Error('Phone mic pairing timed out. Try pressing Start again.')), 120_000);
-        peer.on('open', () => onStatus('waiting', code));
+        peer.on('open', () => { if (!settled) onStatus('waiting', code); });
         peer.on('call', (call) => {
           if (settled) { call.close?.(); return; }
           call.answer();
@@ -6095,7 +6116,7 @@ export class VoxBallGame {
               clearTimeout(timeoutId);
               onStatus('connected', code);
               resolve({ stream, cleanup: () => peer.destroy() });
-            }
+            } else stream.getTracks().forEach(track => track.stop());
           });
           call.on('error', fail);
         });
@@ -6136,14 +6157,46 @@ export class VoxBallGame {
       }
     };
 
-    const startGame = async () => {
-      if (this._isStarting || this.review?.active) return; // prevent concurrent start/stop race
+    const inputDialog = document.getElementById('inputDialog');
+    const inputStatus = document.getElementById('inputStatus');
+    let opening = null;
+    let away = false;
+    const abortOpening = () => {
+      if (!opening) return;
+      opening.abort();
+      opening = null;
+      this.isRunning = false;
+      cancelAnimationFrame(this._gameFrame);
+      document.getElementById('app').classList.remove('playing');
+      setHudSettingsVisible(false);
+      this._isStarting = false;
+      this.calibrationWizard?.cancel();
+      inputDialog.close();
+      this.analyzer.stop();
+      cleanupPhoneMic();
+      welcomeOverlay.classList.remove('hidden');
+      clearError();
+    };
+    inputDialog.addEventListener('cancel', event => { event.preventDefault(); abortOpening(); });
+    document.getElementById('cancelInput').addEventListener('click', abortOpening);
+
+    const startGame = async (selectedAudioFile = null) => {
+      if (away || opening || this.isRunning || this._stopping || this.review?.active) return;
+      const request = opening = new AbortController();
+      const { signal } = request;
       this._isStarting = true;
+      const phone = !selectedAudioFile && this.micInputPreferences.deviceId === 'phone-mic';
+      inputStatus.textContent = selectedAudioFile ? 'Opening the audio file…' :
+        phone ? 'Connecting to phone audio…' : 'Allow microphone access in your browser to start live practice.';
+      const pending = setTimeout(() => {
+        if (opening === request && !this.calibrationWizard.isWizardLoopActive) inputDialog.showModal();
+      }, 400);
       try {
       // A new session owns a fresh analyzer graph. Finish any prior take and release
       // playback before creating that graph so late callbacks cannot cross sessions.
       if (this.isRecording) await this.stopRecording();
       else if (this._recordingFinalizePromise) await this._recordingFinalizePromise;
+      if (signal.aborted) return;
       this.stopPlayback();
       this.teleprompterSentenceIndex = 0; // start each session at the first sentence
       clearError();
@@ -6153,29 +6206,8 @@ export class VoxBallGame {
       this.liveGuidance = new LiveGuidance();
       this._lowTrustSecs = 0;
       this.trustVividness = 1;
-      // Check if we have an audio file OR microphone
-      if (!selectedAudioFile && (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia)) {
-        const errNode = document.createElement('div');
-        errNode.append(
-          '🎙 Microphone API not available and no audio file selected.',
-          document.createElement('br'),
-          'This requires HTTPS and a modern browser. '
-        );
-        errNode.textContent = '';
-        errNode.appendChild(document.createTextNode('🎙 Microphone API not available and no audio file selected.'));
-        errNode.appendChild(document.createElement('br'));
-        errNode.appendChild(document.createTextNode('This requires HTTPS and a modern browser. '));
-        if (isInIframe) {
-          const link = document.createElement('a');
-          link.href = window.location.href;
-          link.target = '_blank';
-          link.rel = 'noopener noreferrer';
-          link.textContent = 'Try opening in a new tab ↗';
-          errNode.appendChild(link);
-        } else {
-          errNode.appendChild(document.createTextNode('Please use Chrome, Firefox, Safari, or Edge.'));
-        }
-        showError(errNode);
+      if (!selectedAudioFile && !phone && !navigator.mediaDevices?.getUserMedia) {
+        showError('Microphone access needs a secure page and a supported browser. You can still review a recording here.');
         return;
       }
 
@@ -6189,7 +6221,7 @@ export class VoxBallGame {
       });
 
       let result;
-      if (!selectedAudioFile && this.micInputPreferences.deviceId === 'phone-mic') {
+      if (phone) {
         const phoneMicUrlEl = document.getElementById('phoneMicUrl');
         const phoneMicCodeEl = document.getElementById('phoneMicCode');
         const phoneMicStatusEl = document.getElementById('phoneMicStatus');
@@ -6204,24 +6236,33 @@ export class VoxBallGame {
               if (phoneMicUrlEl) { phoneMicUrlEl.href = url.href; phoneMicUrlEl.textContent = url.href; phoneMicUrlEl.style.display = ''; }
               if (phoneMicCodeEl) { phoneMicCodeEl.style.display = ''; phoneMicCodeEl.querySelector('strong').textContent = code; }
               if (phoneMicStatusEl) { phoneMicStatusEl.style.display = ''; phoneMicStatusEl.textContent = 'Waiting for phone to connect...'; }
-              showError(`📱 Open on your phone: ${url.href}`);
+              inputStatus.textContent = 'Open this address on your phone to pair it within two minutes.';
+              inputStatus.append(document.createElement('br'), document.createTextNode(url.href));
             } else if (status === 'connected') {
               if (phoneMicStatusEl) phoneMicStatusEl.textContent = '✅ Phone connected!';
               clearError();
             }
-          });
+          }, signal);
+          if (signal.aborted) {
+            stream.getTracks().forEach(track => track.stop());
+            cleanup();
+            return;
+          }
           this._phoneMicCleanup = cleanup;
           result = await this.analyzer.start(null, { stream, waitForRoomCheck: true });
-          if (!result.ok) { cleanupPhoneMic(); }
+          if (signal.aborted) return;
+          if (!result.ok) cleanupPhoneMic();
         } catch (err) {
+          if (signal.aborted) return;
           cleanupPhoneMic();
           showError('📱 Phone mic failed: ' + (err.message || 'Connection error'));
           return;
         }
       } else {
         result = await this.analyzer.start(selectedAudioFile, buildInputOptions());
+        if (signal.aborted) return;
         // Recover automatically if a previously saved device is no longer available.
-        if (!selectedAudioFile && !result.ok && result.error === 'NotFoundError' && this.micInputPreferences.deviceId !== 'default') {
+        if (!selectedAudioFile && !result.ok && ['NotFoundError', 'OverconstrainedError'].includes(result.error) && this.micInputPreferences.deviceId !== 'default') {
           this.micInputPreferences.deviceId = 'default';
           safeStorage.setItem('vox:micDeviceId', 'default');
           syncMicSettingsUi();
@@ -6229,22 +6270,16 @@ export class VoxBallGame {
         }
       }
 
-      // Clear the selected file after starting so it doesn't persistently start with the file
-      // if the user later clicks the normal Start button.
-      selectedAudioFile = null;
-      if (audioUploadInput) audioUploadInput.value = "";
-
+      if (signal.aborted) return;
       if (!result.ok) {
+        if (selectedAudioFile) {
+          showError('Could not play this audio file. Try a WAV file or use Review a recording.');
+          return;
+        }
         let msg = '';
         if (result.error === 'NotAllowedError') {
           if (isInIframe) {
             msg = document.createElement('div');
-            msg.append(
-              '🎙 Microphone blocked by browser — this usually happens inside iframes.',
-              document.createElement('br')
-            );
-            msg.append('🎙 Microphone blocked by browser — this usually happens inside iframes.', document.createElement('br'));
-            msg.textContent = '';
             msg.appendChild(document.createTextNode('🎙 Microphone blocked by browser — this usually happens inside iframes.'));
             msg.appendChild(document.createElement('br'));
             const link = document.createElement('a');
@@ -6274,15 +6309,25 @@ export class VoxBallGame {
       }
 
       const resumed = await ensureAudioContextRunning(this.analyzer.audioCtx);
+      if (signal.aborted) return;
       if (!resumed.ok) {
         showError('🔊 Audio context could not be resumed automatically. Tap Start again after interacting with the page.');
       }
 
       const activeSource = this.analyzer.source;
       const finishInput = () => {
-        if (this.analyzer.source === activeSource && this.isRunning) void stopGame();
+        if (this.analyzer.source !== activeSource) return;
+        if (this.isRunning) void stopGame();
+        else if (opening === request) abortOpening();
       };
-      if (result.audioElement) result.audioElement.onended = finishInput;
+      if (result.audioElement) {
+        result.audioElement.onended = finishInput;
+        result.audioElement.onerror = () => {
+          if (this.analyzer.source !== activeSource) return;
+          finishInput();
+          showError('Playback was interrupted. Try another file or use Review a recording.');
+        };
+      }
       const audioTracks = this.analyzer.stream?.getAudioTracks?.() || [];
       audioTracks.forEach((track) => {
         track.onended = () => {
@@ -6292,8 +6337,11 @@ export class VoxBallGame {
         };
       });
 
-      const activeDiag = await getMicDiagnostics(this.analyzer.audioCtx);
-      if (diagPanel) {
+      const activeDiag = result.audioElement ? null : await getMicDiagnostics(this.analyzer.audioCtx);
+      if (signal.aborted) return;
+      clearTimeout(pending);
+      inputDialog.close();
+      if (diagPanel && activeDiag) {
         diagPanel.textContent = '';
         diagPanel.append(
           'Mic permission: ', Object.assign(document.createElement('b'), { textContent: activeDiag.permission }),
@@ -6319,6 +6367,7 @@ export class VoxBallGame {
       let calResult;
       if (!result.audioElement && !restored && !(roomKey && roomKey === this._skippedRoomKey)) {
         calResult = await runRoomCheck();
+        if (signal.aborted) return;
         this._skippedRoomKey = calResult.reason === 'user-skip' ? roomKey : null;
       }
 
@@ -6428,12 +6477,24 @@ export class VoxBallGame {
       this.lastTime = performance.now();
       this.analysisClock.reset();
       this.loop();
+      } catch (err) {
+        if (!signal.aborted) {
+          console.error('Could not start voice feedback', err);
+          abortOpening();
+          showError('Unable to start audio. Try again or review a recording.');
+        }
       } finally {
-        this._isStarting = false;
+        clearTimeout(pending);
+        if (opening === request) {
+          opening = null;
+          this._isStarting = false;
+          inputDialog.close();
+        }
       }
     };
 
-    const stopGame = async (showSummary = true) => {
+    const finishGame = async (showSummary) => {
+      this.calibrationWizard?.cancel();
       stopCamera();
       if (this.metricPopupOpen) this._closeMetricPopup();
       if (this.metersExpanded) document.getElementById('metersExpandToggle').click();
@@ -6492,11 +6553,52 @@ export class VoxBallGame {
       }
     };
 
+    const stopGame = (showSummary = true) => {
+      if (this._stopping) return this._stopping;
+      if (!this.isRunning) return Promise.resolve();
+      this._stopping = finishGame(showSummary).finally(() => { this._stopping = null; });
+      return this._stopping;
+    };
+
+    // Navigating away cannot wait for a recorder flush. Shut down the
+    // graph synchronously and discard late events, even in the page cache.
+    const onPageHide = () => {
+      away = true;
+      abortOpening();
+      this.isRunning = false;
+      cancelAnimationFrame(this._gameFrame);
+      this.cancelRecording('pagehide');
+      this.review?.remove();
+      this.stopPlayback();
+      this.stopSpeech();
+      this.stopDAF();
+      this.calibrationWizard?.cancel();
+      this.analyzer.stop();
+      cleanupPhoneMic();
+      this.wakeLock.release();
+      this._recordingUrls.releaseAll();
+    };
+    const onPageShow = (event) => {
+      away = false;
+      if (!event.persisted) return;
+      if (isGuestSession) { window.location.reload(); return; }
+      if (this.metricPopupOpen) this._closeMetricPopup();
+      if (this.practice.active) void this.endPractice(false);
+      if (this.metersExpanded) document.getElementById('metersExpandToggle').click();
+      document.getElementById('summaryBackBtn').click();
+    };
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('pageshow', onPageShow);
+    this._disposables.push(() => {
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('pageshow', onPageShow);
+    });
+
     startBtn?.addEventListener('click', () => {
       if (this.isRunning) stopGame(); else startGame();
     });
 
-    playBtn?.addEventListener('click', startGame);
+    playBtn?.addEventListener('click', () => startGame());
 
     perfBtn?.addEventListener('click', () => {
       this.perfMonitor.toggle();
@@ -6601,19 +6703,18 @@ export class VoxBallGame {
       this.analyzer.pitchProfile.max = cfg.max;
       this.analyzer.pitchProfile.isLearned = false;
       this.analyzer.pitchProfile.samples = [];
+      this.analyzer.pitchProfile.voicedTime = 0;
       this.analyzer.tiltProfile.isLearned = false;
       this.analyzer.tiltProfile.samples = [];
+      this.analyzer.tiltProfile.voicedTime = 0;
       this.analyzer.resonanceProfile.isLearned = false;   // v1's learner: still computed
       this.analyzer.resonanceProfile.samples = [];
       this.analyzer.resonanceProfile.voicedTime = 0;
-      // The DISPLAYED metric's span goes with it, and so does the stored profile — a "reset my
-      // voice profile" control that left a calibrated span in localStorage would put the app
-      // back on a span the user believes they cleared.
-      this.analyzer.clearResonanceProfile();
-      try { safeStorage.removeItem(RESONANCE_PROFILE_KEY); } catch { /* storage may be unavailable */ }
+      // A practice preset only adjusts the initial response. It must
+      // never delete a saved resonance setup or alter alert coordinates.
       const baseSustain = this.analyzer.defaultSustainedThreshold || this.analyzer.sustainedThreshold || 0.02;
       this.analyzer.sustainedThreshold = Math.max(0.01, baseSustain * cfg.sustainMul);
-      this.analyzer.spectralTiltSmoothedDb += cfg.tiltShift;
+      this.analyzer.spectralTiltSmoothedDb = -14 + cfg.tiltShift;
     };
 
     voiceProfileSelect?.addEventListener('change', (e) => {
@@ -6927,24 +7028,33 @@ export class VoxBallGame {
       button?.setAttribute('aria-expanded', visible ? 'true' : 'false');
     };
 
+    const calibrationIssue = () => {
+      if (!this.analyzer.isActive || !this.isRunning) return 'Start a session first so calibration can hear your voice.';
+      if (this.analyzer.audioElement) return 'File playback uses the default range. Start live practice to calibrate your microphone.';
+      if (this.isRecording || this._recordingFinalizePromise) return 'Finish recording before calibration.';
+      if (this.analyzer.feedbackPaused) return 'Stop playback before calibration.';
+      if (this.analyzer.audioCtx?.state !== 'running') return 'Resume audio before calibration.';
+      return '';
+    };
     const updateCalibrationReadiness = () => {
-      const ready = this.analyzer.isActive;
+      const issue = calibrationIssue();
       if (calibrationReadiness) {
-        calibrationReadiness.textContent = ready
-          ? 'Microphone active — calibration is ready.'
-          : 'Start a session first so calibration can hear your voice.';
-        calibrationReadiness.classList.toggle('ready', ready);
+        calibrationReadiness.textContent = issue || 'Microphone active. Calibration is ready.';
+        calibrationReadiness.classList.toggle('ready', !issue);
       }
       if (recalibrateBtn) {
-        // The visible text is the accessible name (a different aria-label failed WCAG 2.5.3).
-        recalibrateBtn.textContent = ready ? 'Recalibrate microphone' : 'Start session to recalibrate';
+        recalibrateBtn.textContent = 'Check room sound';
         recalibrateBtn.removeAttribute('aria-label');
       }
       if (guidedResonanceBtn) {
-        guidedResonanceBtn.textContent = ready
-          ? '🎚 Guided resonance setup'
-          : '🎚 Start session to calibrate resonance';
+        guidedResonanceBtn.textContent = 'Guided resonance setup';
         guidedResonanceBtn.removeAttribute('aria-label');
+      }
+      for (const button of [recalibrateBtn, guidedResonanceBtn]) {
+        if (button) {
+          button.setAttribute('aria-describedby', 'calibrationReadiness');
+          button.setAttribute('aria-disabled', String(!!issue));
+        }
       }
     };
 
@@ -7460,11 +7570,12 @@ export class VoxBallGame {
     });
 
     recalibrateBtn?.addEventListener('click', async () => {
-      toggleSettings(false);
-      if (!this.analyzer.isActive) {
-        showError('ℹ Start a session first, then open Settings and tap Recalibrate.', { autoHideMs: 6000, tone: 'info' });
+      if (calibrationIssue()) {
+        updateCalibrationReadiness();
+        calibrationReadiness?.scrollIntoView({ block: 'nearest' });
         return;
       }
+      toggleSettings(false);
       // Clear stale calibration data so fresh samples are collected
       const source = this.analyzer.source;
       const previous = this.analyzer.exportRoomCalibration();
@@ -7484,11 +7595,12 @@ export class VoxBallGame {
     guidedResonanceBtn?.addEventListener('click', async () => {
       // Close the sheet before reporting prerequisites or opening calibration.
       // Otherwise the feedback/overlay is visually hidden behind Settings on phones.
-      toggleSettings(false);
-      if (!this.analyzer.isActive) {
-        showError('ℹ Start a session first, then open Settings and run Guided resonance setup.', { autoHideMs: 6000, tone: 'info' });
+      if (calibrationIssue()) {
+        updateCalibrationReadiness();
+        calibrationReadiness?.scrollIntoView({ block: 'nearest' });
         return;
       }
+      toggleSettings(false);
       // Phase 4's flow: a vowel set (which sizes the ANALYSIS, via calibrateLpcCeiling) then
       // three postures on the standard phrase (which size the DISPLAY, via the personal span).
       // The wizard never touches storage itself — it hands back a versioned profile and this
@@ -8313,6 +8425,10 @@ export class VoxBallGame {
   //
   // `resonanceAbsolute` remains what the perception model, the session summary and any
   // cross-device or cross-session comparison read. Nothing here changes that.
+  _ruleOnCurrentScale(rule) {
+    return ruleMayFire(rule) && !(rule.metric === 'resonance' && rule.spanId && rule.spanId !== this.analyzer.resonanceSpanId);
+  }
+
   checkVibrationAlerts(dt) {
     const vib = this.vibration;
 
@@ -8339,7 +8455,7 @@ export class VoxBallGame {
       // resonance rule stored before the split carries no metric version, is read as v1, and
       // CANNOT FIRE until the user has looked at the number on the new scale and confirmed it.
       // Its threshold is preserved exactly as they typed it; nothing is rescaled or guessed.
-      if (!vib.enabled || !ruleMayFire(rule)) {
+      if (!vib.enabled || !this._ruleOnCurrentScale(rule)) {
         if (rule.tripped) { rule.tripped = false; needsRender = true; }
         continue;
       }
@@ -9130,7 +9246,7 @@ export class VoxBallGame {
     // their alert thresholds, and a threshold whose metric they have not re-confirmed is not a
     // goal on this scale — drawing it would be the silent reinterpretation §3.5 forbids, in
     // pixels instead of haptics.
-    const zone = voiceMapZoneFromRules((this.vibration?.rules || []).filter((r) => ruleMayFire(r)));
+    const zone = voiceMapZoneFromRules((this.vibration?.rules || []).filter((r) => this._ruleOnCurrentScale(r)));
     if (zone) {
       const x0 = zone.resMin != null ? X(zone.resMin) : 0;
       const x1 = zone.resMax != null ? X(zone.resMax) : w;
