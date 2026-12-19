@@ -268,7 +268,7 @@
 }
 .voice-inspect summary { cursor: pointer; padding: 11px 0; min-height: 46px; font-weight: 600; }
 .voice-inspect p { color: #ccd3eb; font-size: .95rem; margin: 0 0 12px; }
-.voice-inspect button {
+#metersPanel .voice-inspect button {
   padding: .6rem 1rem;
   border-radius: 12px;
   background: #79ecd4;
@@ -280,3 +280,10 @@
 }
 .voice-inspect span { display: block; margin: 10px 0 14px; font-variant-numeric: tabular-nums; }
 .voice-inspect canvas { display: block; width: 100%; height: auto; background: #101425; }
+
+/* When the toolbar alone occupies most of a zoomed screen, let the stage
+   scroll past it. Keep at least one full chart control visible. */
+@media (max-height: 320px) {
+  #app.playing #metersPanel.expanded { flex: 1 0 210px; }
+  #app.playing #metersExpanded { overscroll-behavior-y: auto; }
+}

@@ -1142,6 +1142,43 @@ try {
     await checkHudLayout(page, width, height, mobile);
     await checkMeterLayout(page, width, height);
   }
+  // Zoomed phone or shallow split window. The surrounding stage may
+  // scroll, but every control must be reachable in full.
+  for (const height of [180, 256]) {
+    await page.setViewport({ width: 320, height, deviceScaleFactor: 1 });
+    await page.waitForFunction(() => !!window.voxGame);
+    const errors = await page.evaluate(async () => {
+      const app = document.getElementById('app');
+      app.classList.add('playing');
+      document.getElementById('welcomeOverlay').classList.add('hidden');
+      await document.fonts.ready;
+      const problems = [];
+      const check = el => {
+        el.scrollIntoView({ block: 'center', behavior: 'instant' });
+        const r = el.getBoundingClientRect();
+        if (r.top < -1 || r.bottom > innerHeight + 1 || r.left < -1 || r.right > innerWidth + 1 ||
+            r.height < 43 || (el.matches('select') && r.height > 50) ||
+            !el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))) {
+          problems.push(el.id || el.textContent.trim().slice(0, 20));
+        }
+      };
+      if (document.querySelector('.game-area').clientHeight < 160) problems.push('canvas');
+      for (const el of document.querySelectorAll('.meters-bar button')) check(el);
+      const toggle = document.getElementById('metersExpandToggle');
+      toggle.click();
+      const panel = document.getElementById('metersExpanded');
+      for (const el of panel.querySelectorAll('details')) el.open = true;
+      for (const el of panel.querySelectorAll('summary, select, #vowelCapture')) {
+        if (el.getClientRects().length) check(el);
+      }
+      if (app.scrollWidth > innerWidth + 1 || panel.scrollWidth > panel.clientWidth + 1) problems.push('overflow');
+      for (const el of panel.querySelectorAll('details')) el.open = false;
+      toggle.click();
+      app.scrollTop = 0;
+      return problems;
+    });
+    if (errors.length) throw new Error('Zoomed controls at 320x' + height + ' ' + errors.join(', '));
+  }
   await checkSystemColors(page);
   await page.evaluate(() => {
     document.getElementById('welcomeOverlay').classList.remove('hidden');
