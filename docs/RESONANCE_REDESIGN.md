@@ -1763,6 +1763,30 @@ it now runs on all 80 and on none of the 54 centred on a fricative. The test req
 The cost is the tail of the shown scale on isolated vowels: more frames at vowel onsets and
 offsets now reach the scale pool.
 
+**Follow-up: creaky voice.** The centred check still used displayed pitch's YIN thresholds (a dip
+under 0.30 and a confidence above 0.4). Irregular, creaky phonation, mostly at vowel edges and
+phrase ends, gives shallow dips. On LibriSpeech, 12% of frames inside stressed vowels had no dip
+under 0.30 and 8% one between 0.18 and 0.30, up to 39% and 17% for some speakers. Those frames'
+formants name vowels as well as any others (28.6% vs 28.5% correct), and H1–H2 is not raised, so
+they are creaky, not breathy. The resonance stage now accepts any dip under
+`RESONANCE_VOICING_MAX_CMND` = 0.45 (two new `estimatePitchYin` options; displayed pitch keeps
+its defaults). With no pitch check at all the benchmark reaches only 29.1%, so going looser than
+this buys nothing. Regression check: `resonance-creaky-voicing.test.mjs` (synthetic creak with ±15%
+period jitter: the stage ran on 38% of vowel-centred frames, now on 82%; still 0% on fricatives).
+
+| measure | before | after |
+|---|---|---|
+| LibriSpeech, stressed content-word vowels named correctly / no label | 28.0 / 22.6% | 29.5 / 18.5% |
+| LibriSpeech, all words | 25.4% | 27.0% |
+| LibriSpeech speakers 652 / 777 / 6313 | 23.7 / 22.3 / 19.6% | 29.0 / 26.4 / 22.6% |
+| Hillenbrand tokens (default / calibrated ceiling) | 61.9 / 64.6% | 61.8 / 64.3% |
+| Hillenbrand frames (default / calibrated) | 52.5 / 54.6% | 52.6 / 54.8% |
+| Hillenbrand shown scale, p90 \|error\| (default / calibrated) | 5.0 / 5.2% | 4.6 / 4.9% |
+| Rainbow Passage: estimator frames / f2Position yield | 135 / 85.5% | 177 / 90.7% |
+| frame-validity (clean, 20 dB white, 20 dB pink), rho-rhotic | pass | identical |
+
+The resonance ring on natural speech is unchanged by this (speaker values within 0.1 point).
+
 ### Phase 6 — Port alignment — **C++ LANDED; Kotlin still open**
 
 - **C++ extended from ΔF-only to the scale/pattern split.** `voxFitFormantScale`,
