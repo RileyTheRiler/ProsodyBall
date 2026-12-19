@@ -6,6 +6,32 @@ function sine(frequency, sampleRate = 48000, length = 4096) {
   return Float32Array.from({ length }, (_, index) => Math.sin(2 * Math.PI * frequency * index / sampleRate));
 }
 
+test('batched YIN differences equal the scalar sums through the last fractional-period neighbor', () => {
+  const workspace = {};
+  const tails = new Set();
+  for (const sampleRate of [48000, 44100, 22050, 16000, 96000]) {
+    for (const minHz of [50, 51, 52, 53]) {
+      const rate = sampleRate / Math.max(1, Math.floor(sampleRate / 20000));
+      const size = Math.round(0.020 * rate);
+      const last = Math.ceil(rate / minHz) + 1;
+      const frame = sine(157, sampleRate, Math.round(0.085 * sampleRate));
+      const result = estimatePitchYin(frame, { sampleRate, workspace, minHz });
+      assert.ok(result.hz > 0);
+      tails.add(last % 4);
+      const { samples, diff } = workspace;
+      for (let lag = 1; lag <= last; lag++) {
+        let sum = 0;
+        for (let i = 0; i < size; i++) {
+          const d = samples[i] - samples[i + lag];
+          sum += d * d;
+        }
+        assert.equal(diff[lag], sum);
+      }
+    }
+  }
+  assert.equal(tails.size, 4);
+});
+
 for (const frequency of [90, 160, 260, 420]) {
   test(`estimates a ${frequency} Hz tone`, () => {
     const result = estimatePitchYin(sine(frequency), { sampleRate: 48000, minHz: 40, maxHz: 600 });

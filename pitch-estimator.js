@@ -2,6 +2,37 @@ import { YIN_THRESHOLD, PITCH_CONFIDENCE_FACTOR } from './dsp-constants.generate
 
 const silence = Object.freeze({ hz: 0, confidence: 0 });
 
+// Four independent sums let the processor overlap work and reuse each
+// sample. Each lag still sees the same subtractions and additions in
+// exactly the same order as a scalar difference loop.
+function squaredDifferences(samples, size, last, diff) {
+  let lag = 1;
+  for (; lag + 3 <= last; lag += 4) {
+    let a = 0, b = 0, c = 0, d = 0;
+    for (let i = 0; i < size; i++) {
+      const x = samples[i], j = i + lag;
+      const d0 = x - samples[j], d1 = x - samples[j + 1];
+      const d2 = x - samples[j + 2], d3 = x - samples[j + 3];
+      a += d0 * d0;
+      b += d1 * d1;
+      c += d2 * d2;
+      d += d3 * d3;
+    }
+    diff[lag] = a;
+    diff[lag + 1] = b;
+    diff[lag + 2] = c;
+    diff[lag + 3] = d;
+  }
+  for (; lag <= last; lag++) {
+    let difference = 0;
+    for (let i = 0; i < size; i++) {
+      const delta = samples[i] - samples[i + lag];
+      difference += delta * delta;
+    }
+    diff[lag] = difference;
+  }
+}
+
 // Use a recent, constant-duration integration window. For every candidate
 // lag the right-hand window ends at the newest sample, including at 22.05 kHz.
 export function estimatePitchYin(input, {
@@ -70,15 +101,11 @@ export function estimatePitchYin(input, {
   const inputVariance = sourcePower / count - (sourceMean / count) ** 2;
   const variance = power / size - (sum / size) ** 2;
   if (!(inputVariance > 1e-12) || !(variance > Math.max(1e-12, minRms ** 2, 0.005 * inputVariance))) return silence;
+  squaredDifferences(samples, size, high + 1, diff);
   cmnd[0] = 1;
   let cumulative = 0;
   for (let lag = 1; lag <= high + 1; lag++) {
-    let difference = 0;
-    for (let i = 0; i < size; i++) {
-      const delta = samples[i] - samples[i + lag];
-      difference += delta * delta;
-    }
-    diff[lag] = difference;
+    const difference = diff[lag];
     cumulative += difference;
     cmnd[lag] = cumulative > 0 ? difference * lag / cumulative : 1;
   }
