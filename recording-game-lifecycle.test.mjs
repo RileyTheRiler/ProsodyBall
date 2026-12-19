@@ -169,6 +169,60 @@ test('a rejected bitrate or type retries the native encoder with browser default
   assert.equal(clip.blob.type, 'audio/mp4');
 });
 
+function liveEncoder() {
+  const game = makeGame();
+  const capture = game.analyzer.capture = {};
+  const track = { readyState: 'live', enabled: true, muted: false };
+  game.analyzer.stream = { active: true, getTracks: () => [track], getAudioTracks: () => [track] };
+  Object.assign(game.analyzer.audioCtx, { currentTime: 0, state: 'running' });
+  const notices = [];
+  game._notifyRecording = message => notices.push(message);
+  assert.equal(game.startRecording(), true);
+  assert.equal(game._mediaRecorder.state, 'recording');
+  return { game, capture, track, notices };
+}
+
+test('a missing live window keeps a separate microphone encoder running without filling the gap', async () => {
+  const { game, capture, notices } = liveEncoder();
+  const samples = new Float32Array(4096);
+  const receive = capture.onFrame;
+  for (const end of [2400, 4800, 19200, 21600, 24000]) receive(samples, end);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(game.isRecording, true);
+  assert.equal(game._recordingAttempt.metricSamples.length, 5);
+  assert.equal(game._recordingAttempt.pcmChunks.length, 0);
+  assert.deepEqual(notices, []);
+  const first = await game.stopRecording();
+  assert.ok(first.blob.size > 0);
+  assert.equal(first.liveAnalysisGap, true);
+  assert.equal(first.metrics.sampleCount, 5);
+  assert.equal(capture.onFrame, null);
+  assert.equal(game.startRecording(), true);
+  receive(samples, 48000);
+  assert.equal(game._recordingAttempt.metricSamples.length, 0);
+  const next = await game.stopRecording();
+  assert.equal(next.liveAnalysisGap, false);
+});
+
+test('a suspended input, lost microphone or explicit interruption still stops encoded audio', async () => {
+  for (const reason of ['suspended', 'inactive', 'ended', 'disabled', 'muted', 'encoder', 'interrupted']) {
+    const { game, capture, track, notices } = liveEncoder();
+    if (reason === 'suspended') game.analyzer.audioCtx.state = 'suspended';
+    if (reason === 'inactive') game.analyzer.stream.active = false;
+    if (reason === 'ended') track.readyState = 'ended';
+    if (reason === 'disabled') track.enabled = false;
+    if (reason === 'muted') track.muted = true;
+    if (reason === 'encoder') game._mediaRecorder.state = 'paused';
+    if (reason === 'interrupted') capture.onGap();
+    else capture.onFrame(new Float32Array(4096), 9600);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(game.isRecording, false, reason);
+    assert.equal(capture.onFrame, null, reason);
+    assert.equal(game.recordings.length, 1, reason);
+    assert.match(notices[0], /interrupted/i);
+  }
+});
+
 test('when both encoder attempts fail, the worklet saves contiguous audio up to the first gap', async () => {
   globalThis.MediaRecorder = class extends MockMediaRecorder {
     start() { throw new Error('rejected'); }

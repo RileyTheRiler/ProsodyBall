@@ -27,6 +27,15 @@ test('a missing recording measurement cannot fall back to an unrelated live valu
     'Median pitch 175 Hz · No spacing estimate');
 });
 
+test('a gap in live analysis directs the listener to the independently measured recording', () => {
+  const clip = { metrics, liveAnalysisGap: true };
+  assert.match(clipReadout(clip), /gap.*Review/);
+  assert.doesNotMatch(clipReadout(clip), /Hz|%/);
+  clip.reviewed = clipSummary({ pitch: { medianHz: 180 } });
+  assert.match(clipReadout(clip), /180 Hz/);
+  assert.doesNotMatch(clipReadout(clip), /gap/);
+});
+
 test('a multichannel clip identifies which voice was measured when reopened', () => {
   const reviewed = clipSummary({ channels: 2, channelChoice: true, channel: 1, pitch: { medianHz: 142.2 } });
   assert.equal(reviewed.channel, 1);

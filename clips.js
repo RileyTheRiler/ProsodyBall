@@ -32,6 +32,7 @@ export function clipReadout(clip) {
       ? ' · Spacing ' + hz(r.spacing) + ' (' + Math.round(100 * r.coverage) + '% coverage)'
       : ' · No spacing estimate');
   }
+  if (clip.liveAnalysisGap) return 'Live readings had a gap. Choose Review to measure the recording.';
   const m = clip.metrics;
   if (!m?.pitchAvgHz) return 'No clear live pitch. Try Review.';
   // Live snapshots are for orientation only. A match and comparable evidence

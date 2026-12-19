@@ -434,6 +434,7 @@ async function installTestMicrophone(p) {
     source.connect(gain);
     source.start();
     source.frequency.value = 180;
+    window.testTone = source;
     window.testGain = gain;
     window.testDevice = 'mic-a';
     navigator.mediaDevices.getUserMedia = async () => {
@@ -760,7 +761,16 @@ async function checkSessionTransitions(browser) {
         && Math.abs(clip.metrics?.pitchAvgHz - 180) < 4 && clip.phraseScore == null
         && clip.goalMode === 'masculinization' && !game.practice.active && !game.isRecording;
     });
-    if (!saved) throw new Error('Stop Ball failed to save a labeled Practice recording with measured pitch');
+    if (!saved) {
+      const diagnostics = await p.evaluate(() => {
+        const g = window.voxGame, clip = g.recordings[0];
+        return { count: g.recordings.length, bytes: clip?.blob?.size, labeled: !!clip?.label?.includes(clip?.phrase),
+          pitch: clip?.metrics?.pitchAvgHz, minHz: clip?.metrics?.pitchMinHz, maxHz: clip?.metrics?.pitchMaxHz,
+          samples: clip?.metrics?.sampleCount, missed: g.analyzer.captureStats?.dropped,
+          practice: g.practice.active, goal: clip?.goalMode, recording: g.isRecording };
+      });
+      throw new Error('End did not save the expected practice take ' + JSON.stringify(diagnostics));
+    }
     await p.waitForSelector('#summaryOverlay.show', { timeout: 3000 });
     await checkStoppedWithClip(p);
     if (!await p.evaluate(() => !document.querySelector('#app.playing') &&
@@ -894,13 +904,40 @@ async function checkOfflinePractice(browser) {
     });
     await p.waitForFunction(() => window.voxGame.analyzer.captureStats.mode === 'sample-clock' &&
       window.voxGame.session.pitchCount > 5, { timeout: 5000 });
-    const take = async () => {
+    const take = async (skipUpdates = false) => {
       await click('practiceRecordBtn');
       await p.waitForFunction(() => window.voxGame._recordingAttempt?.metricSamples
         .filter(sample => sample.voiced).length >= 20, { timeout: 5000 });
+      if (skipUpdates) {
+        // Drop only the live callbacks. Place a second pitch inside the
+        // missing interval and look for it in the actual decoded clip.
+        await p.evaluate(() => {
+          const g = window.voxGame, capture = g.analyzer.capture;
+          if (!g._recordingAttempt.encoded) throw new Error('Expected a separate microphone encoder');
+          const receive = capture.onFrame;
+          let skipped = 0;
+          capture.onFrame = (data, end) => {
+            if (++skipped <= 20) return;
+            capture.onFrame = receive;
+            receive(data, end);
+          };
+          const tone = window.testTone;
+          tone.frequency.setValueAtTime(240, tone.context.currentTime + 0.03);
+          tone.frequency.setValueAtTime(180, tone.context.currentTime + 0.22);
+        });
+        await p.waitForFunction(() => {
+          const g = window.voxGame;
+          return !g.isRecording || (g._recordingAttempt.liveAnalysisGap && g._recordingAttempt.metricSamples.length >= 27);
+        }, { timeout: 5000 });
+        if (!await p.evaluate(() => window.voxGame.isRecording)) throw new Error('Live lag cut off microphone recording');
+      }
       await click('practiceRecordBtn');
       await p.waitForFunction(() => window.voxGame.practice.stage === 'results' &&
         window.voxGame.practiceView.result?.pitch, { timeout: 8000 });
+      if (skipUpdates && !await p.evaluate(() => {
+        const { clip, result } = window.voxGame.practiceView;
+        return clip.liveAnalysisGap && result.pitchTrack.filter(hz => Math.abs(hz - 240) < 4).length >= 3;
+      })) throw new Error('Review lost the pitch recorded during a live analysis gap');
       if (!await p.evaluate(() => {
         const g = window.voxGame;
         return g.analyzer.feedbackPaused && Math.abs(g.practiceView.result.pitch.medianHz - 180) < 4 &&
@@ -927,7 +964,7 @@ async function checkOfflinePractice(browser) {
     await click('practiceRetryBtn');
     await p.waitForFunction(() => !window.voxGame.analyzer.feedbackPaused && window.voxGame.analyzer.lastPitch > 0 &&
       !window.voxGame.practiceView.result, { timeout: 5000 });
-    await take();
+    await take(true);
     const reviewed = await p.evaluate(() => {
       const game = window.voxGame;
       const retry = game.recordings[1];

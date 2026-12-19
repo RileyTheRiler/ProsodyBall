@@ -566,9 +566,18 @@ export class VoxBallGame extends SessionController {
         const capture = a.capture;
         capture.onGap = interrupted;
         capture.onFrame = (window, end) => {
+          if (!attempt.accepts(token) || !this.isRecording) return;
           const data = captureSuffix(window, previousEnd, end);
-          if (data === null) { interrupted(); return; }
-          if (!data.length) return;
+          if (data === null) {
+            // A busy main thread can miss analysis packets while the
+            // browser still records the microphone on a separate path.
+            // A PCM recording depends on these packets and must stop.
+            const recording = attempt.encoded && this._mediaRecorder?.state === 'recording' &&
+              a.audioCtx?.state === 'running' && a.stream?.active &&
+              a.stream.getAudioTracks?.().some(t => t.readyState === 'live' && t.enabled && !t.muted);
+            if (!recording) { interrupted(); return; }
+            attempt.liveAnalysisGap = true;
+          } else if (!data.length) return;
           previousEnd = end;
           collect(data, startedAtMs + 1000 * (end - sampleStart) / this._recSampleRate);
         };
@@ -703,6 +712,7 @@ export class VoxBallGame extends SessionController {
             name: `vox-ball-${fileTs}`,
             mimeType,
             metrics,
+            liveAnalysisGap: !!attempt.liveAnalysisGap,
             label,
             phrase,
             goalMode,
