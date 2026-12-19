@@ -39,6 +39,14 @@ export function meterRGB(position, alternate) {
   });
 }
 
+// CSS and canvas share the same stops, including the neutral transition
+// in the blue and yellow palette.
+export function meterGradient(alternate) {
+  const positions = alternate ? [0, 0.5, 0.6, 1] : [0, 0.5, 1];
+  const stops = positions.map(t => 'rgb(' + meterRGB(t, alternate).join(',') + ') ' + (100 * t) + '%');
+  return 'linear-gradient(90deg, ' + stops.join(', ') + ')';
+}
+
 export function meterColor(position, alternate, alpha = 1, strength = 1, shade = 0) {
   const rgb = meterRGB(position, alternate).map(v => {
     const channel = 159 + strength*(v - 159);

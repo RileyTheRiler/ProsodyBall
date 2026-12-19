@@ -245,6 +245,20 @@ async function checkMeterLayout(page, width, height) {
     main.forEach(check);
     document.querySelectorAll('#zoomControls button').forEach(check);
     if (main.length !== 3 || Math.abs(main[0].clientWidth - main[1].clientWidth) > 1) errors.push('meter widths');
+    const bars = [...document.querySelectorAll('.meters-bar .meter-bar-bg')];
+    const palette = document.getElementById('paletteToggle');
+    const paletteButton = document.getElementById('cbToggle');
+    const colors = () => bars.map(bar => getComputedStyle(bar).backgroundImage);
+    const before = colors();
+    paletteButton.click();
+    const after = colors();
+    if (bars.length !== 2 || before[0] === 'none' || after[0] === 'none' || before[0] === after[0] ||
+        before[0] !== before[1] || after[0] !== after[1] || palette.checked !== game.colorblindMode ||
+        paletteButton.getAttribute('aria-pressed') !== String(palette.checked)) errors.push('meter palette');
+    palette.click();
+    if (colors()[0] !== before[0]) errors.push('restore meter palette');
+    const thirds = getComputedStyle(document.querySelector('[data-metric="resonance"] .meter-bar-bg'), '::before');
+    if (parseFloat(thirds.borderLeftWidth) < 1 || parseFloat(thirds.borderRightWidth) < 1) errors.push('resonance boundaries');
     toggle.click();
     main.forEach(check);
     const experimental = document.getElementById('showTone');

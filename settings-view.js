@@ -1,6 +1,7 @@
 import { normalizePortableSetting, exportPortableSettings, importPortableSettings, resetPortableSettings, portableEntries } from './settings-transfer.js';
 
 import { isGuestSession } from './safe-storage.js';
+import { meterGradient } from './voice-color.js';
 import { parseResonanceProfile, RESONANCE_PROFILE_KEY } from './resonance-metric.js';
 
 const byId = id => document.getElementById(id);
@@ -174,6 +175,7 @@ export function bindDisplaySettings(game, storage) {
   function setPalette(alt) {
     palette.checked = game.colorblindMode = alt;
     document.documentElement.classList.toggle('colorblind', alt);
+    document.documentElement.style.setProperty('--meter-gradient', meterGradient(alt));
     cbBtn.classList.toggle('active', alt);
     cbBtn.setAttribute('aria-pressed', String(alt));
   }

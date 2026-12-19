@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { colorMode, colorPosition, meterHue, meterRGB, updateBallColor } from './voice-color.js';
+import { colorMode, colorPosition, meterGradient, meterHue, meterRGB, updateBallColor } from './voice-color.js';
 import { pitchAxis } from './meter-charts.js';
 
 const clean = { lastPitch: 150, pitchConfidence: 0.9, resonancePresent: true, resonanceControl: 0.8 };
@@ -50,6 +50,15 @@ test('changing exercise or frame rate cannot change the mix', () => {
       for (let i = 0; i < fps; i++) updateBallColor(g, 1 / fps, 1000);
       assert.ok(Math.abs(g.ballHue - meterHue('blend', (pitchAxis(150) + 0.8) / 2)) < 1e-6);
       assert.ok(Math.abs(g._colorStrength - (1 - Math.exp(-10))) < 1e-6);
+    }
+  }
+});
+
+test('both meter bars use the ball colors at each interpolation stop', () => {
+  for (const alt of [false, true]) {
+    const css = meterGradient(alt);
+    for (const t of alt ? [0, 0.5, 0.6, 1] : [0, 0.5, 1]) {
+      assert.ok(css.includes('rgb(' + meterRGB(t, alt).join(',') + ') ' + (100 * t) + '%'));
     }
   }
 });
