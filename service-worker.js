@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'prosodyball-shell-';
-const CACHE_NAME = `${CACHE_PREFIX}v18`;
+const CACHE_NAME = `${CACHE_PREFIX}v20`;
 const APP_SHELL = [
   './',
   './index.html',
@@ -43,6 +43,7 @@ const APP_SHELL = [
   './pitch-analysis-worker.js',
   './pwa.js',
   './safe-storage.js',
+  './guest-session.js',
   './manifest.webmanifest',
   './icons/app-icon.svg',
   './icons/icon-192.png',

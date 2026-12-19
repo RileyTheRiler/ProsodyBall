@@ -20,6 +20,13 @@ that fit your own goals. Start with [Voice acoustics for practice and review](do
 Voice analysis runs locally in the browser. Recordings are held in memory
 for the current tab, up to 10 minutes and 64 MiB each, with up to 20 clips
 or 256 MiB total. Download a clip before deleting it, reloading or closing.
+On shared devices, choose **Guest session** from the welcome screen. This
+reloads the tab with an empty clip list and separate in-memory preferences.
+Use **Manage guest** for a fresh session between clients or to return to
+saved settings. A reload discards clips and pinned comparisons. Downloads
+remain on the device. Guest mode does not restrict access to other tabs,
+downloaded files or the regular profile on the device.
+
 Settings and calibrations can persist on this device. Check them before
 using a shared device with another client.
 

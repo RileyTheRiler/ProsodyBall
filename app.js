@@ -4,7 +4,8 @@ import { alertValue, measuredPitch, measuredResonance, LiveGuidance, roomCheckMe
 import { F3_FLOOR_HZ, hasRhoticBand, LpcEstimator, periodicEvidence, supportedFormantBand } from './formant-estimator.js';
 import { attachCapture, clippedWindow, captureSuffix } from './audio-capture.js';
 import { RecordingReview } from './recording-review.js';
-import { safeStorage } from './safe-storage.js';
+import { isGuestSession, safeStorage } from './safe-storage.js';
+import { setupGuestSession } from './guest-session.js';
 import { computeProsodyScore, computeRawProsody, getMicDiagnostics, ensureAudioContextRunning, clamp01, computeFrameReliability, normalizeAgainstPercentiles, normalizeAgainstRange, computeWeightTarget, computeAttackHardness, genderScoreToHue, computeSpectralCentroid, fitFormantDispersion, formantEstimateConfidence, computeCepstrum, computeCPP, computeGenderScoreMulti, computeModalF0Femininity, computeSibilantFemininity, dispersionToFemininity, cppToFemininity, aPosterioriSnrDb, snrToConfidence, snrTier, adaptiveOverSubtraction, NOISE_PROFILE_UPDATE_RATE, steadyStateWeight, selectResonanceMethod, FEMINIZATION_CUE_WEIGHTS, MASCULINIZATION_CUE_WEIGHTS, pitchHzToLogPosition, semitoneSpread, noiseCalibrationKeepMask, roomCheckLooksLikeSpeech, summarizeVoiceCloud, voiceMapZoneFromRules, fitPersonalRange, rangeFromExtremeSamples, summarizeClipMetrics, summarizePhraseTake, fitFormantScale, formantPatternResiduals, resonanceAbsoluteV2, poolFormantScale, resonanceScoreV1, classifyVowel, f2PositionFromResidual, normalizeResidualScale, VOWEL_TEMPLATE_FORMANTS, VOWEL_TEMPLATES, adaptVowelTemplates, ResonanceAggregator, frameValidity, formantMeasurementNoise, crossEstimatorAgreement, resonanceConfidence, RESONANCE_CONFIDENCE_FLOOR, spectralBrightness, windowHomogeneity, rhoticFromRho, residualScaleFactor, selectLpcCeiling, LPC_DEFAULT_CEILING_HZ, LPC_CEILING_CANDIDATES_HZ, LPC_CEILING_MIN_FRAMES, FORMANT_NOISE_F0_REF_HZ, formantMaskedByNoise, FORMANT_MASK_MIN_SNR_DB } from './dsp-utils.js';
 import {
   RESONANCE_METRIC_VERSION, RESONANCE_SCALE_ABSOLUTE, RESONANCE_SCALE_CONTROL,
@@ -4075,6 +4076,7 @@ export class VoxBallGame {
       this._disposables.push(() => stageObserver.disconnect());
     }
     this.setupUI();
+    setupGuestSession(this);
     const onPageHide = () => {
       this.cancelRecording('pagehide');
       this.review?.remove();
@@ -6529,7 +6531,7 @@ export class VoxBallGame {
 
     // Keyboard shortcuts
     document.addEventListener('keydown', (e) => {
-      if (e.defaultPrevented || this.review?.active || this.metricPopupOpen || e.altKey || e.ctrlKey || e.metaKey) return;
+      if (e.defaultPrevented || document.querySelector('dialog[open]') || this.review?.active || this.metricPopupOpen || e.altKey || e.ctrlKey || e.metaKey) return;
       if (e.code === 'Escape' && !sessionTools.hidden) {
         e.preventDefault();
         toggleTools(false, true);
@@ -8597,7 +8599,8 @@ export class VoxBallGame {
       now, lowTrust: this._lowTrustSecs > 1.5, delay: this.dafActive,
     });
     if (status.strip.dataset.state !== state) status.strip.dataset.state = state;
-    if (status.source.textContent !== source) status.source.textContent = source;
+    const sourceLabel = isGuestSession ? 'Guest · ' + source : source;
+    if (status.source.textContent !== sourceLabel) status.source.textContent = sourceLabel;
     if (status.resume.hidden === !!resume) status.resume.hidden = !resume;
     if (status.message.textContent !== text) {
       status.message.textContent = text;

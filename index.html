@@ -3626,7 +3626,7 @@
 
       <div class="settings-group">
         <span class="settings-label">Settings Data</span>
-        <p class="settings-hint">Back up portable preferences or restore defaults. Bulb credentials and private endpoint URLs are never exported.</p>
+        <p class="settings-hint" id="settingsDataHint">An export includes your calibration and practice preferences. Keep it private. Bulb credentials and private endpoint URLs are excluded.</p>
         <div class="settings-data-actions">
           <button class="btn btn-help btn-fill" id="exportSettingsBtn" type="button">Export</button>
           <button class="btn btn-help btn-fill" id="importSettingsBtn" type="button">Import</button>
@@ -3659,6 +3659,7 @@
         <div class="welcome-page">
           <div class="welcome-main">
             <div class="welcome-copy">
+              <p id="guestNotice" hidden>Guest session · Clips and settings clear on reload</p>
               <h2>Explore <span>your voice.</span></h2>
               <p class="welcome-intro">Follow your pitch and resonance as you speak. Record a take to hear it back and compare.</p>
               <div class="welcome-actions">
@@ -3675,6 +3676,10 @@
                 <button type="button" id="playFileBtn">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 11 7-11 7Z"/></svg>
                   Play a file with the ball
+                </button>
+                <button type="button" id="guestSessionBtn" aria-haspopup="dialog">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="8" r="4"/><path d="M2 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2m2-18v6m-3-3h6"/></svg>
+                  <span>Guest session</span>
                 </button>
               </div>
               <div class="iframe-notice" id="iframeNotice"></div>
@@ -4007,6 +4012,17 @@
       </div>
     </section>
   </div>
+
+  <dialog id="guestSessionDialog" aria-labelledby="guestTitle" aria-describedby="guestDescription guestWarnings">
+    <h2 id="guestTitle" tabindex="-1" autofocus>Practice as a guest</h2>
+    <p id="guestDescription">Start with an empty clip list and fresh settings. Guest clips, calibration and preferences last until you reload or close this tab. Your saved profile stays on this device.</p>
+    <p id="guestWarnings"></p>
+    <div class="guest-actions">
+      <button type="button" id="guestSessionStart">Start guest session</button>
+      <button type="button" id="guestSessionExit" hidden>Return to saved settings</button>
+      <button type="button" id="guestSessionBack">Back</button>
+    </div>
+  </dialog>
 
   <div id="metricPopupBackdrop">
     <section id="metricPopup" role="dialog" aria-modal="true" aria-labelledby="metricPopupTitle" aria-describedby="metricPopupDesc">

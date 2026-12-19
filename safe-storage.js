@@ -60,4 +60,7 @@ export function createSafeStorage(getBacking = () => globalThis.localStorage) {
   };
 }
 
-export const safeStorage = createSafeStorage();
+// A shared-device session must never read or probe saved preferences.
+// Decide before any controller (including auto-reconnect) is constructed.
+export const isGuestSession = new URLSearchParams(globalThis.location?.search).get('guest') === '1';
+export const safeStorage = isGuestSession ? createSafeStorage(() => null) : createSafeStorage();

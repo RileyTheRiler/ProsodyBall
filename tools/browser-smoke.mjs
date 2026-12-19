@@ -533,6 +533,54 @@ async function checkUnidentifiedInput(browser) {
 }
 
 // Run last. Stop the origin itself so neither browser can silently use the network.
+async function checkGuestSession(browser) {
+  const p = await browser.newPage();
+  const errors = [];
+  p.on('pageerror', error => errors.push(error.message));
+  try {
+    await p.setViewport({ width: 320, height: 568, isMobile: true, hasTouch: true });
+    await p.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+    await p.waitForFunction(() => !!window.voxGame);
+    await p.evaluate(() => {
+      localStorage.setItem('vox:goalMode', 'masculinization');
+      window.voxGame.recordings.push({ id: 'tab-only' });
+    });
+    await p.click('#guestSessionBtn');
+    await p.waitForSelector('#guestSessionDialog[open]');
+    if (!await p.$eval('#guestWarnings', el => el.textContent.includes('1 clip'))) throw new Error('Missing clip warning');
+    await p.keyboard.press('Escape');
+    if (!await p.evaluate(() => window.voxGame.recordings.length === 1)) throw new Error('Cancelled guest cleared clips');
+    const switchSession = async id => {
+      await p.click('#guestSessionBtn');
+      await p.waitForSelector('#guestSessionDialog[open]');
+      await Promise.all([p.waitForNavigation({ waitUntil: 'domcontentloaded' }), p.click('#' + id)]);
+      await p.waitForFunction(() => !!window.voxGame);
+    };
+    await switchSession('guestSessionStart');
+    const clean = async () => p.evaluate(async () => {
+      const { safeStorage, isGuestSession } = await import('./safe-storage.js');
+      return isGuestSession && !safeStorage.persistent && safeStorage.getItem('vox:goalMode') == null &&
+        !window.voxGame.analyzer.resonanceProfileV2 && !window.voxGame.recordings.length &&
+        !document.getElementById('guestNotice').hidden && !window.voxGame.isRunning;
+    });
+    if (!await clean()) throw new Error('Guest inherited a saved value');
+    await p.evaluate(async () => {
+      const { safeStorage } = await import('./safe-storage.js');
+      safeStorage.setItem('vox:goalMode', 'feminization');
+      window.voxGame.recordings.push({ id: 'first-guest' });
+    });
+    await switchSession('guestSessionStart');
+    if (!await clean()) throw new Error('Guest inherited an earlier session');
+    await switchSession('guestSessionExit');
+    if (errors.length || !await p.evaluate(() =>
+      window.voxGame.goalMode === 'masculinization' && document.getElementById('guestNotice').hidden &&
+      !window.voxGame.recordings.length)) throw new Error('Saved settings lost on exit ' + errors.join(', '));
+    console.log('Guest session isolation, reset, cancel and exit passed');
+  } finally {
+    await p.close();
+  }
+}
+
 async function checkOfflinePractice(browser) {
   const p = await browser.newPage();
   try {
@@ -1060,6 +1108,7 @@ try {
   }
   console.log('Storage blocked:', blocked);
   await blockedPage.close();
+  await checkGuestSession(browser);
   await checkOfflinePractice(browser);
 
   console.log(`[smoke:${browserName}] PASS`);
