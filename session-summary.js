@@ -46,6 +46,8 @@ const percent = fraction => Math.round(fraction * 100) + '%';
 
 export function liveSummary(sess) {
   const stats = [];
+  const lowTone = !sess.fromFile && sess.roomHasLowTone && !sess.roomSpeechSuspected
+    ? 'A steady low tone may affect pitch. In a quieter spot, open Settings and choose “Check room sound”.' : '';
   // A few pitched frames can be a click or the tail of a sound.
   if (sess.prosodySeconds < 0.16 || !sess.pitchCount || !sess.pitches?.total) {
     const note = sess.fromFile
@@ -53,7 +55,7 @@ export function liveSummary(sess) {
       : sess.roomSpeechSuspected
         ? 'Too little clear pitch. The room check heard talking. Try a fresh room check in quiet from Settings.'
         : 'Too little clear pitch. Check your microphone in Settings, then try a steady vowel in a quiet room.';
-    return { stats, note, groups: [] };
+    return { stats, note: lowTone ? 'Too little clear pitch. ' + lowTone : note, groups: [] };
   }
   const p = sess.pitches;
   const q10 = p.quantile(0.1), q90 = p.quantile(0.9);
@@ -74,7 +76,7 @@ export function liveSummary(sess) {
     : share + (coverage < 0.35 ? ' Limited evidence. Repeat the same vowel in quiet before comparing.'
       : ' Compare recordings of the same words at a similar pitch.');
   const position = positionWord(enough ? sess.resonanceSum / sess.resonanceWeight : null);
-  return { stats, position, note, groups: p.total >= 30 ? p.groups() : [] };
+  return { stats, position, note: lowTone ? share + ' ' + lowTone : note, groups: p.total >= 30 ? p.groups() : [] };
 }
 
 function drawDistribution(groups) {

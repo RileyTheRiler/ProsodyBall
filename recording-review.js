@@ -150,10 +150,18 @@ export function valueAt(result, track, time) {
 }
 
 export function recordingGuidance(r) {
+  if (r.lowTone && r.reason !== 'clipped' && !(r.clippedSec > 0.1)) {
+    if (r.reason === 'no-voice') return 'No clear voice pitch. A steady low tone was detected. Try a quieter spot with the mic a little closer.';
+    return 'A steady low tone in this recording may affect pitch. If you hear a hum, try a quieter spot. ' + guidanceForTake(r);
+  }
+  return guidanceForTake(r);
+}
+
+function guidanceForTake(r) {
   if (r.reason === 'clipped') return 'The signal overloaded. Move back from the mic or reduce its input level and try again.';
   if (r.reason === 'no-voice') return 'No steady pitch detected. Try recording one voice in a quiet room, with the mic a little closer.';
   if (r.reason === 'short') return 'Try a longer take. Hold a comfortable vowel for two or three seconds.';
-  if (!r.resonance) return 'There’s a pitch reading, but too little clear vowel sound for resonance. Try a steady “eh” as in “bed” for two or three seconds.';
+  if (!r.resonance) return 'There’s a pitch reading, but too little clear vowel sound for resonance. Hold any comfortable vowel for two or three seconds.';
   if (r.clippedSec > 0.1) return 'Some audio overloaded and was skipped. Try a lower input level before comparing takes.';
   if (!comparableCoverage(r) || !fullFit(r)) return 'Limited resonance evidence. For a clearer reading, repeat the same vowel at a comfortable pitch in a quiet space.';
   if (atHighPitch(r.resonance.pairedPitchHz)) {

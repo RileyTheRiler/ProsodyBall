@@ -2170,6 +2170,7 @@ export class VoxBallGame extends SessionController {
       const roomKey = this._roomCalibrationKey();
       if (roomKey) this._roomCalibration = roomSnap ? { key: roomKey, snap: roomSnap } : null;
       this.session.roomSpeechSuspected = this.analyzer.noiseCalibrationSpeechSuspected;
+      this.session.roomHasLowTone = this.analyzer.roomHasLowTone;
       this.analyzer.stop();
       cleanupPhoneMic();
       recBtn.classList.remove('visible');
@@ -2606,7 +2607,9 @@ export class VoxBallGame extends SessionController {
     const updateCalibrationReadiness = () => {
       const issue = calibrationIssue();
       if (calibrationReadiness) {
-        calibrationReadiness.textContent = issue || 'Microphone active. Calibration is ready.';
+        calibrationReadiness.textContent = issue || (this.analyzer.roomHasLowTone
+          ? 'Microphone active. A steady low tone may affect pitch. If readings jump, try a quieter spot and check the room sound again.'
+          : 'Microphone active. Calibration is ready.');
         calibrationReadiness.classList.toggle('ready', !issue);
       }
       if (recalibrateBtn) {

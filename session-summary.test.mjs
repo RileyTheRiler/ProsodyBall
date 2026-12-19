@@ -2,6 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { liveSummary, PitchDistribution } from './session-summary.js';
 
+test('the low-tone hint belongs to a live room check and retains resonance coverage', () => {
+  const sess = { ...session(), roomHasLowTone: true };
+  assert.match(liveSummary(sess).note, /% of pitched frames.*low tone/);
+  assert.match(liveSummary({ ...sess, pitchCount: 0 }).note, /Check room sound/);
+  assert.doesNotMatch(liveSummary({ ...sess, fromFile: true }).note, /low tone/);
+});
+
 function session() {
   const pitches = new PitchDistribution();
   for (let i = 0; i < 99; i++) pitches.add(160 + (i % 3));

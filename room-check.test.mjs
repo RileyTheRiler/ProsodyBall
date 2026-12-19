@@ -104,11 +104,12 @@ test('a live mains correction belongs to the current room and keeps measured low
   assert.equal(sampleRate, rate);
   const snapshot = a.exportRoomCalibration();
   assert.ok(snapshot);
-  assert.equal(typeof a._mainsRetry, 'function');
+  assert.equal(a.roomHasLowTone, true);
   assert.ok(!Object.values(snapshot).some(value => typeof value === 'function'));
   a.resetCalibration();
-  assert.equal(a._mainsRetry, null);
+  assert.equal(a.roomHasLowTone, false);
   assert.ok(a.restoreRoomCalibration(snapshot));
+  assert.equal(a.roomHasLowTone, true);
   for (const f0 of [57, 60, 125, 150, 240]) {
     const x = mainsNoise(2 * rate, rate, 60, 137 + f0, settings);
     const v = synthVowel({ f0, sampleRate, seconds: 1, formants: [570, 1710, 2850, 3990] });
@@ -123,7 +124,7 @@ test('a live mains correction belongs to the current room and keeps measured low
     assert.ok(accurate >= 45, String(f0) + ' Hz, ' + accurate + ' accurate frames');
   }
   a.stop();
-  assert.equal(a._mainsRetry, null);
+  assert.equal(a.roomHasLowTone, false);
 });
 
 test('roomCheckLooksLikeSpeech: needs pitched frames AND a moving level', () => {

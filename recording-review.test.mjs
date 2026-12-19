@@ -9,6 +9,13 @@ const result = {
 };
 const ref = referenceFor(result, 'take', 'hello');
 
+test('a detected steady tone explains uncertain pitch without displacing a clipping warning', () => {
+  assert.match(recordingGuidance({ ...result, lowTone: true }), /steady low tone/);
+  assert.match(recordingGuidance({ reason: 'no-voice', lowTone: true }), /No clear voice pitch/);
+  assert.match(recordingGuidance({ reason: 'clipped', lowTone: true }), /overloaded/);
+  assert.doesNotMatch(recordingGuidance(result), /steady low tone/);
+});
+
 test('another section is editable and disjoint even at fractional sample times', () => {
   const next = (fromSec, toSec, duration = 4) => otherSection({ fromSec, toSec }, duration);
   assert.deepEqual(next(0, 1.001, 4.003), { start: 1.01, end: 4.01 });

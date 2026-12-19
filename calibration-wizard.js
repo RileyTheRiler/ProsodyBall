@@ -661,7 +661,9 @@ export class CalibrationWizard {
     const roomDoneDesc = document.createDocumentFragment();
     roomDoneDesc.append(analyzer.noiseCalibrationSpeechSuspected
       ? 'The room sample may include talking. Check it again in quiet if the ball barely reacts.'
-      : 'Room calibrated.', document.createElement('br'), document.createElement('br'),
+      : analyzer.roomHasLowTone
+        ? 'Room calibrated. A low, steady tone may affect pitch. If readings jump, try a quieter spot and repeat Room Check.'
+        : 'Room calibrated.', document.createElement('br'), document.createElement('br'),
       'Press Next, then hold a comfortable “ah” for about two seconds. You can skip the vowel check.');
     this._setStep(
       'Step 1 of 2 · Room Check ✓',

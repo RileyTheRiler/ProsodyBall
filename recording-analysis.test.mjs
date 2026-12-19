@@ -68,9 +68,11 @@ test('pure tones at low and high pitch do not acquire formants', async () => {
 test('isolated mains lines stay quiet while vowels at the same pitches remain measurable', async () => {
   for (const f0 of [50, 60]) {
     const empty = await analyzeRecording(tone(f0));
+    assert.equal(empty.lowTone, true);
     assert.equal(empty.pitch, null);
     assert.equal(empty.resonance, null);
     const held = await analyzeRecording(vowel(f0));
+    assert.equal(held.lowTone, false);
     assert.ok(Math.abs(held.pitch.medianHz - f0) < 1);
     assert.ok(held.voicedSec > 1 && held.supportedSec > 0.8);
   }
@@ -86,6 +88,7 @@ test('a recorded pause can identify hum without rewriting samples or supplying n
     const before = x.slice();
     const result = await analyzeRecording(x);
     assert.deepEqual(x, before);
+    assert.equal(result.lowTone, true);
     assert.ok(Math.abs(result.pitch.medianHz - f0) < 2, String(f0));
     assert.ok(result.voicedSec > 0.85 && result.voicedSec < 1.15);
     for (const [start, end] of [[0, 0.9], [2.1, 3]]) {
@@ -94,6 +97,7 @@ test('a recorded pause can identify hum without rewriting samples or supplying n
       assert.equal(pause.resonance, null);
     }
     const middle = analyzeSection(result, 1.1, 1.9);
+    assert.equal(middle.lowTone, true);
     assert.ok(Math.abs(middle.pitch.medianHz - f0) < 2);
     assert.ok(middle.coverage > 0.8);
   }

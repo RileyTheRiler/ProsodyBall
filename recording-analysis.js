@@ -378,6 +378,7 @@ export function analyzeSection(whole, from, to) {
   const result = summarize(evidence, (end - start) / REVIEW_SAMPLE_RATE, whole.ceilingHz, whole.span);
   return {
     ...result, channel: whole.channel, channels: whole.channels,
+    lowTone: whole.lowTone,
     fromSec: start / REVIEW_SAMPLE_RATE, toSec: end / REVIEW_SAMPLE_RATE,
     startSec: (first * HOP + FRAME / 2 - start) / REVIEW_SAMPLE_RATE,
   };
@@ -406,6 +407,7 @@ export async function analyzeRecording(samples, {
   const retry = mainsFilter(noise, REVIEW_SAMPLE_RATE);
   const estimatePitch = frame => framePitch(frame, yin);
   const recovered = [];
+  let isolated = 0;
   const overloaded = new Uint8Array(frames);
   for (let i = 0; i < frames; i++) {
     if (checkpoint && i % 4 === 0) await checkpoint(0.03 + 0.97 * i / frames);
@@ -415,7 +417,10 @@ export async function analyzeRecording(samples, {
     const raw = estimatePitch(frame);
     if (!raw.hz && !retry) continue;
     if (retry || raw.confidence >= 0.5 || raw.hz < 70) spectrum.transform(frame);
-    if (raw.hz < 70 && isolatedMains(spectrum.magnitude, noise, BIN_HZ)) continue;
+    if (raw.hz < 70 && isolatedMains(spectrum.magnitude, noise, BIN_HZ)) {
+      isolated++;
+      continue;
+    }
     const { hz, confidence } = retry ? retry(raw, frame, spectrum.magnitude, estimatePitch) : raw;
     if (!hz) continue;
     if (!raw.hz) recovered.push(i);
@@ -481,5 +486,6 @@ export async function analyzeRecording(samples, {
     }
   }
   const evidence = { pitches, scales, hasF4, overloaded };
-  return { ...summarize(evidence, duration, ceilingHz, span), evidence };
+  return { ...summarize(evidence, duration, ceilingHz, span), evidence,
+    lowTone: !!retry || isolated * STEP >= 0.3 };
 }

@@ -1355,6 +1355,7 @@ export class VoiceAnalyzer {
   // Keep the legacy lastPitch field fresh for existing consumers.
   get currentPitch() { return this.lastPitch; }
   get pitchIsFresh() { return this.currentPitch > 0; }
+  get roomHasLowTone() { return !!this._mainsRetry; }
 
   _windowPitch(td, live, magnitude) {
     const sampleRate = this.audioCtx.sampleRate;
