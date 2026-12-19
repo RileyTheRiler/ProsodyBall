@@ -1,141 +1,182 @@
 package com.voxarcade.wear
 
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /**
- * YIN monophonic pitch detector — a faithful Kotlin port of the canonical web DSP
- * (`app.js` detectPitch + `dsp-utils.js` correctOctaveError). Time-domain, no FFT.
- *
- * The web version captures at ~44.1 kHz and decimates 2× before running YIN; the
- * native app captures at 16 kHz, so YIN runs directly at the capture rate. Returns
- * the median-filtered fundamental in Hz (0 when silent/unvoiced) and exposes a
- * per-frame [confidence] derived from the YIN CMND value.
+ * Native 16 kHz version of the browser's live YIN estimator (pitch-estimator.js).
+ * The newest sample ends the integration window at every lag. Keep scratch
+ * buffers between calls, but never bring a pitch from a previous word forward.
  */
 class PitchDetector(
-    private val sampleRate: Int = 16_000,
-    private val minHz: Float = 70f,
-    private val maxHz: Float = 400f,
+    private val sampleRate: Int = DspConstants.CAPTURE_SAMPLE_RATE_HZ,
+    private val minHz: Float = MIN_HZ,
+    private val maxHz: Float = MAX_HZ,
 ) {
-    /** 0 = unreliable, 1 = very confident (from the YIN CMND at the chosen lag). */
+    companion object {
+        const val MIN_HZ = 50f
+        const val MAX_HZ = 600f
+    }
+
     var confidence: Float = 0f
         private set
 
-    private val medianBuf = ArrayDeque<Float>()
-    private var cmnd = FloatArray(0)
-
-    /**
-     * Estimate the fundamental for one [frame] of normalized (-1..1) samples.
-     * [rms] is the frame RMS (reused for the silence gate). Returns Hz or 0.
-     */
-    fun detect(frame: FloatArray, rms: Float): Float {
-        confidence = 0f
-        val n = frame.size
-        if (n < 64) return 0f
-        if (rms < 0.012f) return 0f  // silence gate (no per-room calibration yet)
-
-        val safeMinHz = max(40f, minHz)
-        val safeMaxHz = min(600f, maxHz)
-        val minPeriod = max(2, floor(sampleRate / safeMaxHz).toInt())
-        val maxPeriod = min(floor(sampleRate / safeMinHz).toInt(), n / 2)
-        if (maxPeriod <= minPeriod) return 0f
-        val w = maxPeriod // integration window
-
-        if (cmnd.size < maxPeriod + 1) cmnd = FloatArray(maxPeriod + 1)
-        val cm = cmnd
-        cm[0] = 1f
-        var runningSum = 0.0
-
-        // Difference function via running sums of squares (avoids (a-b)^2 inner loop).
-        var sumSq0 = 0.0
-        for (i in 0 until w) sumSq0 += (frame[i] * frame[i]).toDouble()
-        var curSumSqTau = 0.0
-        for (i in 0 until w) curSumSqTau += (frame[i + 1] * frame[i + 1]).toDouble()
-
-        for (tau in 1..maxPeriod) {
-            var cross = 0.0
-            for (i in 0 until w) cross += (frame[i] * frame[i + tau]).toDouble()
-            var diff = sumSq0 + curSumSqTau - 2 * cross
-            if (diff < 0) diff = 0.0
-            runningSum += diff
-            cm[tau] = (diff * tau / (if (runningSum == 0.0) 1.0 else runningSum)).toFloat()
-            if (tau < maxPeriod) {
-                val removeVal = frame[tau]
-                val addVal = frame[tau + w]
-                curSumSqTau = curSumSqTau - removeVal * removeVal + addVal * addVal
-            }
-        }
-
-        // Absolute threshold: first dip below the YIN threshold, walked to its minimum.
-        var bestTau = -1
-        var tau = minPeriod
-        while (tau <= maxPeriod) {
-            if (cm[tau] < YIN_THRESHOLD) {
-                while (tau + 1 <= maxPeriod && cm[tau + 1] < cm[tau]) tau++
-                bestTau = tau
-                break
-            }
-            tau++
-        }
-        if (bestTau < 0) {
-            var minVal = Float.POSITIVE_INFINITY
-            for (t in minPeriod..maxPeriod) if (cm[t] < minVal) { minVal = cm[t]; bestTau = t }
-            if (minVal > 0.4f) return 0f // likely unvoiced
-        }
-
-        bestTau = correctOctaveError(cm, bestTau, maxPeriod)
-
-        // Parabolic interpolation for sub-sample accuracy.
-        var period = bestTau.toFloat()
-        val cmndAtBest = cm[bestTau]
-        if (bestTau in 1 until maxPeriod) {
-            val a = cm[bestTau - 1]; val b = cm[bestTau]; val c = cm[bestTau + 1]
-            val denom = 2 * (a - 2 * b + c)
-            if (abs(denom) > 1e-10f) period = bestTau + (a - c) / denom
-        }
-        if (period <= 0f) return 0f
-
-        val rawHz = sampleRate / period
-        confidence = max(0f, min(1f, 1f - cmndAtBest * PITCH_CONFIDENCE_FACTOR))
-
-        // 7-frame median suppresses octave jumps / transient blips.
-        medianBuf.addLast(rawHz)
-        if (medianBuf.size > 7) medianBuf.removeFirst()
-        if (medianBuf.size < 3) return rawHz
-        val sorted = medianBuf.sorted()
-        return sorted[sorted.size / 2]
-    }
+    private var samples = DoubleArray(0)
+    private var cmnd = DoubleArray(0)
+    private var diff = DoubleArray(0)
+    private val alpha = 1.0 - exp(-2 * PI * 1400 / sampleRate)
 
     fun reset() {
-        medianBuf.clear()
         confidence = 0f
+        samples.fill(0.0)
     }
 
-    /**
-     * Recover the true (longer) period when YIN's first-below-threshold rule latched
-     * onto a 2×/3× harmonic — common for deep voices with a weak fundamental dip.
-     */
-    private fun correctOctaveError(cm: FloatArray, bestTau: Int, maxPeriod: Int): Int {
-        if (bestTau <= 0) return bestTau
-        val limit = min(maxPeriod, cm.size - 1)
-        val baseVal = cm[bestTau]
-        if (baseVal < 0.05f) return bestTau // confident dip — leave it alone
-        var m = 2
-        while (m * bestTau <= limit) {
-            val t = m * bestTau
-            val v = cm[t]
-            val isLocalMin = v <= cm[t - 1] && (t + 1 > limit || v <= cm[t + 1])
-            if (isLocalMin && v < RELAXED_THRESHOLD && v <= baseVal + 0.02f) return t
-            m++
+    /** [rms] is the level of this whole input frame. Return zero on a gap. */
+    fun detect(frame: FloatArray, rms: Float): Float {
+        confidence = 0f
+        if (!rms.isFinite() || rms < 0.012f || frame.size < 64 ||
+            !(minHz > 0 && maxHz > minHz && maxHz < sampleRate / 2)) return 0f
+        val low = max(2, floor(sampleRate / maxHz).toInt())
+        val high = min(ceil(sampleRate / minHz).toInt(), frame.size / 2 - 1)
+        if (high <= low) return 0f
+        val size = min((.020 * sampleRate).roundToInt(), frame.size - high - 1)
+        val n = min(frame.size, size + high + 1 + ceil(.003 * sampleRate).toInt())
+        if (samples.size < n) samples = DoubleArray(n)
+        if (diff.size < high + 2) {
+            diff = DoubleArray(high + 2)
+            cmnd = DoubleArray(high + 2)
         }
-        return bestTau
+
+        var sum = 0.0
+        var power = 0.0
+        for (i in 0 until n) {
+            val v = frame[frame.lastIndex - i].toDouble()
+            if (!v.isFinite()) return 0f
+            samples[i] = v
+            if (i < size) {
+                sum += v
+                power += v * v
+            }
+        }
+        val rawVariance = power / size - sum * sum / size / size
+
+        // Low-pass the pitch channel only. Brightness still sees the original audio.
+        repeat(2) {
+            var y = samples[n - 1]
+            for (i in n - 2 downTo 0) {
+                y += alpha * (samples[i] - y)
+                samples[i] = y
+            }
+        }
+        sum = 0.0
+        power = 0.0
+        for (i in 0 until size) {
+            sum += samples[i]
+            power += samples[i] * samples[i]
+        }
+        val variance = power / size - sum * sum / size / size
+        if (variance <= max(0.012 * 0.012, .005 * rawVariance)) return 0f
+
+        cmnd[0] = 1.0
+        var cumulative = 0.0
+        for (lag in 1..high + 1) {
+            var difference = 0.0
+            for (i in 0 until size) {
+                val delta = samples[i] - samples[i + lag]
+                difference += delta * delta
+            }
+            diff[lag] = difference
+            cumulative += difference
+            cmnd[lag] = if (cumulative > 0) difference * lag / cumulative else 1.0
+        }
+        // Avoid reporting a subharmonic for a clean tone above the detector's range.
+        for (lag in 2 until low) {
+            if (cmnd[lag] < .02 && isMinimum(lag)) return 0f
+        }
+        var best = 0
+        for (lag in low..high) {
+            if (!isMinimum(lag)) continue
+            if (best == 0 || cmnd[lag] < cmnd[best]) best = lag
+            if (cmnd[lag] < DspConstants.YIN_THRESHOLD) break
+        }
+        if (best == 0 || cmnd[best] >= .3) return 0f
+
+        // A vowel can emphasize an upper harmonic. Compare troughs near
+        // multiples of the fractional lag to prevent rounding bias.
+        val original = trough(best)
+        val period = refine(best)
+        if (original > .012) {
+            search@ for (multiple in 2..5) {
+                val target = (multiple * period).roundToInt()
+                val margin = max(2, (.02 * target).roundToInt())
+                for (lag in target - margin..min(high, target + margin)) {
+                    if (!isMinimum(lag)) continue
+                    val next = trough(lag)
+                    if (next < original * .5 && original - next > .012 &&
+                        (original - next > .05 || fundamentalPresent(lag, n, variance))) {
+                        best = lag
+                        break@search
+                    }
+                }
+            }
+        }
+        var lag = refine(best)
+        val trust = (1 - cmnd[best] * DspConstants.PITCH_CONFIDENCE_FACTOR).coerceIn(0.0, 1.0)
+        if (trust <= .35 || sampleRate / lag < minHz * .999 || sampleRate / lag > maxHz * 1.001) return 0f
+
+        // The most recent 14 ms can refine a glide when they contain two
+        // periods. Preserve the harmonic and reject a conflicting refinement.
+        if (2 * lag <= .014 * sampleRate) {
+            val recent = (.014 * sampleRate).roundToInt()
+            for (k in best - 1..best + 1) {
+                var older = 0.0
+                for (i in recent until size) {
+                    val delta = samples[i] - samples[i + k]
+                    older += delta * delta
+                }
+                diff[k] -= .5 * older
+            }
+            val updated = refine(best)
+            if (abs(updated - lag) < .003 * lag) lag = updated
+        }
+        confidence = trust.toFloat()
+        return (sampleRate / lag).toFloat().coerceIn(minHz, maxHz)
     }
 
-    private companion object {
-        const val YIN_THRESHOLD = 0.15f
-        const val PITCH_CONFIDENCE_FACTOR = 3.3f
-        const val RELAXED_THRESHOLD = 0.35f
+    private fun isMinimum(lag: Int) = cmnd[lag] <= cmnd[lag - 1] && cmnd[lag] < cmnd[lag + 1]
+
+    private fun refine(lag: Int): Double {
+        val curvature = diff[lag - 1] - 2 * diff[lag] + diff[lag + 1]
+        if (curvature <= 1e-16) return lag.toDouble()
+        return lag + ((diff[lag - 1] - diff[lag + 1]) / (2 * curvature)).coerceIn(-1.0, 1.0)
+    }
+
+    private fun trough(lag: Int): Double {
+        val reduction = .25 * (refine(lag) - lag) * (diff[lag - 1] - diff[lag + 1])
+        return if (diff[lag] > 0) cmnd[lag] * max(0.0, 1 - reduction / diff[lag]) else 0.0
+    }
+
+    private fun fundamentalPresent(lag: Int, n: Int, variance: Double): Boolean {
+        val period = refine(lag)
+        val cycles = floor(n / period).toInt()
+        if (cycles < 2) return false
+        val length = (cycles * period).roundToInt()
+        var re = 0.0
+        var im = 0.0
+        for (i in 0 until length) {
+            val x = 2 * PI * i / length
+            val y = samples[i] * (1 - cos(x))
+            re += y * cos(cycles * x)
+            im += y * sin(cycles * x)
+        }
+        return 2 * (re * re + im * im) > .004 * length * length * variance
     }
 }
