@@ -70,3 +70,37 @@ test('old samples cannot keep silence voiced or override a new note', () => {
 test('a narrower search range cannot force an upper harmonic into a lower octave', () => {
   assert.equal(estimatePitchYin(sine(330), { sampleRate: 48000, maxHz: 250 }).hz, 0);
 });
+
+test('an out-of-band third harmonic does not make a 260 Hz vowel appear an octave lower', async () => {
+  const { synthVowel } = await import('./tools/synth-vowel.mjs');
+  for (const sampleRate of [22050, 44100, 48000]) {
+    for (const [f0, scale] of [[260, 1.06], [260 * 2 ** (-1 / 12), 1]]) {
+      const pcm = synthVowel({ sampleRate, f0, seconds: 0.4,
+        formants: [730, 1090, 2440, 3400, 4500].map(f => f * scale) });
+      for (let i = 0; i + 4096 <= pcm.length; i += Math.round(0.02 * sampleRate)) {
+        for (const live of [true, false]) {
+          const { hz } = estimatePitchYin(pcm.subarray(i, i + 4096), { sampleRate, live });
+          assert.ok(Math.abs(hz - f0) < 1, JSON.stringify({ sampleRate, f0, hz, i, live }));
+        }
+      }
+    }
+  }
+});
+
+test('a coherent lower note survives the fractional harmonic check', () => {
+  for (const sampleRate of [16000, 22050, 44100, 48000, 96000]) {
+    for (const f0 of [220, 245, 260, 310]) {
+      for (const harmonic of [3, 5]) {
+        for (const low of [false, true]) {
+          const samples = Float32Array.from({ length: 4096 }, (_, i) => {
+            const t = 2 * Math.PI * f0 * i / sampleRate;
+            return .48 * (Math.sin(harmonic * t) + .2 * (Math.sin(t) + Math.cos((harmonic + 1) * t))
+              + (low ? .15 * Math.sin(t / 2) : 0));
+          });
+          const { hz } = estimatePitchYin(samples, { sampleRate });
+          assert.ok(Math.abs(hz - (low ? f0 / 2 : f0)) < 2, JSON.stringify({ sampleRate, f0, harmonic, low, hz }));
+        }
+      }
+    }
+  }
+});

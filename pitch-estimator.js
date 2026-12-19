@@ -125,6 +125,7 @@ export function estimatePitchYin(input, {
   // the fractional period to avoid compounding sample-rounding errors.
   // Require substantially stronger evidence and take the first match.
   // A pure tone has near-ties at every integer multiple of its period.
+  const initial = best;
   const original = trough(best);
   const period = refinePeriod(diff, best, high + 1);
   check: for (let multiple = 2; multiple <= 5 && original > 0.012; multiple++) {
@@ -137,6 +138,25 @@ export function estimatePitchYin(input, {
           (original - next > 0.05 || fundamentalPresent(lag))) {
         best = lag;
         break check;
+      }
+    }
+  }
+  // If a strong upper harmonic places the first accepted trough at 2/3
+  // of a period, the integer-multiple check above can jump directly
+  // to two periods. Check for a much deeper intervening minimum.
+  if (original > 0.012) {
+    const nearExact = Math.min(0.012, original / 4);
+    const end = best !== initial && trough(best) < nearExact
+      ? best - 1 : Math.min(high, Math.round(5 * period));
+    for (let lag = initial + 1; lag <= end; lag++) {
+      if (cmnd[lag] > cmnd[lag - 1] || cmnd[lag] >= cmnd[lag + 1]) continue;
+      // Leave true integer multiples to the existing octave checks.
+      if (Math.abs(lag - Math.round(lag / period) * period) <= Math.max(2, 0.02 * lag)) continue;
+      const next = trough(lag);
+      if (next < nearExact &&
+          (original - next > 0.05 || fundamentalPresent(lag))) {
+        best = lag;
+        break;
       }
     }
   }
