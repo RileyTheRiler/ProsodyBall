@@ -107,6 +107,21 @@ const FORMANT_REACQUIRE_FRAMES = 4;
 // F4 admission bounds for the downsampled-LPC path (RESONANCE_REDESIGN.md §1.6). See the
 // assignment loop in _resonanceLPC for why they are tighter than the F1-F3 bounds.
 const F4_CEILING_HZ = 4800;
+// THE SHOWN SCALE'S OWN SOLVE. The limits above (poles ≤ 5000 Hz, F3 ≤ 4500, F4 ≤ 4800) and the
+// ceiling are fixed for the speaker the app calibrated, so when that speaker brightens their
+// resonance, their upper formants leave the admitted band and the scale stops following.
+// Measured on LibriSpeech sentences resynthesised with every formant raised (Praat "Change
+// gender", pitch kept; Praat itself reads 1.081 and 1.167): the shown scale moved ×1.056 for
+// +8% and ×1.073 for +16%, and one bright voice read 11% DARKER. Raising the ceiling alone did
+// nothing, because the limits are absolute. So the shown scale gets a second solve whose ceiling
+// follows the speaker's own pooled scale (ceiling = RING_CEILING_PER_DELTA_F × ΔF; 5512.5 Hz at
+// the reference ΔF of 1078 Hz) and whose limits sit at 0.95 × that ceiling. Vowel naming keeps the
+// canonical solve, unchanged. Measured: +8% → ×1.062, +16% → ×1.112, no voice reads darker;
+// Hillenbrand shown-scale p90 |error| 5.0 → 4.6%; vowel naming identical; ~2% more time per frame.
+const RING_CEILING_PER_DELTA_F = 5512.5 / 1078;
+const RING_CEILING_MIN_HZ = 4500;
+const RING_CEILING_MAX_HZ = 7000;
+const RING_LIMIT_FRACTION = 0.95;
 // F3 admission floor. 2000 Hz is v1's, unchanged; the canonical path uses the lower one so a
 // rhotic F3 is reachable at all (P&B adult-male /ɝ/ F3 = 1690 Hz). 1500 Hz sits below every
 // published adult F3 including the rhotic and above every published adult F2 except /i/ and
@@ -321,6 +336,9 @@ export class VoiceAnalyzer {
     this.formantScaleFitQuality = 0;
     this.formantScaleFormantsUsed = 0;
     this._scalePool = [];        // rolling window of per-frame weighted ΔF + confidence
+    this._ringScalePool = [];    // the same, from the shown scale's own solve (RING_CEILING_PER_DELTA_F)
+    this.ringCeilingHz = 0;      // that solve's ceiling; 0 until the speaker's scale is known
+    this._ringDeltaF = 0;
 
     // ------ Phase 2: vowel conditioning (docs/RESONANCE_REDESIGN.md §5) ------
     // Also instrumented only. None of this reaches the interface: §6 is explicit that the
@@ -433,6 +451,7 @@ export class VoiceAnalyzer {
     this._lastValidRef = [0, 0, 0, 0];
     this._lastValidRefAge = [Infinity, Infinity, Infinity, Infinity];
     this._lpcSolveCount = 0;             // LPC solves this session; tools/estimator-budget.mjs
+    this._ringSolveCount = 0;            // the ring's own solves (pooled frames only)
     // Cross-estimator agreement (§3.4). The secondaries never redefine the scale; they produce
     // this one number and nothing else.
     this.crossEstimatorAgreement = null; // null = no check has run yet
@@ -834,6 +853,9 @@ export class VoiceAnalyzer {
     this.formantScaleFitQuality = 0;
     this.formantScaleFormantsUsed = 0;
     this._scalePool = [];
+    this._ringScalePool = [];
+    this.ringCeilingHz = 0;
+    this._ringDeltaF = 0;
     this.formantPatternNormalized = [];
     this.formantPatternScaleFactor = 0;
     this.vowelId = null;
@@ -865,6 +887,7 @@ export class VoiceAnalyzer {
     this._lastValidRef = [0, 0, 0, 0];
     this._lastValidRefAge = [Infinity, Infinity, Infinity, Infinity];
     this._lpcSolveCount = 0;
+    this._ringSolveCount = 0;
     this.crossEstimatorAgreement = null;
     this.crossCheckDeltaFHz = { cepstral: 0, harmonic: 0 };
     this._crossPool = { cepstral: [], harmonic: [] };
@@ -2905,6 +2928,7 @@ export class VoiceAnalyzer {
       });
       if (this._scalePool.length > FORMANT_SCALE_POOL_FRAMES) this._scalePool.shift();
     }
+    this._updateRingScale();
 
     // ---- 5. Cross-estimator check, at reduced rate (§3.4) -----------------------------
     // The secondaries do not vote and never touch the value. They answer one question — is the
@@ -3066,15 +3090,19 @@ export class VoiceAnalyzer {
 
     this.resonanceSuppressed = false;
     this.resonanceSuppressReason = 'ok';
-    this.formantScaleHz = pooled.deltaF;
-    this.apparentVtlV2Cm = 35000 / (2 * pooled.deltaF);
+    // The shown scale comes from its own solve (see RING_CEILING_PER_DELTA_F); naming keeps the
+    // canonical pool. Whether anything is shown at all is still the canonical pool's decision.
+    const shownDeltaF = this._ringDeltaF > 0 ? this._ringDeltaF : pooled.deltaF;
+    this.formantScaleHz = shownDeltaF;
+    this.apparentVtlV2Cm = 35000 / (2 * shownDeltaF);
     this.formantPattern = formantPatternResiduals(scaleInputs, pooled.deltaF);
     // ---- THE TWO SCALES, computed once, here (§4) ----------------------------------
     // `resonanceAbsolute` is what the perception model and every cross-speaker or cross-device
     // comparison read. `resonanceControl` is that same reading expressed inside a span, and it
     // is what the ball, the HUD and the haptics read. They are one measurement viewed twice —
-    // there is no second estimator, no second smoother and no second suppression decision.
-    this.resonanceAbsolute = resonanceAbsoluteV2(pooled.deltaF);
+    // there is no second smoother and no second suppression decision. (The scale itself comes
+    // from the shown-scale solve, which differs from the canonical one only in its ceiling.)
+    this.resonanceAbsolute = resonanceAbsoluteV2(shownDeltaF);
     this.resonanceControl = resonanceControl(this.resonanceAbsolute, this.resonanceSpan);
     this.resonancePresent = this.resonanceControl != null;
 
@@ -3488,7 +3516,35 @@ export class VoiceAnalyzer {
   // cutoff 0.9·ceiling is the old 0.45·dsRate, and the order rule is unchanged. That identity
   // is what lets v1 stay byte-identical while the canonical path moves to a chosen ceiling,
   // and it is asserted rather than argued: see resonance-estimator-discipline.test.mjs.
-  _resonanceLPC({ ceilingHz = LPC_DEFAULT_CEILING_HZ } = {}) {
+  // The shown scale's solve: at a ceiling that follows the speaker's pooled scale, with the
+  // admission limits scaled to it (RING_CEILING_PER_DELTA_F). Same validity gate and weights as
+  // the canonical pool, so it adds evidence on exactly the frames the canonical pool would.
+  _updateRingScale() {
+    if (!this.frameValid || this.rhoticFrame) return;
+    const ceilingHz = this.ringCeilingHz || LPC_DEFAULT_CEILING_HZ;
+    const r = this._resonanceLPC({ ceilingHz, limitsFollowCeiling: true });
+    this._ringSolveCount++;     // kept apart from _lpcSolveCount (the naming path's one solve per frame)
+    const m = (r && r.measured) || [0, 0, 0, 0];
+    const v = frameValidity(m, { bandwidths: r.bandwidths, residual: r.modelResidual });
+    const f = v.accepted || m;
+    if (v.valid !== false && (f[2] > 0 || f[3] > 0)) {
+      const fit = fitFormantScale(f);
+      if (fit.deltaF > 0) {
+        this._ringScalePool.push({
+          deltaF: fit.deltaF,
+          weight: Math.max(1e-3, this.canonicalConfidence * this.canonicalSteadiness * fit.fitQuality),
+        });
+        if (this._ringScalePool.length > FORMANT_SCALE_POOL_FRAMES) this._ringScalePool.shift();
+      }
+    }
+    this._ringDeltaF = poolFormantScale(this._ringScalePool).deltaF;
+    if (this._ringDeltaF > 0) {
+      this.ringCeilingHz = Math.max(RING_CEILING_MIN_HZ,
+        Math.min(RING_CEILING_MAX_HZ, RING_CEILING_PER_DELTA_F * this._ringDeltaF));
+    }
+  }
+
+  _resonanceLPC({ ceilingHz = LPC_DEFAULT_CEILING_HZ, limitsFollowCeiling = false } = {}) {
     const td = this.timeDomainData;
     const N = td.length;
     const sampleRate = this.audioCtx.sampleRate;
@@ -3588,6 +3644,10 @@ export class VoiceAnalyzer {
     // Find roots of A(z) = 1 - a[1]z^-1 - a[2]z^-2 - ...
     // Equivalent polynomial: z^order - a[1]z^(order-1) - ... - a[order] = 0
     const { rootsRe, rootsIm, converged } = this._findLPCRoots(a, order);
+    // Absolute limits for the canonical solve; the shown scale's solve scales them with its ceiling.
+    const poleMaxHz = limitsFollowCeiling ? RING_LIMIT_FRACTION * ceilingHz : 5000;
+    const f3MaxHz = limitsFollowCeiling ? RING_LIMIT_FRACTION * ceilingHz : 4500;
+    const f4MaxHz = limitsFollowCeiling ? RING_LIMIT_FRACTION * ceilingHz : F4_CEILING_HZ;
 
     // Extract formants from roots: each complex conjugate pair with positive
     // imaginary part gives a formant frequency and bandwidth
@@ -3606,7 +3666,7 @@ export class VoiceAnalyzer {
       // pole up as F1. /ɑ/ at F0 180 reached the F1 slot as 1079 Hz on every frame and read as
       // /æ/; /ɛ/ lost its 536 Hz F1 entirely and abstained. Above F1 a pole that narrow is
       // still treated as a line, not a resonance, so nothing else changes.
-      if (freq >= 90 && freq <= 5000 && bw > 0 && bw < 600) {
+      if (freq >= 90 && freq <= poleMaxHz && bw > 0 && bw < 600) {
         formants.push({ freq, bw, narrow: bw <= F1_LOCK_MAX_BW_HZ });
       }
     }
@@ -3632,9 +3692,9 @@ export class VoiceAnalyzer {
           f1 = fm.freq; f1Bw = fm.bw;
         } else if (f2 === 0 && fm.freq >= 600 && fm.freq <= 3500 && fm.freq > f1 + minSep) {
           f2 = fm.freq; f2Bw = fm.bw;
-        } else if (f3 === 0 && fm.freq >= f3FloorHz && fm.freq <= 4500 && fm.freq > f2 + minSep) {
+        } else if (f3 === 0 && fm.freq >= f3FloorHz && fm.freq <= f3MaxHz && fm.freq > f2 + minSep) {
           f3 = fm.freq; f3Bw = fm.bw;
-        } else if (f3 > 0 && f4 === 0 && fm.freq >= 3000 && fm.freq <= F4_CEILING_HZ
+        } else if (f3 > 0 && f4 === 0 && fm.freq >= 3000 && fm.freq <= f4MaxHz
                  && fm.freq > f3 + minSep && fm.bw < F4_MAX_BW_HZ) {
         // --- F4 (docs/RESONANCE_REDESIGN.md §1.6, §5) ---
         // F4 sits inside the band this path already analyses -- after 4x decimation the
