@@ -97,6 +97,15 @@ const FORMANT_STALE_FRAMES = 12;
 // Half the span YIN reads (20 ms of signal + the 50 Hz lag = ~43 ms), so the resonance stage's
 // voicing check is centred on the LPC window's centre. See VoiceAnalyzer._resonanceVoicing.
 const RESONANCE_VOICING_HALF_SPAN_S = 0.0215;
+// The deepest YIN dip the resonance stage still reads as voiced (displayed pitch: 0.30, and a
+// confidence above 0.4, i.e. a dip under ~0.18). Creaky and irregular phonation, mostly at vowel
+// edges and phrase ends, gives shallow dips: on LibriSpeech dev-clean 12% of frames inside stressed
+// vowels had no dip under 0.30 and 8% one between 0.18 and 0.30, up to 39% and 17% for some
+// speakers. Those frames' formants name vowels as well as any others (28.6% vs 28.5% correct), so
+// rejecting them only cost labels. At 0.45: stressed content-word vowels named right 28.0 -> 29.5%
+// (tools/connected-speech-benchmark.mjs); Hillenbrand and the synthetic checks unchanged. With no
+// pitch check at all the same benchmark reaches only 29.1%, so looser than this buys nothing.
+const RESONANCE_VOICING_MAX_CMND = 0.45;
 // Frames a canonical formant may go unmeasured before its tracker restarts from the next
 // measurement instead of gliding to it. Below the stale bound on purpose: a pause too short to
 // clear the reading (~67 ms and up) is still long enough for the next vowel to be a different
@@ -1459,8 +1468,9 @@ export class VoiceAnalyzer {
   // latency (tools/pitch-accuracy.mjs). Only the canonical/v2 stream uses this check; the
   // legacy v1 path keeps its gate on displayed pitch so its golden vectors stay valid.
   //
-  // Same estimator, same level floor and the same speech gate as detectPitch(); only the audio
-  // differs. Returns { hz, confidence }.
+  // Same estimator, level floor and speech gate as detectPitch(); the audio differs, and so does
+  // how shallow a dip still counts (RESONANCE_VOICING_MAX_CMND: creaky voice). Any dip under that
+  // is voiced for this stage, whatever its confidence. Returns { hz, confidence }.
   _resonanceVoicing() {
     const td = this.timeDomainData;
     const sr = this.audioCtx.sampleRate;
@@ -1469,6 +1479,8 @@ export class VoiceAnalyzer {
       sampleRate: sr,
       minRms: this.isCalibrated ? Math.max(this.pitchRoomFloor * 1.5, this.noiseFloor * 0.8) : 0.015,
       workspace: this._resonanceVoicingWorkspace,
+      maxCmnd: RESONANCE_VOICING_MAX_CMND,
+      minConfidence: -1,
     });
     if (!this.isSpeechFrame) return { hz: 0, confidence: 0 };
     return { hz: result.hz, confidence: result.confidence };
@@ -1892,7 +1904,7 @@ export class VoiceAnalyzer {
     // to the centred check.
     const v1Voiced = pitch > 0 && this.pitchConfidence > 0.4 && this.vowelLikelihood > 0.25;
     const resVoicing = this.vowelLikelihood > 0.25 ? this._resonanceVoicing() : { hz: 0, confidence: 0 };
-    this.resonanceVoiced = resVoicing.hz > 0 && resVoicing.confidence > 0.4;
+    this.resonanceVoiced = resVoicing.hz > 0;
     // The F0 v2 is given: displayed pitch when there is one (it has been through octave
     // correction), else the centred estimate.
     const resPitch = pitch > 0 ? pitch : resVoicing.hz;

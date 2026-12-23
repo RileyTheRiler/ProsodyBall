@@ -7,6 +7,10 @@ const silence = Object.freeze({ hz: 0, confidence: 0 });
 export function estimatePitchYin(input, {
   sampleRate, minHz = 50, maxHz = 600, minRms = 1e-5,
   threshold = YIN_THRESHOLD, confidenceFactor = PITCH_CONFIDENCE_FACTOR,
+  // The deepest normalised-difference dip still read as periodic, and the confidence a result
+  // must beat. Displayed pitch keeps the defaults. The resonance stage's voicing check loosens
+  // both: irregular (creaky) phonation gives shallow dips but formants as good as any frame's.
+  maxCmnd = 0.3, minConfidence = 0.35,
   workspace = {},
 } = {}) {
   if (!input?.length || !Number.isFinite(sampleRate) || sampleRate <= 0 ||
@@ -80,7 +84,7 @@ export function estimatePitchYin(input, {
     if (!best || v < cmnd[best]) best = lag;
     if (v < threshold) break;
   }
-  if (!best || cmnd[best] >= 0.3) return silence;
+  if (!best || cmnd[best] >= maxCmnd) return silence;
 
   // Compare interpolated troughs. Comparing only integer lags favors an
   // octave-down result whenever the true period falls between two samples.
@@ -117,7 +121,7 @@ export function estimatePitchYin(input, {
   }
   const hz = rate / refinePeriod(diff, best, high + 1);
   const confidence = Math.max(0, Math.min(1, 1 - cmnd[best] * confidenceFactor));
-  if (hz < minHz * .999 || hz > maxHz * 1.001 || !(confidence > 0.35)) return silence;
+  if (hz < minHz * .999 || hz > maxHz * 1.001 || !(confidence > minConfidence)) return silence;
   return { hz: Math.max(minHz, Math.min(maxHz, hz)), confidence };
 }
 
