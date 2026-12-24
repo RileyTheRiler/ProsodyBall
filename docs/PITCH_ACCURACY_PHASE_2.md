@@ -21,7 +21,32 @@ and excludes the frame from voiced statistics. Only the separate display
 and spectral reference fields can hold an earlier note. A periodic sound,
 including a hum, can still produce a pitch. The speech filter is optional.
 
-## Measurements
+## Current glide check
+
+The live readout now gives extra weight to the latest 14 ms **only** when
+that interval covers two or more periods of the accepted note. It can move
+the interpolated period by less than 0.3%. Voicing, the choice of harmonic
+and confidence use the full window. Recorded reviews and the centered
+voicing check for resonance keep their original time weighting.
+
+The benchmark sweeps eight rising and falling contours through five
+resonator configurations in 360 ms, sampling 17 times per contour. The
+counts below include missed readings. The reference is the frequency of
+the excitation at the end of the input buffer. A difference of at most
+50 cents counts as agreement.
+
+| Sample rate | Uniform weighting | Recent weighting | Agreement at a 15 ms delay, both |
+|---|---:|---:|---:|
+| 22.05 kHz | 445/680 | 472/680 | 676/680 |
+| 44.1 kHz | 442/680 | 475/680 | 677/680 |
+| 48 kHz | 437/680 | 476/680 | 674/680 |
+
+Neither version made an error over 300 cents on these synthetic glides.
+The unshifted 22.05 kHz Rainbow Passage comparison remained at 212/322,
+with 3/236 false voiced frames. This change mainly affects fast glides.
+The benchmark cannot establish latency on a particular microphone or phone.
+
+## Original Phase 2 measurements
 
 The Phase 1 column comes from a local snapshot taken before the Phase 2
 detector changes. The original `be7f6cc` sweep exceeded five cents on 844
@@ -76,7 +101,10 @@ its RMS supplied as the measured pitch room floor. These tests isolate
 the detector. Real room calibration, varied speakers, breathy and irregular
 voices and microphone processing still need independent measurement.
 
-## Downstream limits
+## Downstream limits at Phase 2
+
+For current resonance tests, see [voice acoustics](VOICE_ACOUSTICS.md)
+and [recorded review](RECORDING_REVIEW.md).
 
 The legacy 4,096 and 735 sample hops at 22.05 kHz represent about 186 ms
 and 33 ms. The live replay alternates 367 and 368 samples. Regression bands

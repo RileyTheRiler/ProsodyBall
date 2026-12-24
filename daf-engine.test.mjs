@@ -39,7 +39,10 @@ class FakeNode {
     this.disconnectCount = 0;
   }
   connect(dest) { this.outputs.push(dest); return dest; }
-  disconnect() { this.disconnectCount++; this.outputs = []; }
+  disconnect(destination) {
+    this.disconnectCount++;
+    this.outputs = destination ? this.outputs.filter(node => node !== destination) : [];
+  }
 }
 
 class FakeCtx {
@@ -125,22 +128,23 @@ test('outputLatencyMs never substitutes baseLatency for a missing outputLatency'
   assert.equal(outputLatencyMs({ baseLatency: 0.01 }), null);
 });
 
-test('a wired sink leaves the slider setting roughly honest', () => {
+test('a short output estimate adds to the programmed delay', () => {
   const d = describeEffectiveDelay(75, 6);
   assert.equal(d.total, 81);
   assert.equal(d.wireless, false);
   assert.equal(d.status, 'good');
 });
 
-test('Bluetooth latency pushes a normal setting out of the useful range', () => {
+test('a slow output reports a partial estimate and an available five-millisecond slider position', () => {
   const d = describeEffectiveDelay(75, 184);
   assert.equal(d.total, 259);
   assert.equal(d.wireless, true);
   assert.equal(d.status, 'long');
   assert.match(d.text, /259 ms/);
-  assert.match(d.text, /16 ms or less/, 'there is still slider headroom at 184ms');
-  assert.match(d.text, /already supply the whole delay/,
-    'a sink past the minimum is doing the DAF itself — explain why the number is so small');
+  assert.match(d.text, /15 ms or less/, '16 ms is unavailable on a 5 ms slider');
+  assert.match(d.text, /Mic and processing delays are extra/);
+  assert.doesNotMatch(d.text, /You hear|wireless|Bluetooth|useful range/i);
+  assert.equal(describeEffectiveDelay(75, Infinity).total, null);
 });
 
 test('a moderately slow sink is reported as fixable by lowering the slider', () => {
@@ -165,7 +169,7 @@ test('a sink slower than the whole window cannot be rescued by the slider', () =
   assert.match(d.text, /Wired or USB-C/);
 });
 
-test('zero delay on a fast sink is flagged as too short, not as fine', () => {
+test('zero delay on a fast sink shows how to try a longer delay', () => {
   const d = describeEffectiveDelay(0, 5);
   assert.equal(d.total, 5);
   assert.equal(d.status, 'short');
@@ -236,16 +240,27 @@ test('sink control but an empty device list is a reconnect prompt', () => {
   assert.equal(d.canFix, false);
 });
 
-test('no sink control explains the A2DP dead end and names the real fix', () => {
+test('no output control points to system settings without guessing which Bluetooth profile is in use', () => {
   const d = diagnoseSilentOutput({ canSelectSink: false });
   assert.equal(d.cause, 'no-sink-control');
   assert.equal(d.canFix, false);
-  assert.match(d.text, /A2DP/);
+  assert.match(d.text, /device settings/);
+  assert.doesNotMatch(d.text, /A2DP|only fix/);
   assert.match(d.text, /Wired or USB-C/);
 });
 
 test('diagnoseSilentOutput defaults to the phone case when told nothing', () => {
   assert.equal(diagnoseSilentOutput().cause, 'no-sink-control');
+});
+
+test('an output can be selected before connecting the microphone', async () => {
+  const ctx = new FakeCtx();
+  ctx.setSinkId = async id => { ctx.sinkId = id; };
+  const daf = new DafEngine();
+  assert.equal(await daf.setOutputDevice('headphones', ctx), true);
+  assert.equal(ctx.sinkId, 'headphones');
+  assert.equal(daf.active, false);
+  assert.equal(ctx.created.length, 0);
 });
 
 test('setOutputDevice resolves false when the browser has no setSinkId', async () => {
@@ -428,6 +443,8 @@ test('a soft limiter guards against clipping on a hot mic', () => {
 test('stop() fades out, then disconnects every node', async () => {
   const ctx = new FakeCtx();
   const source = new FakeNode('source');
+  const analyzer = new FakeNode('analyzer');
+  source.connect(analyzer);
   const daf = new DafEngine();
   daf.start(ctx, source);
   const nodes = [daf.input, daf.delay, daf.filter, daf.limiter, daf.gain];
@@ -439,6 +456,7 @@ test('stop() fades out, then disconnects every node', async () => {
   assert.equal(nodes.some((n) => n.disconnectCount > 0), false, 'not yet torn down');
 
   await new Promise((r) => setTimeout(r, 80));
+  assert.deepEqual(source.outputs, [analyzer]);
   for (const n of nodes) {
     assert.equal(n.disconnectCount, 1, `${n.kind} disconnected exactly once`);
   }

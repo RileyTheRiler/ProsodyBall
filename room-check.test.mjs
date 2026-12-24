@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
+import { analyzerFor, gaussianNoise } from './tools/frame-validity.mjs';
+import { synthVowel } from './tools/synth-vowel.mjs';
+import { measuredResonance } from './live-feedback.js';
 
 // Installs the Web Audio mock (serves the real spectrum of the current audio chunk).
 await import('./tools/run-eval-harness.mjs');
@@ -12,6 +15,50 @@ const wav = createRequire(import.meta.url)('node-wav');
 const fixture = wav.decode(fs.readFileSync(new URL('./fixtures/audio-eval/rainbow_passage.wav', import.meta.url)));
 const SPEECH = fixture.channelData[0];
 const SR = fixture.sampleRate;
+
+for (const level of [0, 0.002]) {
+  test(`a louder word cannot teach the room the voice during a pause (noise RMS ${level})`, async () => {
+    const calibration = level ? gaussianNoise(44100, level, 233) : null;
+    const { a, advance, window, hop, sampleRate } = await analyzerFor(calibration, { capture: true });
+    const source = synthVowel({ f0: 185, sampleRate, seconds: 1, formants: [570, 1710, 2850, 3990] });
+    const audio = gaussianNoise(3 * sampleRate, level, 157);
+    for (let i = 0; i < source.length; i++) {
+      audio[i + sampleRate / 5] += source[i];
+      audio[i + 1.6 * sampleRate] += 0.3 * source[i];
+    }
+    const roomPower = () => a.noiseSpectralProfile?.reduce((sum, x) => sum + x * x, 0) ?? a.voiceBandNoisePow;
+    let before, quiet, good = 0;
+    for (let i = 0; i + window <= audio.length; i += hop) {
+      advance(audio, i, hop / sampleRate);
+      const now = (i + window) / sampleRate;
+      if (now < 1.1) before = roomPower();
+      if (now < 1.58) quiet = roomPower();
+      if (now > 2 && now < 2.5 && measuredResonance(a, a.lastAnalysisAt) != null
+          && Math.abs(a.formantScaleHz / 1140 - 1) <= .05) good++;
+    }
+    assert.ok(before > 0 && quiet < before * 1.25, `room power jumped from ${before} to ${quiet}`);
+    assert.ok(good >= 25, `only ${good} reliable updates on the quieter word`);
+    assert.ok(a.snrDbSmoothed < 10, 'room level should recover during final silence');
+    assert.equal(a._roomFft, null, 'capture already supplied the instantaneous spectrum');
+  });
+}
+
+for (const capture of [true, false]) {
+  test(`rechecking a silent room immediately after speech excludes old energy (capture ${capture})`, async () => {
+    const { a, advance, window, hop, sampleRate } = await analyzerFor(null, { capture });
+    const play = audio => {
+      for (let i = 0; i + window <= audio.length; i += hop) advance(audio, i, hop / sampleRate);
+    };
+    play(synthVowel({ f0: 215, sampleRate, seconds: .4 }));
+    assert.ok(a.lastPitch > 0);
+    a.resetCalibration();
+    a.noiseCalibrationDuration = .4;
+    play(new Float32Array(sampleRate * .6));
+    assert.ok(a.isCalibrated);
+    assert.ok(a.noiseSpectralProfile?.every(x => x === 0));
+    assert.equal(!!a._roomFft, !capture);
+  });
+}
 
 // Seeded so the test is deterministic: a fan-like mix of white and low-passed noise.
 function fanNoise(seconds, level, seed = 1) {
@@ -141,6 +188,14 @@ test('a room calibration is never applied to a different analysis grid, or over 
   fallback.resetCalibration();
   fallback.finalizeNoiseCalibration(); // nothing measured
   assert.equal(fallback.exportRoomCalibration(), null, 'a fallback floor is not a room measurement');
+  const rollback = fallback.exportRoomCalibration({ includeFallback: true });
+  fallback.resetCalibration();
+  fallback.pitchRoomFloor = .4;
+  assert.equal(fallback.restoreRoomCalibration(rollback), false);
+  assert.equal(fallback.restoreRoomCalibration(rollback, { includeFallback: true }), true);
+  assert.equal(fallback.pitchRoomFloor, rollback.pitchRoomFloor);
+  assert.equal(fallback.noiseSpectralProfile, null);
+  assert.equal(fallback.exportRoomCalibration(), null);
 });
 
 test('the room calibration key names the device and its processing, and is null without one', async () => {

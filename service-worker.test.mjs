@@ -68,6 +68,14 @@ test('offline navigation serves the cached page without replaying a server redir
   assert.match(await response.text(), /HTML/);
 });
 
+test('an offline phone deep link opens the phone page and leaves the code out of the cache key', async () => {
+  globalThis.fetch = async () => { throw new Error('offline'); };
+  caches.match = async key => new Response(key);
+  const url = self.location.origin + '/voice/phone.html?room=ABC123';
+  const response = await dispatchFetch({ method: 'GET', mode: 'navigate', url });
+  assert.equal(await response.text(), './phone.html');
+});
+
 test('every app-shell file the worker precaches exists (a missing one fails the whole install)', async () => {
   shellRequests.length = 0;
   let installed;
@@ -86,7 +94,7 @@ test('the installed shell covers local page assets, module imports, workers and 
   await install;
   const root = new URL('./', import.meta.url);
   const cached = new Set(shellRequests.map(path => new URL(path, root).href));
-  const pending = new Set(['index.html', 'pitch-analysis-worker.js'].map(path => new URL(path, root).href));
+  const pending = new Set(['index.html', 'phone.html', 'pitch-analysis-worker.js'].map(path => new URL(path, root).href));
   for (const href of pending) {
     assert.ok(cached.has(href), 'Missing offline dependency: ' + href);
     if (!/\.(html|js)$/.test(href)) continue;

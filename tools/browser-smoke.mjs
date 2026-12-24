@@ -3,6 +3,9 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer';
+import { checkRecordingReview } from './review-browser-check.mjs';
+import { checkSettings } from './settings-browser-check.mjs';
+import { checkPhone } from './phone-browser-check.mjs';
 
 const browserName = process.env.BROWSER || 'chrome'; // chrome | firefox
 const port = Number(process.env.PORT || 4173);
@@ -29,6 +32,42 @@ function killServer() {
 function assertRectInsideViewport(name, rect, width, height) {
   if (rect.top < -0.5 || rect.left < -0.5 || rect.right > width + 0.5 || rect.bottom > height + 0.5) {
     throw new Error(`${name} escaped ${width}x${height} viewport: ${JSON.stringify(rect)}`);
+  }
+}
+
+// A light forced palette can erase CSS histograms and the backing of
+// transparent canvases whose pixels have already been painted in light ink.
+async function checkSystemColors(page) {
+  if (browserName !== 'chrome') return;
+  const session = await page.createCDPSession();
+  try {
+    await session.send('Emulation.setEmulatedMedia', {
+      features: [{ name: 'forced-colors', value: 'active' }],
+    });
+    const bad = await page.evaluate(() => {
+      if (!matchMedia('(forced-colors: active)').matches) return ['color emulation'];
+      const failures = [];
+      const style = key => getComputedStyle(document.querySelector(key));
+      const sample = document.createElement('span');
+      document.getElementById('summaryBars').append(sample);
+      const bar = getComputedStyle(sample);
+      if (bar.forcedColorAdjust !== 'none' || bar.backgroundColor === 'rgba(0, 0, 0, 0)') {
+        failures.push('distribution bars');
+      }
+      sample.remove();
+      for (const selector of ['.metric-card-canvas', '#metricPopupCanvas', '#practiceCanvas', '#reviewCanvas']) {
+        const plot = style(selector);
+        if (plot.forcedColorAdjust !== 'none' || plot.backgroundColor === 'rgba(0, 0, 0, 0)') failures.push(selector);
+      }
+      if (style('.welcome-copy h2 span').webkitTextFillColor === 'rgba(0, 0, 0, 0)') failures.push('welcome');
+      if (style('#voicePlayBtn .play-mark').forcedColorAdjust !== 'none') failures.push('play icon');
+      return failures;
+    });
+    if (bad.length) throw new Error('Forced color check failed for ' + bad.join(', '));
+    console.log('Forced-color charts, histogram, heading and playback icon passed');
+  } finally {
+    await session.send('Emulation.setEmulatedMedia', { features: [] });
+    await session.detach();
   }
 }
 
@@ -115,6 +154,16 @@ async function checkResonanceSpanNotice(page) {
 // where no scroll reaches (at 768 and 740 px a click on it simply timed out).
 async function checkHudLayout(page, width, height, mobile) {
   await page.setViewport({ width, height, deviceScaleFactor: 1, isMobile: mobile, hasTouch: mobile });
+  // Switching emulation modes reloads the page. Recreate the in-session
+  // toolbar after that reload or the phone pass only exercises the menu.
+  await page.waitForFunction(() => !!window.voxGame);
+  await page.evaluate(async () => {
+    document.getElementById('app').classList.add('playing');
+    document.getElementById('welcomeOverlay').classList.add('hidden');
+    for (const el of document.querySelectorAll('.hud-setting')) { el.hidden = false; el.style.display = ''; }
+    document.getElementById('sessionTimer').classList.add('active');
+    await document.fonts.ready;
+  });
   const result = await page.evaluate(() => {
     const visible = (el) => {
       const r = el.getBoundingClientRect();
@@ -153,6 +202,85 @@ async function checkHudLayout(page, width, height, mobile) {
   });
   if (result.overlaps.length || result.unreachable.length || result.legacyRecRendered || result.timerHeight > 28) {
     throw new Error(`top bar broken at ${width}x${height}: ${JSON.stringify(result)}`);
+  }
+  // Keep the core session controls within one tap. All other tools should be
+  // reachable even when a short screen requires scrolling the disclosure.
+  const errors = await page.evaluate(() => {
+    const problems = [];
+    const testTarget = (id, mayScroll) => {
+      const el = document.getElementById(id);
+      if (mayScroll) el.scrollIntoView({ block: 'nearest' });
+      const r = el.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      if (r.top < -1 || r.left < -1 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1 ||
+          r.height < 43 || r.width < 43 || !hit || !el.contains(hit)) problems.push(id);
+    };
+    for (const id of ['startBtn', 'voiceRecBtn', 'voicePlayBtn', 'recordingsBtn', 'settingsBtn',
+      'practiceBtn', 'toolsBtn', 'helpBtn']) testTarget(id, false);
+    document.getElementById('toolsBtn').click();
+    for (const id of ['teleprompterModeSelect', 'teleprompterCustomBtn', 'audioUploadBtn',
+      'vibToggle', 'cameraBtn', 'dafBtn', 'cbToggle', 'homeBtn']) testTarget(id, true);
+    document.getElementById('toolsBtn').click();
+    return problems;
+  });
+  if (errors.length) throw new Error(`missing or undersized controls at ${width}x${height}: ${errors.join(', ')}`);
+}
+
+async function checkMeterLayout(page, width, height) {
+  const problems = await page.evaluate(async () => {
+    const errors = [];
+    const game = window.voxGame;
+    const toggle = document.getElementById('metersExpandToggle');
+    const panel = document.getElementById('metersExpanded');
+    const main = [...document.querySelectorAll('.meters-bar button')];
+    const check = (el) => {
+      const r = el.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      if (!el.contains(hit) || r.width < 43 || r.height < 43 || r.x < -1 || r.right > innerWidth + 1 ||
+          el.scrollWidth > el.clientWidth + 1 || r.top < -1 || r.bottom > innerHeight + 1) {
+        errors.push([el.id || el.dataset.metric, r.toJSON()]);
+      }
+    };
+    game.resize();
+    main.forEach(check);
+    document.querySelectorAll('#zoomControls button').forEach(check);
+    if (main.length !== 3 || Math.abs(main[0].clientWidth - main[1].clientWidth) > 1) errors.push('meter widths');
+    toggle.click();
+    main.forEach(check);
+    const more = panel.querySelector('details');
+    more.open = true;
+    if (panel.scrollWidth > panel.clientWidth + 1 || panel.clientHeight < 90) errors.push('chart area');
+    for (const el of panel.querySelectorAll('select,summary,.metric-card')) {
+      el.scrollIntoView({ block: 'center', behavior: 'instant' });
+      if (el.clientHeight < panel.clientHeight) check(el);
+    }
+    more.open = false;
+    panel.scrollTop = 0;
+    game._sizeExpandedCanvases();
+    game._updateExpandedMetrics();
+    toggle.click();
+    return errors;
+  });
+  if (problems.length) throw new Error('Meters at ' + width + 'x' + height + ' ' + JSON.stringify(problems));
+
+  // A real keyboard activation must move focus, keep the toolbar inert
+  // while the chart is open and restore focus after Escape.
+  const selector = '.meter[data-metric="resonance"]';
+  await page.focus(selector);
+  await page.keyboard.press('Enter');
+  const reached = await page.evaluate(() => {
+    const close = document.getElementById('metricPopupClose');
+    const rect = close.getBoundingClientRect();
+    const frame = document.getElementById('metricPopup');
+    return document.activeElement === close && document.getElementById('app').inert &&
+      frame.scrollWidth <= frame.clientWidth + 1 && rect.bottom <= innerHeight &&
+      close.contains(document.elementFromPoint(rect.x + 22, rect.y + 22)) &&
+      document.getElementById('metricPopupWindow').textContent.includes('range');
+  });
+  if (!reached) throw new Error('Cannot reach chart close at ' + width + 'x' + height);
+  await page.keyboard.press('Escape');
+  if (!await page.$eval(selector, el => el === document.activeElement && !document.getElementById('app').inert)) {
+    throw new Error('Missing focus after closing chart');
   }
 }
 
@@ -234,13 +362,16 @@ async function checkMobileLayout(page, width, height) {
       rect: { top: rect.top, right: rect.right, bottom: rect.bottom, left: rect.left },
       closeRect: { top: closeRect.top, right: closeRect.right, bottom: closeRect.bottom, left: closeRect.left },
       clientHeight: panel.clientHeight,
+      overflow: panel.scrollWidth > panel.clientWidth + 1,
+      cramped: [...panel.querySelectorAll('button,select,input[type="number"]')].some(control =>
+        control.getClientRects().length && control.getBoundingClientRect().height < 43),
       scrollHeight: panel.scrollHeight,
       scrollTop: panel.scrollTop,
     };
   });
   assertRectInsideViewport('Alerts panel', alerts.rect, width, height);
   assertRectInsideViewport('Alerts close button', alerts.closeRect, width, height);
-  if (alerts.scrollHeight <= alerts.clientHeight || alerts.scrollTop <= 0) {
+  if (alerts.overflow || alerts.cramped || alerts.scrollHeight <= alerts.clientHeight || alerts.scrollTop <= 0) {
     throw new Error(`Alerts panel is not scrollable at ${width}x${height}: ${JSON.stringify(alerts)}`);
   }
   await page.click('#vibCloseBtn');
@@ -269,7 +400,143 @@ async function installTestMicrophone(p) {
   });
 }
 
+async function checkInputCancellation(browser) {
+  const p = await browser.newPage();
+  const errors = [];
+  p.on('pageerror', err => errors.push(err.message));
+  try {
+    await p.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+    await installTestMicrophone(p);
+    await p.evaluate(() => {
+      const mic = navigator.mediaDevices.getUserMedia;
+      navigator.mediaDevices.getUserMedia = async () => {
+        navigator.mediaDevices.getUserMedia = mic;
+        const stream = await mic();
+        window.abandonedTrack = stream.getTracks()[0];
+        return new Promise(resolve => { window.allowOldMic = () => resolve(stream); });
+      };
+    });
+    await p.click('#playBtn');
+    await p.waitForSelector('#inputDialog[open]', { timeout: 4000 });
+    await p.click('#cancelInput');
+    if (!await p.evaluate(() => !window.voxGame._isStarting && !window.voxGame.analyzer.audioCtx))
+      throw new Error('Cancelled permission left input open');
+    await p.click('#playBtn');
+    await p.waitForSelector('#calibrationOverlay.show', { timeout: 4000 });
+    await p.evaluate(() => window.allowOldMic());
+    await p.waitForFunction(() => window.abandonedTrack.readyState === 'ended' &&
+      window.voxGame.analyzer.stream?.getAudioTracks()[0].readyState === 'live', { timeout: 3000 });
+    await p.click('#calSkipBtn');
+    await p.waitForFunction(() => window.voxGame.isRunning, { timeout: 4000 });
+    await p.click('#voiceRecBtn');
+    await p.waitForFunction(() => window.voxGame.isRecording, { timeout: 4000 });
+    const released = await p.evaluate(() => {
+      const game = window.voxGame;
+      const track = game.analyzer.stream.getAudioTracks()[0];
+      const ctx = game.analyzer.audioCtx;
+      window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+      return !game.isRunning && !game.isRecording && !game.analyzer.audioCtx &&
+        track.readyState === 'ended' && ctx.state === 'closed';
+    });
+    await p.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+    if (!released || errors.length || !await p.evaluate(() =>
+      !document.getElementById('app').classList.contains('playing') && !window.voxGame.recordings.length)) {
+      throw new Error('Input cleanup failed ' + errors.join(', '));
+    }
+    console.log('Late microphone permission, cancellation, retry and page exit passed');
+  } finally {
+    await p.close();
+  }
+}
+
 // Exercise the real session buttons and audio graph without requiring mic access.
+async function checkTeleprompter(p) {
+  await p.click('#helpBtn');
+  await p.click('.help-tab[data-tab="rainbow"]');
+  await p.click('#showRainbow');
+  const line = () => p.$eval('#teleprompterOverlay', b => b.textContent);
+  const first = await line();
+  if (!first.startsWith('When the sunlight')) throw new Error('missing Rainbow Passage');
+  await p.keyboard.press('Space');
+  const second = await line();
+  if (second === first) throw new Error('Space did not advance the text');
+  await p.click('#promptPrevious');
+  if (await line() !== first) throw new Error('previous line did not restore the text');
+  await p.click('#toolsBtn');
+  await p.select('#teleprompterModeSelect', 'custom');
+  await p.waitForSelector('#promptEditor[open]');
+  await p.keyboard.type('Retry');
+  await p.keyboard.press('Escape');
+  await p.waitForFunction(() => document.activeElement.id === 'toolsBtn');
+  if (!await p.evaluate(() => !window.voxGame.isRecording &&
+      document.getElementById('teleprompterModeSelect').value === 'rainbow') || await line() !== first)
+    throw new Error('cancel changed the passage or started a recording');
+
+  await p.click('#toolsBtn');
+  await p.click('#teleprompterCustomBtn');
+  await p.keyboard.type('Read this line.\nOne more line');
+  await p.click('#promptSave');
+  await p.waitForFunction(() => document.activeElement.id === 'teleprompterOverlay');
+  await p.keyboard.press('ArrowLeft');
+  if (await line() !== 'One more line') throw new Error('custom text did not wrap to the last line');
+  await p.click('#teleprompterOverlay');
+  if (await line() !== 'Read this line.') throw new Error('tap did not advance to the first line');
+  await p.click('#toolsBtn');
+  await p.click('#teleprompterCustomBtn');
+  await p.click('#promptClear');
+  await p.click('#promptSave');
+  await p.waitForFunction(() => document.getElementById('teleprompterStack').hidden &&
+    document.activeElement.id === 'toolsBtn' && window.voxGame.teleprompter.custom === '');
+}
+
+async function checkMonitoring(p) {
+  // The connected test mic is silent. Substitute only the output selector
+  // so cancellation and changes of route exercise the real audio graph.
+  await p.click('#toolsBtn');
+  await p.click('#dafBtn');
+  await p.waitForSelector('#dafPanel.show');
+  await p.evaluate(async () => {
+    const g = window.voxGame;
+    const toggle = document.getElementById('dafEnableToggle');
+    const ctx = g.analyzer.audioCtx;
+    if (g.dafActive || toggle.checked || toggle.disabled) throw new Error('unexpected initial monitor state');
+    let output = '';
+    const calls = [];
+    Object.defineProperty(ctx, 'sinkId', { configurable: true, get: () => output });
+    let finish;
+    Object.defineProperty(ctx, 'setSinkId', { configurable: true, value: async id => {
+      calls.push(id);
+      if (id === 'missing') throw new Error('test output unavailable');
+      if (id === 'slow') await new Promise(resolve => { finish = resolve; });
+      output = id;
+    } });
+    g.dafOutputDeviceId = 'missing';
+    if (await g.delayPanel.start() || g.dafEnabled || g.dafActive || toggle.checked)
+      throw new Error('a missing device let monitoring start');
+    g.dafOutputDeviceId = 'slow';
+    const cancelled = g.delayPanel.start();
+    toggle.click();
+    g.dafOutputDeviceId = '';
+    const replacement = g.delayPanel.start();
+    if (g.dafActive || calls.join() !== 'missing,slow') throw new Error('overlapping output switches');
+    finish();
+    if (await cancelled || !await replacement || output !== '' || !g.dafActive ||
+        calls.join() !== 'missing,slow,') throw new Error('cancelled output still connected');
+    g.currentSpeech = {};
+    g._syncReviewAudio();
+    if (g.dafActive || !toggle.checked) throw new Error('monitoring continued during a spoken cue');
+    g.currentSpeech = null;
+    g._syncReviewAudio();
+    if (!g.dafActive) throw new Error('monitoring did not resume');
+    navigator.mediaDevices.dispatchEvent(new Event('devicechange'));
+    if (g.dafActive || g.dafEnabled || toggle.checked) throw new Error('monitoring continued on device change');
+    toggle.click();
+    if (!g.dafActive) throw new Error('monitoring did not restart on request');
+  });
+  await p.keyboard.press('Escape');
+  await p.waitForFunction(() => document.activeElement.id === 'toolsBtn');
+}
+
 async function checkSessionTransitions(browser) {
   const p = await browser.newPage();
   try {
@@ -301,6 +568,54 @@ async function checkSessionTransitions(browser) {
       { timeout: 8000 });
     await click('calSkipBtn');
     await running();
+    // Cancel *after* a second room measurement has already changed the
+    // floor. The warning screen must not commit the voice as room sound.
+    const before = await p.evaluate(() => {
+      window.testGain.gain.value = .16;
+      return window.voxGame.analyzer.pitchRoomFloor;
+    });
+    await click('settingsBtn');
+    await click('recalibrateBtn');
+    await p.waitForSelector('#calibrationOverlay.show');
+    await click('calNextBtn');
+    await p.waitForFunction(() => window.voxGame.analyzer.isCalibrated &&
+      window.voxGame.analyzer.pitchRoomFloor > .06 &&
+      document.getElementById('calSkipBtn').style.display !== 'none', { timeout: 9000 });
+    await p.evaluate(() => { window.testGain.gain.value = 0; });
+    await p.keyboard.press('Escape');
+    await p.waitForFunction(prior => {
+      const g = window.voxGame;
+      return !g.calibrationWizard.isWizardLoopActive && g.analyzer.isCalibrated &&
+        g.analyzer.pitchRoomFloor === prior && document.activeElement.id === 'settingsBtn';
+    }, { timeout: 4000 }, before);
+    // Readiness screens are untimed. Cancel before the first vowel.
+    await click('settingsBtn');
+    await click('guidedResonanceBtn');
+    await p.waitForSelector('#calibrationOverlay.show');
+    await click('calNextBtn');
+    await p.waitForFunction(() => document.getElementById('calNextBtn').textContent === 'Start vowel');
+    await click('calCloseBtn');
+    await p.waitForFunction(() => document.activeElement.id === 'settingsBtn' &&
+      !window.voxGame.calibrationWizard.isWizardLoopActive);
+    await checkTeleprompter(p);
+    await checkMonitoring(p);
+    // Exercise both a camera in use and permission arriving after leaving.
+    // Never request real camera access, even in a headed smoke test.
+    await p.evaluate(() => {
+      const mic = navigator.mediaDevices.getUserMedia;
+      navigator.mediaDevices.getUserMedia = async options => {
+        if (!options.video) return mic(options);
+        const canvas = document.createElement('canvas');
+        const stream = canvas.captureStream();
+        const previous = window.testCamera;
+        window.testCamera = stream.getVideoTracks()[0];
+        if (previous) await new Promise(resolve => { window.allowCamera = resolve; });
+        return stream;
+      };
+    });
+    await p.click('#toolsBtn');
+    await p.click('#cameraBtn');
+    await p.waitForSelector('#cameraModal.show', { timeout: 3000 });
     await click('practiceBtn');
     await p.evaluate(() => {
       const game = window.voxGame;
@@ -309,11 +624,17 @@ async function checkSessionTransitions(browser) {
     });
     await click('homeBtn');
     await p.waitForFunction(() => !window.voxGame.isRunning);
+    if (!await p.evaluate(() => window.testCamera.readyState === 'ended' &&
+        !document.getElementById('cameraVideo').srcObject)) throw new Error('camera still running on Home');
     await click('playBtn');
     await running();
+    await p.click('#toolsBtn');
+    await p.click('#cameraBtn');
+    await p.waitForFunction(() => !!window.allowCamera, { timeout: 3000 });
     const failures = await p.evaluate(() => {
       const game = window.voxGame;
       const errors = [];
+      if (game.dafEnabled || game.dafActive) errors.push('Monitoring resumed without permission');
       if (!game.analyzer.noiseSpectralProfile) errors.push('Home lost measured profile');
       if (game.practice.active || document.getElementById('practicePanel').classList.contains('show'))
         errors.push('Practice remained open');
@@ -324,6 +645,9 @@ async function checkSessionTransitions(browser) {
       return errors;
     });
     await p.waitForSelector('#summaryOverlay.show');
+    await p.evaluate(() => window.allowCamera());
+    await p.waitForFunction(() => window.testCamera.readyState === 'ended' &&
+      !document.querySelector('#cameraModal.show'), { timeout: 3000 });
     if (!await p.$eval('#summaryNote', el => el.textContent.includes('heard talking')))
       failures.push('lost calibration warning');
     if (failures.length) throw new Error(failures.join(', '));
@@ -340,7 +664,7 @@ async function checkSessionTransitions(browser) {
       return !a.waitingForRoomCheck && a.isCalibrated && a.captureStats.frames > 0;
     }, { timeout: 5000 });
 
-    // Stop Ball must flush and score a real MediaRecorder take even without Done.
+    // Stop Ball must flush and label a real MediaRecorder take even without Done.
     await click('practiceBtn');
     await p.evaluate(() => {
       if (window.voxGame.practice.stage === 'goal') {
@@ -370,9 +694,23 @@ async function checkSessionTransitions(browser) {
       const game = window.voxGame;
       const clip = game.recordings[0];
       return game.recordings.length === 1 && clip.blob.size > 0 && clip.label?.includes(clip.phrase)
-        && Number.isFinite(clip.phraseScore?.score) && !game.practice.active && !game.isRecording;
+        && Math.abs(clip.metrics?.pitchAvgHz - 180) < 4 && clip.phraseScore == null
+        && clip.goalMode === 'masculinization' && !game.practice.active && !game.isRecording;
     });
-    if (!saved) throw new Error('Stop Ball failed to save and score the Practice recording');
+    if (!saved) throw new Error('Stop Ball failed to save a labeled Practice recording with measured pitch');
+    await p.waitForSelector('#summaryOverlay.show', { timeout: 3000 });
+    if (!await p.evaluate(() => !document.querySelector('#app.playing') &&
+      !document.getElementById('metersPanel').getClientRects().length && document.activeElement.id === 'summaryTitle' &&
+      !document.getElementById('summaryReviewBtn').hidden && document.getElementById('summaryGrid').textContent.includes('180 Hz')))
+      throw new Error('Summary lost its recording, focus or pitch, or retained live controls');
+    await p.evaluate(() => {
+      navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('Denied', 'NotAllowedError'); };
+    });
+    await p.click('#summaryAgainBtn');
+    await p.waitForFunction(() => !window.voxGame._isStarting && !window.voxGame.isRunning &&
+      document.querySelector('#errorBanner.show')?.textContent.includes('permission denied') &&
+      document.querySelector('#welcomeOverlay:not(.hidden)') && !document.querySelector('#summaryOverlay.show') &&
+      document.getElementById('reviewFileBtn').getClientRects().length > 0, { timeout: 5000 });
     await p.reload({ waitUntil: 'domcontentloaded' });
     const restored = await p.evaluate(() => window.voxGame.goalMode === 'masculinization' &&
       document.getElementById('goalModeSelect').value === 'masculinization' && !window.voxGame.recordings.length);
@@ -382,8 +720,7 @@ async function checkSessionTransitions(browser) {
   }
 }
 
-// An input that reports no device ID (the phone mic over WebRTC) cannot show that the
-// microphone changed, so it gets one room check per page, and later sessions reuse it.
+// A local input without an ID reuses its room check for the page. New phone pairings always recheck.
 async function checkUnidentifiedInput(browser) {
   const p = await browser.newPage();
   try {
@@ -418,6 +755,54 @@ async function checkUnidentifiedInput(browser) {
 }
 
 // Run last. Stop the origin itself so neither browser can silently use the network.
+async function checkGuestSession(browser) {
+  const p = await browser.newPage();
+  const errors = [];
+  p.on('pageerror', error => errors.push(error.message));
+  try {
+    await p.setViewport({ width: 320, height: 568, isMobile: true, hasTouch: true });
+    await p.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+    await p.waitForFunction(() => !!window.voxGame);
+    await p.evaluate(() => {
+      localStorage.setItem('vox:goalMode', 'masculinization');
+      window.voxGame.recordings.push({ id: 'tab-only' });
+    });
+    await p.click('#guestSessionBtn');
+    await p.waitForSelector('#guestSessionDialog[open]');
+    if (!await p.$eval('#guestWarnings', el => el.textContent.includes('1 clip'))) throw new Error('Missing clip warning');
+    await p.keyboard.press('Escape');
+    if (!await p.evaluate(() => window.voxGame.recordings.length === 1)) throw new Error('Cancelled guest cleared clips');
+    const switchSession = async id => {
+      await p.click('#guestSessionBtn');
+      await p.waitForSelector('#guestSessionDialog[open]');
+      await Promise.all([p.waitForNavigation({ waitUntil: 'domcontentloaded' }), p.click('#' + id)]);
+      await p.waitForFunction(() => !!window.voxGame);
+    };
+    await switchSession('guestSessionStart');
+    const clean = async () => p.evaluate(async () => {
+      const { safeStorage, isGuestSession } = await import('./safe-storage.js');
+      return isGuestSession && !safeStorage.persistent && safeStorage.getItem('vox:goalMode') == null &&
+        !window.voxGame.analyzer.resonanceProfileV2 && !window.voxGame.recordings.length &&
+        !document.getElementById('guestNotice').hidden && !window.voxGame.isRunning;
+    });
+    if (!await clean()) throw new Error('Guest inherited a saved value');
+    await p.evaluate(async () => {
+      const { safeStorage } = await import('./safe-storage.js');
+      safeStorage.setItem('vox:goalMode', 'feminization');
+      window.voxGame.recordings.push({ id: 'first-guest' });
+    });
+    await switchSession('guestSessionStart');
+    if (!await clean()) throw new Error('Guest inherited an earlier session');
+    await switchSession('guestSessionExit');
+    if (errors.length || !await p.evaluate(() =>
+      window.voxGame.goalMode === 'masculinization' && document.getElementById('guestNotice').hidden &&
+      !window.voxGame.recordings.length)) throw new Error('Saved settings lost on exit ' + errors.join(', '));
+    console.log('Guest session isolation, reset, cancel and exit passed');
+  } finally {
+    await p.close();
+  }
+}
+
 async function checkOfflinePractice(browser) {
   const p = await browser.newPage();
   try {
@@ -429,6 +814,7 @@ async function checkOfflinePractice(browser) {
     if (await fetch(baseUrl).then(() => true, () => false)) throw new Error('Smoke origin still online');
     await p.reload({ waitUntil: 'domcontentloaded' });
     await p.waitForFunction(() => !!window.voxGame, { timeout: 5000 });
+    await checkRecordingReview(p, { offline: true });
     await installTestMicrophone(p);
     const click = id => p.evaluate(key => document.getElementById(key).click(), id);
     await click('playBtn');
@@ -449,10 +835,34 @@ async function checkOfflinePractice(browser) {
       await p.waitForFunction(() => window.voxGame._recordingAttempt?.metricSamples
         .filter(sample => sample.voiced).length >= 20, { timeout: 5000 });
       await click('practiceRecordBtn');
-      await p.waitForFunction(() => window.voxGame.practice.stage === 'results', { timeout: 8000 });
+      await p.waitForFunction(() => window.voxGame.practice.stage === 'results' &&
+        window.voxGame.practiceView.result?.pitch, { timeout: 8000 });
+      if (!await p.evaluate(() => {
+        const g = window.voxGame;
+        return g.analyzer.feedbackPaused && Math.abs(g.practiceView.result.pitch.medianHz - 180) < 4 &&
+          !g.practiceView.result.resonance && document.getElementById('practiceSpacing').textContent === '—' &&
+          !document.getElementById('practiceFacts').hidden && document.activeElement.id === 'practicePhrase';
+      })) throw new Error('Guided practice should measure the decoded pitch and withhold unsupported spacing');
     };
     await take();
+    await click('practiceReviewBtn');
+    await p.waitForFunction(() => window.voxGame.review.result?.pitch, { timeout: 12000 });
+    const pause = await p.evaluate(async () => {
+      const game = window.voxGame;
+      const { pitchCount } = game.session;
+      await new Promise(resolve => setTimeout(resolve, 350));
+      return game.analyzer.feedbackPaused && pitchCount === game.session.pitchCount &&
+        Math.abs(game.review.result.pitch.medianHz - 180) < 4 && !game.review.result.resonance;
+    });
+    if (!pause) throw new Error('Review changed live measurement or treated a sine wave as a vowel');
+    if (!await p.evaluate(() => window.voxGame.review.result === window.voxGame.practiceView.result))
+      throw new Error('Practice Review did not use the analyzed take');
+    await click('reviewClose');
+    if (!await p.evaluate(() => !window.voxGame.review.active && window.voxGame.analyzer.feedbackPaused))
+      throw new Error('Live feedback resumed on the Practice results screen');
     await click('practiceRetryBtn');
+    await p.waitForFunction(() => !window.voxGame.analyzer.feedbackPaused && window.voxGame.analyzer.lastPitch > 0 &&
+      !window.voxGame.practiceView.result, { timeout: 5000 });
     await take();
     const reviewed = await p.evaluate(() => {
       const game = window.voxGame;
@@ -465,12 +875,67 @@ async function checkOfflinePractice(browser) {
         document.getElementById('practiceResults').hidden;
     });
     if (!reviewed) throw new Error('Offline retry playback or clip cleanup failed');
+    await p.click('#practiceChooseBtn');
+    await p.select('#practiceOptions', '1');
+    if (!await p.evaluate(() => window.voxGame.practice.index === 1 && !window.voxGame.analyzer.feedbackPaused))
+      throw new Error('Steady vowel shortcut lost live feedback');
+    await p.click('#practiceChooseBtn');
+    const phrase = 'Ahoj <em>dobrý den</em> مرحبا';
+    await p.focus('#practiceCustom');
+    await p.keyboard.sendCharacter(phrase);
+    await p.click('#practiceUseBtn');
+    if (!await p.evaluate(text => {
+      const prompt = document.getElementById('practicePhrase');
+      return prompt.textContent === text && !prompt.childElementCount && !window.voxGame.analyzer.feedbackPaused;
+    }, phrase)) throw new Error('Custom phrase was lost or treated as markup');
+    await p.keyboard.press('r');
+    await p.waitForFunction(() => window.voxGame._recordingAttempt?.metricSamples.length >= 20, { timeout: 5000 });
+    await p.keyboard.press('r');
+    await p.waitForFunction(() => !!window.voxGame.practiceView.result?.pitch, { timeout: 8000 });
+    if (!await p.evaluate(text => {
+      const g = window.voxGame;
+      return g.practiceView.clip.phrase === text && !Object.values(localStorage).some(value => value.includes(text));
+    }, phrase)) throw new Error('Custom phrase recording mislabeled or persisted');
+    await p.keyboard.press('Escape');
+    if (!await p.evaluate(() => !window.voxGame.practice.active && !window.voxGame.practiceView.result &&
+      !document.getElementById('practiceCustom').value && document.activeElement.id === 'practiceBtn'))
+      throw new Error('Escape did not leave Practice cleanly');
     await p.waitForFunction(() => window.voxGame.session.duration > 3);
     await click('startBtn');
     await p.waitForSelector('#summaryOverlay.show');
     await click('summaryBackBtn');
     await p.waitForSelector('#welcomeOverlay:not(.hidden)');
-    console.log('Offline reload, worklet, Practice retry, playback, cleanup and Menu passed');
+    await p.click('#recordingsBtn');
+    await p.waitForSelector('#recordingsDrawer.show');
+    if (!await p.evaluate(text => {
+      const row = document.querySelector('.rec-item');
+      return row.querySelector('.rec-phrase')?.textContent === text &&
+        row.querySelector('.rec-item-metrics').textContent.includes('Median pitch') &&
+        !row.querySelector('em') && document.activeElement.id === 'closeClipsBtn';
+    }, phrase)) throw new Error('Clip list lost custom text, recorded numbers or focus');
+    await p.click('.rec-item [data-action="review"]');
+    await p.waitForFunction(() => !!window.voxGame.review.result?.pitch, { timeout: 8000 });
+    await p.click('#reviewPin');
+    await p.keyboard.press('Escape');
+    await p.waitForFunction(() => !window.voxGame.review.active, { timeout: 3000 });
+    if (!await p.evaluate(() => !!document.querySelector('#recordingsDrawer.show .clip-reference:not([hidden])')
+        && document.activeElement.dataset.action === 'review'))
+      throw new Error('Close Review lost clip selection or reference status');
+    await p.click('.rec-item [data-action="delete"]');
+    await p.waitForSelector('#deleteClipDialog[open]');
+    await p.keyboard.press('Escape');
+    await p.waitForSelector('#deleteClipDialog:not([open])');
+    if (!await p.evaluate(() => window.voxGame.recordings.length === 1 && !!window.voxGame.review.reference))
+      throw new Error('Escape deleted a clip or reference');
+    await p.click('.rec-item [data-action="delete"]');
+    await p.click('#deleteClipBtn');
+    await p.waitForFunction(() => !window.voxGame.recordings.length && !window.voxGame.review.reference &&
+      !document.getElementById('deleteClipLabel').textContent && !document.querySelector('.rec-item') &&
+      document.activeElement.id === 'closeClipsBtn', { timeout: 3000 });
+    await p.keyboard.press('Escape');
+    if (!await p.evaluate(() => !document.querySelector('#recordingsDrawer.show') &&
+        document.activeElement.id === 'recordingsBtn')) throw new Error('Clips Escape lost focus');
+    console.log('Offline reload, worklet, Practice retry, playback, Menu, clip review and deletion passed');
   } finally {
     await p.close();
   }
@@ -500,6 +965,8 @@ try {
     : { headless: 'new', args: ['--no-sandbox', '--disable-setuid-sandbox'] };
 
   browser = await puppeteer.launch(launchArgs);
+  await checkInputCancellation(browser);
+  await checkPhone(browser, baseUrl);
   await checkSessionTransitions(browser);
   await checkUnidentifiedInput(browser);
   const page = await browser.newPage();
@@ -642,14 +1109,14 @@ try {
     throw new Error('Recordings drawer did not close on the second click');
   }
 
-  await page.evaluate(() => {
-    for (const el of document.querySelectorAll('.hud-setting')) { el.removeAttribute('hidden'); el.style.display = ''; }
-    document.getElementById('sessionTimer').classList.add('active');
-  });
-  for (const [width, height, mobile] of [[1440, 900, false], [1366, 768, false], [1024, 768, false], [768, 1024, true], [740, 360, true], [390, 844, true], [360, 640, true]]) {
+  for (const [width, height, mobile] of [[1440, 900, false], [1366, 768, false], [1024, 768, false], [768, 1024, true], [740, 360, true], [568, 320, true], [390, 844, true], [360, 640, true], [320, 568, true], [280, 653, true]]) {
     await checkHudLayout(page, width, height, mobile);
+    await checkMeterLayout(page, width, height);
   }
+  await checkSystemColors(page);
   await page.evaluate(() => {
+    document.getElementById('welcomeOverlay').classList.remove('hidden');
+    document.getElementById('app').classList.remove('playing');
     for (const el of document.querySelectorAll('.hud-setting:not(#helpBtn)')) { el.setAttribute('hidden', ''); el.style.display = 'none'; }
     document.getElementById('sessionTimer').classList.remove('active');
   });
@@ -662,6 +1129,7 @@ try {
   // including the half that is easy to get wrong: a FIRST-TIME user must not be nagged, because
   // nothing was reinterpreted for them.
   await checkResonanceSpanNotice(page);
+  await checkSettings(page);
 
   // Deterministic recording-resource stress: the fake recorder emits one chunk per take,
   // while the real game code owns timers, callbacks, Blob URLs, audio elements and deletion.
@@ -689,11 +1157,6 @@ try {
     const game = window.voxGame;
     const analyzer = game.analyzer;
     analyzer.audioCtx = { sampleRate: 48000 };
-    analyzer.analyserRec = {
-      fftSize: 512,
-      getFloatTimeDomainData(target) { target.fill(0.05); },
-    };
-    analyzer.recTimeDomainData = new Float32Array(512);
     analyzer.stream = { getTracks: () => [{ readyState: 'live' }] };
     analyzer.smoothPitchHz = 180;
     analyzer.pitchConfidence = 0.9;
@@ -728,7 +1191,6 @@ try {
     game.cancelRecording('smoke-cancel');
     await Promise.resolve();
     analyzer.stream = null;
-    analyzer.analyserRec = null;
     analyzer.audioCtx = null;
     const final = game.getRecordingResourceSnapshot();
     return { duringExport, final };
@@ -747,17 +1209,64 @@ try {
   if (browserName === 'chrome') {
     await page.evaluate(() => localStorage.clear());
     await page.reload({ waitUntil: 'domcontentloaded' });
-    const savedAlerts = await page.evaluate(() => {
-      document.getElementById('vibPresetFem').click();
-      return localStorage.getItem('vox:vibration:v1');
+    await page.evaluate(() => {
+      const game = window.voxGame;
+      const el = id => document.getElementById(id);
+      const change = (input, value) => {
+        input.value = value;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+      };
+      el('welcomeOverlay').classList.add('hidden');
+      el('app').classList.add('playing');
+      el('vibToggle').hidden = false;
+      el('toolsBtn').click();
+      el('vibToggle').click();
+      if (document.activeElement !== el('vibCloseBtn')) throw new Error('Target focus was lost');
+      el('vibAddRule').click();
+      change(document.querySelector('.vib-metric'), 'resonance');
+      const threshold = document.querySelector('.vib-threshold');
+      change(threshold, '57');
+      change(threshold, '');
+      if (threshold.value !== '57' || !el('targetResonance').hidden) throw new Error('Invalid or disabled target applied');
+      document.querySelector('.vib-rule-toggle').click();
+      if (el('targetResonance').hidden) throw new Error('Missing target on matching scale');
+      const span = game.analyzer.resonanceSpanId;
+      game.analyzer.resonanceSpanId = 'other-span';
+      game.checkVibrationAlerts(1);
+      if (!el('targetResonance').hidden || document.querySelector('.vib-confirm-btn').hidden) {
+        throw new Error('Target was transferred to a different scale');
+      }
+      game.analyzer.resonanceSpanId = span;
+      game.checkVibrationAlerts(1);
+      const now = performance.now() / 1000;
+      game._avgBuffers.pitch = Array.from({ length: 101 }, (_, i) => ({ t: now - 2 + i / 60, v: 100 + i }));
+      el('vibRecent').click();
+      if (el('vibLow').value !== '110' || el('vibHigh').value !== '190') throw new Error('Recent pitch sample failed');
+      el('vibHigh').value = '80';
+      el('vibAddRange').click();
+      if (game.vibration.rules.length !== 1 || !el('vibStatus').textContent) throw new Error('Reversed limits accepted');
+      el('vibHigh').value = '250';
+      el('vibAddRange').click();
+      el('vibRecent').click();
+      el('vibAddRange').click();
+      const stored = JSON.parse(localStorage.getItem('vox:vibration:v1'));
+      if (stored.enabled || stored.rules.length !== 3 || stored.rules[0].threshold !== 57 ||
+        el('targetPitch').hidden || !el('targetPitchText').textContent.includes('110–250 Hz')) {
+        throw new Error('Target creation changed existing limits, enabled vibration or lost the meter band');
+      }
+      el('vibMasterToggle').click();
+      el('vibLow').focus();
     });
-    if (!savedAlerts) throw new Error('vibration preset was not persisted');
+    await page.keyboard.press('Escape');
+    if (!await page.evaluate(() => document.activeElement.id === 'toolsBtn' &&
+      !document.getElementById('vibPanel').classList.contains('show'))) throw new Error('Cannot leave target editor by keyboard');
     await page.reload({ waitUntil: 'domcontentloaded' });
     const restoredAlerts = await page.evaluate(() => ({
       enabled: window.voxGame.vibration.enabled,
       rules: window.voxGame.vibration.rules.length,
+      targets: !document.getElementById('targetPitch').hidden && !document.getElementById('targetResonance').hidden,
     }));
-    if (!restoredAlerts.enabled || restoredAlerts.rules !== 3) {
+    if (!restoredAlerts.enabled || restoredAlerts.rules !== 3 || !restoredAlerts.targets) {
       throw new Error(`vibration rules did not restore: ${JSON.stringify(restoredAlerts)}`);
     }
 
@@ -852,12 +1361,19 @@ try {
     }
 
     await page.setViewport({ width: 360, height: 640, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+    await installTestMicrophone(page);
+    await page.click('#playBtn');
+    await page.waitForSelector('#calibrationOverlay.show', { timeout: 5000 });
+    await page.click('#calSkipBtn');
+    await page.waitForFunction(() => window.voxGame.isRunning && window.voxGame.analyzer.audioCtx.state === 'running');
+    await page.click('#settingsBtn');
     await page.evaluate(() => {
-      window.voxGame.analyzer.isActive = true;
-      document.getElementById('settingsBtn').click();
-      document.getElementById('guidedResonanceBtn').click();
+      const button = document.getElementById('guidedResonanceBtn');
+      const toggle = button.closest('.settings-group')?.querySelector('.settings-section-toggle');
+      if (toggle?.getAttribute('aria-expanded') === 'false') toggle.click();
     });
-    await page.waitForSelector('#calibrationOverlay.show');
+    await page.click('#guidedResonanceBtn');
+    await page.waitForSelector('#calibrationOverlay.show', { timeout: 5000 });
     const guidedState = await page.evaluate(() => ({
       settingsVisible: document.getElementById('settingsPanel').classList.contains('show'),
       calibrationVisible: document.getElementById('calibrationOverlay').classList.contains('show'),
@@ -868,6 +1384,8 @@ try {
     }
     await page.evaluate(() => document.getElementById('calSkipBtn').click());
     await page.waitForFunction(() => !document.getElementById('calibrationOverlay').classList.contains('show'));
+    await page.click('#startBtn');
+    await page.waitForFunction(() => !window.voxGame.analyzer.audioCtx);
   }
 
   // Reproduce the deployment policy on a fresh page and exercise file input
@@ -879,6 +1397,14 @@ try {
     .match(/Content-Security-Policy: (.*)/)[1];
   await filePage.click('body', { offset: { x: 1, y: 1 } });
   await filePage.evaluate(policy => {
+    const game = window.voxGame;
+    game.analyzer.applyResonanceProfile({ span: { min: 0.42, max: 0.6 }, spanId: 'saved-range', ceilingHz: 5000 });
+    const level = game.analyzer.sustainedThreshold;
+    const numbers = document.getElementById('settingsWindowSelect');
+    numbers.value = '5';
+    numbers.dispatchEvent(new Event('change'));
+    if (game.analyzer.resonanceSpanId !== 'saved-range' || game.analyzer.sustainedThreshold !== level ||
+        document.getElementById('avgWindowSelect').value !== '5') throw new Error('Display preference altered analysis or lost sync');
     const meta = document.createElement('meta');
     meta.httpEquiv = 'Content-Security-Policy';
     meta.content = policy;
@@ -894,16 +1420,42 @@ try {
   }, policy);
   await filePage.waitForFunction(() => window.voxGame.isRunning && window.voxGame.session.pitchCount > 0,
     { timeout: 8000 });
+  if (!await filePage.evaluate(() => {
+    document.getElementById('guidedResonanceBtn').click();
+    return !document.querySelector('#calibrationOverlay.show') &&
+      document.getElementById('calibrationReadiness').textContent.includes('File playback') &&
+      !window.voxGame.analyzer.resonanceProfileV2 && !window.voxGame.analyzer.stream;
+  })) throw new Error('Imported audio could use or overwrite the microphone profile');
+  // Record the actual audio being played. The worklet provides overlapping
+  // analysis windows, but each sample should occur exactly once in the WAV.
+  await filePage.click('#voiceRecBtn');
+  await filePage.waitForFunction(() => window.voxGame._recordingAttempt?.activeAudioBytes > 28000,
+    { timeout: 3000 });
+  await filePage.click('#voiceRecBtn');
+  const recordedFile = await filePage.evaluate(async () => {
+    const clip = window.voxGame.recordings[0];
+    if (!clip || clip.mimeType !== 'audio/wav') return null;
+    const samples = new Int16Array(await clip.blob.arrayBuffer(), 44);
+    let crossings = 0;
+    for (let i = 1; i < samples.length; i++) {
+      if (samples[i - 1] < 0 && samples[i] >= 0) crossings++;
+    }
+    return { hz: crossings / clip.duration, duration: clip.duration, samples: samples.length };
+  });
+  if (!recordedFile || Math.abs(recordedFile.hz - 220) > 4 || recordedFile.samples < 14000)
+    throw new Error('Recorded audio lost continuity ' + JSON.stringify(recordedFile));
   await filePage.waitForFunction(() => !window.voxGame.isRunning, { timeout: 8000 });
   const fileStats = await filePage.evaluate(() => {
     const { session, analyzer } = window.voxGame;
     return { hz: session.pitchSum / session.pitchCount, frames: session.pitchCount,
-      released: !analyzer.audioCtx && !analyzer.audioElement };
+      released: !analyzer.audioCtx && !analyzer.audioElement && analyzer.resonanceSpanId === 'saved-range' };
   });
   if (!fileStats.released || !Number.isFinite(fileStats.hz) || Math.abs(fileStats.hz - 220) > 0.5 || fileStats.frames < 80) {
     throw new Error('File analysis failed: ' + JSON.stringify(fileStats));
   }
   console.log('File analysis:', fileStats);
+  await filePage.setViewport({ width: 320, height: 568 });
+  await checkRecordingReview(filePage);
   await filePage.close();
 
   // Blocked site storage: reading window.localStorage throws. The app used to read saved settings
@@ -931,6 +1483,7 @@ try {
   }
   console.log('Storage blocked:', blocked);
   await blockedPage.close();
+  await checkGuestSession(browser);
   await checkOfflinePractice(browser);
 
   console.log(`[smoke:${browserName}] PASS`);

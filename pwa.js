@@ -11,6 +11,7 @@ export async function registerPwa() {
 export class SessionWakeLock {
   constructor() {
     this.lock = null;
+    this.pending = null;
     this.wanted = false;
     this._onVisibility = () => {
       if (this.wanted && document.visibilityState === 'visible') this.request();
@@ -20,18 +21,29 @@ export class SessionWakeLock {
 
   async request() {
     this.wanted = true;
-    if (!('wakeLock' in navigator) || document.visibilityState !== 'visible' || this.lock) return false;
+    if (!navigator.wakeLock || document.visibilityState !== 'visible' || this.lock || this.pending) return false;
+    const ticket = this.pending = {};
     try {
-      this.lock = await navigator.wakeLock.request('screen');
-      this.lock.addEventListener('release', () => { this.lock = null; }, { once: true });
+      const lock = await navigator.wakeLock.request('screen');
+      if (this.pending !== ticket || !this.wanted || document.visibilityState !== 'visible') {
+        await lock.release();
+        return false;
+      }
+      this.lock = lock;
+      lock.addEventListener('release', () => {
+        if (this.lock === lock) this.lock = null;
+      }, { once: true });
       return true;
     } catch {
       return false;
+    } finally {
+      if (this.pending === ticket) this.pending = null;
     }
   }
 
   async release() {
     this.wanted = false;
+    this.pending = null;
     const lock = this.lock;
     this.lock = null;
     if (lock) await lock.release().catch(() => {});

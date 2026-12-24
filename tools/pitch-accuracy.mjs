@@ -1,4 +1,4 @@
-import { synthVowel } from './synth-vowel.mjs';
+import { synthVowel, klattResonator } from './synth-vowel.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import wav from 'node-wav';
@@ -27,8 +27,10 @@ function sweep(sampleRate) {
   for (let hz = 80; hz <= 400; hz++) {
     for (const phase of [0, .8, 1.6, 2.4]) {
       const x = Float32Array.from({ length: 4096 }, (_, i) => .3 * Math.sin(2 * Math.PI * hz * i / sampleRate + phase));
-      const result = estimatePitchYin(x, { sampleRate });
-      errors.push(cents(result.hz, hz));
+      for (const live of [false, true]) {
+        const result = estimatePitchYin(x, { sampleRate, live });
+        errors.push(cents(result.hz, hz));
+      }
     }
   }
   console.log(sampleRate, 'sweep', { n: errors.length, over5: errors.filter(e => e > 5).length,
@@ -160,3 +162,54 @@ function conditions(rate) {
   if (check) assert.equal(falseVoice, 0);
 }
 for (const rate of [22050,44100,48000]) conditions(rate);
+
+// Vary pitch continuously in semitones. Compare to the original excitation
+// at the edge of the live window and again with a 15 ms allowance for lag.
+// Use the same frames for both detectors, including unvoiced decisions.
+function glides(sampleRate) {
+  const seconds = .36;
+  const directions = [[67,145],[100,200],[180,340],[240,440],[380,172],[330,200],[110,78],[165,89]];
+  const results = [false, true].map(live => ({live, n:0, voiced:0, correct:0, aligned:0, gross:0}));
+  const workspace = {};
+  for (const formants of [[300,2200,3000],[530,1840,2480],[730,1090,2440],[270,870,2300],[640,1190,2390]]) {
+    for (const [from, to] of directions) {
+      const f0 = t => from * (to / from) ** (t / seconds);
+      let phase = 0;
+      let x = Float32Array.from({ length: sampleRate * seconds }, (_, i) => {
+        phase = (phase + f0(i / sampleRate) / sampleRate) % 1;
+        return Math.exp(-phase * 6) * (1 - phase) - .12;
+      });
+      formants.forEach((f, i) => { x = klattResonator(x, f, [70,110,170][i], sampleRate); });
+      const peak = Math.max(...x.map(Math.abs));
+      x = x.map(v => .35 * v / peak);
+      for (let n = 0; n < 17; n++) {
+        const end = Math.round(sampleRate * (.065 + n / 60));
+        const window = x.subarray(Math.max(0, end - 4096), end);
+        let base;
+        for (const row of results) {
+          const reading = estimatePitchYin(window, { sampleRate, live:row.live, minRms:.008, workspace });
+          if (check && base) {
+            assert.equal(reading.confidence, base.confidence);
+            assert.equal(!!reading.hz, !!base.hz);
+            if (base.hz) assert.ok(cents(reading.hz, base.hz) < 5.21);
+          }
+          base = reading;
+          row.n++;
+          if (!reading.hz) continue;
+          row.voiced++;
+          const error = cents(reading.hz, f0(end / sampleRate));
+          if (error <= 50) row.correct++;
+          if (error > 300) row.gross++;
+          if (cents(reading.hz, f0(end / sampleRate - .015)) <= 50) row.aligned++;
+        }
+      }
+    }
+  }
+  console.log(sampleRate, 'glides', JSON.stringify(results));
+  if (check) {
+    const [base, live] = results;
+    assert.ok(live.correct > base.correct && live.gross <= base.gross);
+    assert.ok(live.aligned >= base.aligned - 2);
+  }
+}
+for (const rate of [22050,44100,48000]) glides(rate);

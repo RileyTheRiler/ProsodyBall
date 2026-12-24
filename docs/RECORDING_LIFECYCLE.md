@@ -22,9 +22,13 @@ what the browser has emitted. The UI tells the user when a limit caused the stop
 | Resource | Owner | Released on |
 |---|---|---|
 | `MediaRecorder` chunks | Active `RecordingAttempt` | Successful Blob construction, recorder error/timeout, cancellation, or page hide |
-| PCM fallback `Int16Array` windows | Active `RecordingAttempt` | WAV construction, failure, cancellation, or page hide |
+| PCM fallback `Int16Array` chunks | Active `RecordingAttempt` | WAV construction, failure, cancellation, or page hide |
+| Private stream for a playing file on browsers without a worklet | Active `RecordingAttempt` | Finalization, failure, cancellation, or page hide |
 | Per-take metric snapshots | Active `RecordingAttempt` | Summary/phrase analysis, failure, cancellation, or page hide |
 | Saved audio `Blob` | `recordings[]` entry | Delete, Clear all, or page close/reload |
+| Imported comparison audio, only when explicitly selected | Active recording review | Uncheck, replace, clear reference, close review or page hide |
+| Reference section preview from a saved clip | Active reference player | Change selection or file, replace or delete reference, close review or page hide |
+| Reference player and URL | Active reference playback | End, error, stop, switch, seek, delete, replace, close or page hide |
 | Playback object URL | Current playback consumer | Stop, ended, playback error, replacement, deletion, restart, or page hide |
 | Download object URL | Download hand-off consumer | One-second post-click grace timer or page hide |
 | Playback `Audio` and its listeners | Current playback consumer | Stop, ended, error, replacement, deletion, restart, or page hide |
@@ -48,4 +52,19 @@ limits, stale callbacks, URL grace periods, and 200 start/cancel cycles.
 
 ## Audio clock
 
-A live MediaStream uses the browser encoder. With sample-clock capture, review metrics take their timestamps from the context sample index. For WAV capture, the recording receives only the previously unseen suffix of each window, starting at the recording request's context time. Its duration reflects the actual sample count through the last delivered window. Stopping between hops can omit the pending tail. Speech gating affects review eligibility and does not mute the recorded waveform. An interruption or a gap larger than one retained window stops the take and attempts to save the usable prefix. Check Clips for the result. Browsers without worklet support retain the polling fallback, which cannot guarantee sample continuity.
+A live MediaStream uses the browser encoder. A rejected bitrate or container
+triggers a second attempt with browser defaults. If the encoder cannot start,
+the audio worklet can supply a WAV. With sample-clock capture, live metrics
+take their timestamps from the context sample index. For WAV capture, the
+recorder receives only previously unseen samples from each window, starting
+at the recording request’s context time. Duration reflects the actual sample
+count through the last delivered window. Stopping between hops can omit the
+pending tail. Speech gating affects review eligibility and leaves the audio
+intact. An interruption or a gap larger than one retained window stops the
+take and attempts to save it. Check Clips for the result.
+
+Without worklet support, the browser encoder can still record the microphone
+or a private audio branch from a playing file. Only the live metric
+snapshots use a timer. If neither continuous audio source works, recording
+is unavailable and the user can still review a file. The full recorded
+review always measures decoded audio independently of live metric snapshots.

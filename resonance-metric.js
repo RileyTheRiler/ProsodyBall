@@ -330,7 +330,18 @@ export function parseResonanceProfile(raw) {
   const spanOk = span && Number.isFinite(span.min) && Number.isFinite(span.max)
     && span.max - span.min >= RESONANCE_CONTROL_MIN_SPAN * 0.5
     && span.min >= 0 && span.max <= 1;
-  if (!spanOk) return { profile: null, reason: 'span-unusable', storedVersion };
+  // Span identifiers reach both stored rules and live display coordinates.
+  // Reject damaged metadata before coercion and bound the LPC resampling
+  // rate to the supported calibration search interval.
+  const source = value.spanSource;
+  const at = value.calibratedAt;
+  const ceiling = value.ceilingHz;
+  if (!spanOk ||
+      (source != null && (typeof source !== 'string' || source.length > 80)) ||
+      (at != null && !Number.isFinite(at) && (typeof at !== 'string' || at.length > 64)) ||
+      (ceiling != null && (!Number.isFinite(ceiling) || ceiling < 4500 || ceiling > 6500))) {
+    return { profile: null, reason: 'span-unusable', storedVersion };
+  }
   return {
     profile: makeResonanceProfile({
       span: {
@@ -530,11 +541,8 @@ export function resonanceSpanNotice({
       reason: profileStatus,
       title: 'Your saved resonance range could not be used',
       body: versioned
-        ? 'It was calibrated on an older version of the resonance measurement, so applying it '
-          + 'would point the ring at a different vocal target. You are on the typical adult '
-          + 'range until you set yours up again.'
-        : 'The saved calibration could not be read, so you are on the typical adult range. '
-          + 'Setting it up again takes about a minute.',
+        ? 'It uses a different measurement version. The ring will use the typical adult range until you set up your own again.'
+        : 'The ring will use the typical adult range until you set up your own again.',
       action: 'Set up my range',
     };
   }
@@ -543,11 +551,9 @@ export function resonanceSpanNotice({
     return {
       kind: 'never-calibrated',
       reason: 'absent',
-      title: 'The ring is using the typical adult range, not yours',
-      body: 'It has not been calibrated to your voice, so readings can sit lower and travel less '
-        + 'than they should — the published range covers all adult speakers, not your own. If you '
-        + 'used an earlier version, it learned your range automatically each session; this one '
-        + 'asks once. The setup takes about a minute.',
+      title: 'The ring uses a typical adult range',
+      body: 'It has not been calibrated to your voice. If you used an earlier version, '
+        + 'it learned a range automatically. Now you can choose a guided setup during live practice.',
       action: 'Set up my range',
     };
   }

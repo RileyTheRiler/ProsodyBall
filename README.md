@@ -1,27 +1,65 @@
-# Vox Ball 🎙
+# Vox Ball
 
-A gamified voice training game — train pitch, resonance, articulation, and prosody through real-time voice control of a bouncing ball. **Vox Ball** (aka the Prosody Bowl) teaches the 5 rules of expressive prosody:
+Vox Ball is a browser-based voice practice tool. Follow pitch and resonance
+while speaking, listen to recordings and compare matched takes. Choose changes
+that fit your own goals. Start with [Voice acoustics for practice and review](docs/VOICE_ACOUSTICS.md).
 
-1. **Bounciness** — Pitch variation controls bounce height
-2. **Tempo Variance** — Speech rate changes control ball speed
-3. **Vowel Elongation** — Sustained sounds create glowing trails
-4. **Articulation** — Crisp consonants create sparkle effects
-5. **Syllable Separation** — Distinct syllables trigger individual bounces
+## Quick start
 
-## How It Works
+- **Start live practice** uses the microphone. Do the room check in quiet.
+  Try changing pitch, holding a vowel, or making a crisp consonant.
+- **Record** and **Done** save a take in this tab. **Clips** lets you listen,
+  review, download or delete.
+- **Practice** opens guided exercises. Pick **Explore freely** or a resonance
+  prompt. **Exercises** lets you jump to a steady vowel or enter your own
+  words. **Done** analyzes your recording and **Repeat** keeps the prompt.
+- **Review a recording** opens a file directly, without a mic. Use
+  **Focus on a section** to loop a vowel or compare two parts of a take.
+  Choose **Use as reference** to switch between two sounds. For two
+  imported files, check **Keep reference audio** before choosing the
+  second file. Closing Review releases that audio. The
+  [recording guide](docs/RECORDING_REVIEW.md) covers comparisons, gaps,
+  measurement limitations and the reproducible speech benchmark.
+- **Play a file with the ball** gives feedback as an audio file plays.
+- **Tools → Teleprompter** shows the Rainbow Passage or your own text.
+  Start a new line for a separate prompt. Tap the words or press Space
+  with the passage focused. The arrow buttons step back and forward.
+- **Tools → Audio delay** lets you hear your mic through headphones. Start
+  at low volume and check the output each time. Monitoring starts off in
+  every session.
 
-- Voice analysis happens locally in your browser; microphone recordings are not uploaded for analysis
-- Recording clips stay in memory for the current tab: 10 minutes per clip, up to 20 clips or
-  256 MiB total. Download a clip before deleting it or closing/reloading the tab.
-- Optional phone relay sends audio peer-to-peer and uses PeerJS signaling; third-party fonts and scripts make normal asset requests
-- Uses Web Audio API for real-time voice analysis
-- Sample-clocked YIN pitch detection with a [pitch and voicing benchmark](docs/PITCH_ACCURACY_PHASE_2.md)
-- Spectral analysis for articulation detection
-- Energy envelope tracking for syllable and tempo analysis
+## Privacy and storage
 
-## Usage
+Voice analysis runs locally in the browser. Recordings are held in memory
+for the current tab, up to 10 minutes and 64 MiB each, with up to 20 clips
+or 256 MiB total. Download a clip before deleting it, reloading or closing.
+On shared devices, choose **Guest session** from the welcome screen. This
+reloads the tab with an empty clip list and separate in-memory preferences.
+Use **Manage guest** for a fresh session between clients or to return to
+saved settings. A reload discards clips and pinned comparisons. Downloads
+remain on the device. Guest mode does not restrict access to other tabs,
+downloaded files or the regular profile on the device.
 
-Click **Start Speaking** and allow microphone access. Then speak expressively — Vox Ball responds to your voice in real time!
+Settings and calibrations can persist on this device. Check them before
+using a shared device with another client.
+
+The main app includes its fonts locally. The
+[pitch and voicing benchmark](docs/PITCH_ACCURACY_PHASE_2.md) describes the live pitch detector.
+
+## Optional phone microphone
+
+Open the HTTPS app on a computer, select **Settings → Microphone → Phone
+microphone**, then start live practice. Scan the QR code or use the displayed
+address and code within two minutes. Confirm the code on the phone before
+turning on the mic. Keep the phone page open. **Stop microphone** ends the
+connection. Start again on the computer for a new code and room check.
+
+The QR code is generated locally. This feature needs internet access and
+loads the pinned PeerJS client from unpkg. [PeerJS](https://peerjs.com/client/getting-started)
+sets up the one-way WebRTC call. Audio travels between devices and may pass
+through a relay. Keep pairing codes private. Network encoding and microphone
+processing can affect acoustic readings. For close comparisons, use one
+device with the same mic, room and settings across takes.
 
 ## Improvement backlog
 
@@ -30,10 +68,13 @@ See [`IMPROVEMENT_SUGGESTIONS.md`](./IMPROVEMENT_SUGGESTIONS.md) for a prioritiz
 ## Technical Details
 
 - Pitch detection via YIN analysis on time-domain audio data
-- High-frequency bandpass filtering (3kHz+) for consonant/articulation detection
-- RMS energy tracking with history buffer for tempo variance analysis
+- High-pass filtering at 2 kHz for a high-frequency sound cue
 - Energy envelope zero-crossing detection for syllable segmentation
 - Sustained voicing duration tracking for vowel elongation measurement
+
+For live pitch and optional spectral brightness cues on a Wear OS watch,
+see [the native watch app](wear/README.md). Use the browser for recording
+review and formant spacing.
 
 ## Analyzer architecture notes
 
@@ -45,7 +86,7 @@ See [`IMPROVEMENT_SUGGESTIONS.md`](./IMPROVEMENT_SUGGESTIONS.md) for a prioritiz
 ## Regression harness
 
 - Run `npm run test:audio-fixtures` to validate reference analyzer frame fixtures.
-- Run `npm run test:all` for unit tests + fixture drift checks.
+- Run `npm run test:all` for unit tests, fixtures, pitch, live resonance and the recorded spacing challenge.
 - `npm run test:eval-pipeline` runs the full audio→features pipeline over the Rainbow Passage
   at **two frame rates**: the historical 93 ms chunked walk and the app's real
   60 Hz hop. They are different operating points — every EMA rate and
@@ -67,41 +108,27 @@ frozen previous output to be checked against. It pins:
   the SNR ladder can auto-select); every estimator clears the confidence gates that admit a
   frame to the readout; identical input gives byte-identical output; a held vowel reads steady.
 
-**What the F0 result does and does not say.** The score is *designed* to measure the filter
-independently of the source, and on synthetic vowels with a fixed tract it is close to
-invariant across 110–220 Hz. That is not the same as F0-independence in real speech: LPC
-formant estimation carries a known F0-dependent error — with sparse harmonic sampling the
-poles are drawn toward individual harmonics rather than the underlying resonance ("harmonic
-attraction"), and the error grows as F0 rises, which is worst exactly in the range
-transfeminine users train into. F0 belongs in the confidence model rather than being claimed
-away.
+**Pitch and formant spacing.** Synthetic vowels separate pitch from the
+known filter applied to the signal. In recorded speech, widely separated
+harmonics can pull a formant estimate toward the nearest harmonic. The
+effect is often larger at higher pitches. Compare the same phrase at
+a similar pitch before interpreting a difference in spacing.
 
-**What the resonance score is not.** It is a 0–1 position between a longer/darker and a
-shorter/brighter vocal tract, not a measure of effort or strain — nothing in the signal chain
-measures phonatory effort — and not a verdict about gender: F0 and formants overlap
-substantially between gender groups, and ASHA is explicit that there is no single acoustic
-definition of voice feminization. See
-[`docs/RESONANCE_REDESIGN.md`](./docs/RESONANCE_REDESIGN.md) for the evidence and the plan.
+**Scope.** Spacing depends on articulation, the vowel and measurement
+conditions. These cues cannot establish anatomy, effort, strain or
+gender. See the [practice and acoustics guide](docs/VOICE_ACOUSTICS.md)
+for sources, examples and limitations.
 
-**What the number on the ring is, as of Phase 4.** One measurement with two views. The ring, the
-meter, the bulb and the haptics show **`resonanceControl`** — where you are inside a *span*: the
-published adult range until you run the guided resonance setup, your own demonstrated range
-afterwards. Everything that compares across people, sessions or devices reads
-**`resonanceAbsolute`** instead, which is never personally normalised. You still see one ring;
-the split is behind it.
+**How to read the ring.** The ring, resonance marker and vibration rules use
+`resonanceControl`, the position inside a default reference range or a range
+measured in guided setup. The ring fades during a gap. Window averages can
+briefly retain earlier measurements. The recording comparison uses spacing
+in Hz across similar takes.
 
-Two consequences worth knowing:
-
-- **The ring can go quiet.** The old score was a running average that could never be absent, so
-  it always showed a number — including on frames where the microphone gave it nothing to work
-  with. The new one declines to read those frames: the ring relaxes to a neutral "listening" ring
-  and the readout blanks. On clean read speech that is about 11% of frames, and measured, they
-  arrive in stretches of a tenth of a second to half a second rather than as flicker.
-- **Existing resonance alerts are paused, not converted.** A "buzz below 30" you set before this
-  change was set against a different measurement, and there is no honest way to translate it. The
-  threshold you typed is kept exactly as it is, the alert stops firing, and the vibration settings
-  offer one button to confirm it once you have watched the live number on the new scale. Pitch,
-  energy and every other alert are untouched.
+**Alerts.** A change in the resonance measurement or calibration can pause
+an existing threshold. Confirm the threshold on the current scale before use.
+Pitch and resonance alerts require a current signal. Tempo alerts are inactive
+because the analyzer currently has no tempo-variation measurement.
 
 See [`docs/DSP_CONTRACT.md`](./docs/DSP_CONTRACT.md) for the measured per-estimator accuracy
 table and the cross-port golden-vector status.
@@ -109,11 +136,14 @@ table and the cross-port golden-vector status.
 
 ## Accessibility and device ergonomics
 
-- Added a **Motion** toggle (Auto / Low / Full) to support reduced-animation sessions.
-- Added keyboard focus-visible styling improvements for controls.
-- Added voice profile presets (Auto / Deeper / Lighter / Expressive) to reduce false negatives across voice ranges.
+- **Settings → Color & motion** offers reduced motion and an alternate blue and yellow palette.
+- In **Settings → Live readings**, choose the averaging window and display units before you start. The same choices appear in **Charts** during a session. They leave the acoustic analysis unchanged.
+- Choose **Tools → Targets & alerts** to mark your own pitch or resonance range. Alerts are optional.
 
 ## Test and release confidence
+
+Use the [device checklist](docs/ANDROID_TEST_CHECKLIST.md) for a hands-on
+pass with client equipment, audio routing, guest privacy and assistive technology.
 
 - `npm run test:unit` covers utility/reliability/calibration unit tests.
 - `npm run test:audio-fixtures` validates analyzer fixture drift checks.
@@ -121,7 +151,7 @@ table and the cross-port golden-vector status.
 - CI workflow in `.github/workflows/ci.yml` runs quality + fixture + browser smoke jobs on push/PR.
 
 
-## Reliability accessibility follow-ups
-
-- Added a dedicated **Recover Mic** HUD control (keyboard-accessible) for stream-end and permission-change recovery.
-- Added an `aria-live` status region so dynamic calibration/error updates are announced to assistive technologies.
+If a live input gets suspended, use **Resume** in the status strip. If a
+microphone disconnects, check the selected device and start a new session.
+The phone browser test simulates the transport and uses a real Web Audio
+stream. A two-device call still needs a check on the intended network.

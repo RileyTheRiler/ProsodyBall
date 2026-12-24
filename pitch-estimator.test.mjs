@@ -40,6 +40,24 @@ test('weak and missing fundamentals do not become the loudest harmonic', () => {
   }
 });
 
+test('a dominant third, fourth or fifth harmonic does not replace a weaker fundamental', () => {
+  for (const sampleRate of [16000, 22050, 44100, 48000, 96000]) {
+    for (const f0 of [86, 110, 142, 178]) {
+      for (const n of [3, 4, 5]) {
+        if (n * f0 > 600) continue;
+        const x = Float32Array.from({ length: 4096 }, (_, i) => {
+          const t = 2 * Math.PI * f0 * i / sampleRate;
+          return 0.5 * (Math.sin(n * t) + 0.15 * Math.sin(t) + 0.08 * Math.sin((n + 1) * t));
+        });
+        const { hz } = estimatePitchYin(x, { sampleRate });
+        assert.ok(Math.abs(hz - f0) < 1, JSON.stringify({ sampleRate, f0, n, hz }));
+        const tone = estimatePitchYin(sine(n * f0, sampleRate), { sampleRate });
+        assert.ok(Math.abs(tone.hz - n * f0) < 1, 'a real high note should stay high');
+      }
+    }
+  }
+});
+
 test('old samples cannot keep silence voiced or override a new note', () => {
   const sampleRate = 22050;
   const x = sine(130, sampleRate);

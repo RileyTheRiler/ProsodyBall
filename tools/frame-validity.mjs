@@ -16,10 +16,10 @@
 //
 // The report now follows the gate through to the live pooled output and includes every target
 // frame. Precision, accurate-frame recall, abstention, wrong-output rate, and each vowel/F0
-// subgroup are asserted separately. `--check` is strict; CI may name the current noisy-speech
-// quarantine explicitly with `--allow-known-validity-failures`, but the failures still print.
+// subgroup are asserted separately. All noise conditions block regressions.
 //
-// Usage: node tools/frame-validity.mjs [--check] [--allow-known-validity-failures]
+// Usage: node tools/frame-validity.mjs [--check] [--capture] [--rate=48000] [--seed=535]
+import { createCaptureReplay } from './capture-replay.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -29,7 +29,13 @@ import { synthVowel } from './synth-vowel.mjs';
 import { fitFormantScale } from '../dsp-utils.js';
 import { bandSnrDb } from './band-snr.mjs';
 
-const SAMPLE_RATE = 44100;
+const option = (key, fallback) => {
+  const value = process.argv.find(arg => arg.startsWith('--' + key + '='))?.split('=')[1];
+  return value === undefined ? fallback : Number(value);
+};
+const SAMPLE_RATE = option('rate', 44100);
+const SEED = option('seed', 3);
+const CAPTURE = process.argv.includes('--capture');
 const WINDOW = 4096;
 const HOP = Math.round(SAMPLE_RATE / 60);
 const DT = HOP / SAMPLE_RATE;
@@ -81,11 +87,15 @@ const VOWEL_FORMANTS = {
 const SCALES = [0.90, 1.00, 1.12];
 const F0S = [100, 150, 200, 260];
 
-async function analyzerFor(calibrationNoise = null) {
+export async function analyzerFor(calibrationNoise = null, { capture = CAPTURE } = {}) {
   const { VoiceAnalyzer } = await import('../app.js');
   const a = new VoiceAnalyzer();
   await a.start(null, { deviceId: 'mock' });
   a.audioCtx.sampleRate = SAMPLE_RATE;
+  const advance = capture ? createCaptureReplay(a) : (signal, i, dt) => {
+    a.audioCtx._currentChunk = signal.subarray(i, i + WINDOW);
+    a.update(dt);
+  };
   if (calibrationNoise) {
     // The live analyzer knows the room noise because users calibrate before practice. Feeding
     // noisy speech while leaving the analyzer's noise profile at a clean-room fallback tests a
@@ -96,8 +106,7 @@ async function analyzerFor(calibrationNoise = null) {
     console.log = () => {};
     try {
       for (let i = 0; i + WINDOW <= calibrationNoise.length && !a.isCalibrated; i += HOP) {
-        a.audioCtx._currentChunk = calibrationNoise.subarray(i, i + WINDOW);
-        a.update(DT);
+        advance(calibrationNoise, i, DT);
       }
       if (!a.isCalibrated) a.finalizeNoiseCalibration();
     } finally {
@@ -110,7 +119,7 @@ async function analyzerFor(calibrationNoise = null) {
     a.micTiltBaselineDb = 0;
   }
   a.resonanceMethod = 'lpc';
-  return a;
+  return { a, advance, sampleRate: SAMPLE_RATE, window: WINDOW, hop: HOP };
 }
 
 // Additive white noise at a given SNR, so the gates are exercised on frames that are actually
@@ -164,14 +173,13 @@ export async function collect({ snrDb = Infinity, color = 'white' } = {}) {
       const trueDeltaF = fitFormantScale([...formants, 0]).deltaF;
       for (const f0 of F0S) {
         const clean = synthVowel({ f0, formants, seconds: 1.2, sampleRate: SAMPLE_RATE });
-        const noisy = addNoise(clean, snrDb, 3, color);
+        const noisy = addNoise(clean, snrDb, SEED, color);
         const signal = noisy.signal;
         const f3SnrDb = bandSnrDb(clean, noisy.noise, formants[2], SAMPLE_RATE);
         const eligible = f3SnrDb >= ELIGIBLE_F3_SNR_DB;
-        const a = await analyzerFor(noisy.calibrationNoise);
+        const { a, advance } = await analyzerFor(noisy.calibrationNoise);
         for (let i = 0; i + WINDOW <= signal.length; i += HOP) {
-          a.audioCtx._currentChunk = signal.subarray(i, i + WINDOW);
-          a.update(DT);
+          advance(signal, i, DT);
           const analyzerRan = a.resonanceVoiced;
           const raw = a.canonicalRaw;
           const rawDeltaF = analyzerRan && raw && raw.filter((x) => x > 0).length >= 2
@@ -299,6 +307,7 @@ export function frameAcceptanceFailures(condition, floor = FRAME_LIVE_ACCEPTANCE
 
 export async function report() {
   const out = { conditions: [] };
+  console.log({ sampleRate: SAMPLE_RATE, seed: SEED, capture: CAPTURE });
   console.log('Frame validity gates — precision and recall on labelled frames\n');
   console.log(`A frame is BAD when its raw-formant ΔF is more than ${100 * BAD_DELTA_F_FRACTION}% from the`);
   console.log('synthesized truth. 5 vowels x 3 tract scales x 4 F0s per condition.\n');
@@ -411,7 +420,6 @@ if (process.argv[1] && process.argv[1].endsWith('frame-validity.mjs')) {
   const r = await report();
   if (process.argv.includes('--check')) {
     let failed = false;
-    let quarantinedFailure = false;
     // The one claim the gates make: the frames they reject are worse than the frames they
     // admit. Stated as precision above the base rate, which is the weakest form of the claim
     // that is still a claim — a gate rejecting frames at the base rate is rejecting at random.
@@ -469,20 +477,9 @@ if (process.argv[1] && process.argv[1].endsWith('frame-validity.mjs')) {
       const failures = frameAcceptanceFailures(c, floor);
       if (failures.length) {
         console.error(`FAIL live output at ${c.label}: ${failures.join('; ')}`);
-        // Clean and 20 dB regressions are never quarantined: 20 dB passes in white and pink noise
-        // since the noise-masking and upper-formant rules. The 12 dB failures are allowed only by
-        // the explicit CI quarantine flag below, so the strict command stays red.
-        if (c.snrDb === 12) quarantinedFailure = true;
-        else failed = true;
+        failed = true;
       }
     }
-
-    const allowQuarantine = process.argv.includes('--allow-known-validity-failures');
-    if (quarantinedFailure && allowQuarantine) {
-      console.warn('QUARANTINED: noisy-speech ΔF output is below the documented acceptance floors.');
-      console.warn('Remove the quarantine only when every 12 dB aggregate and vowel/F0 subgroup passes, by a');
-      console.warn('measurement change (F3 placed within 5% at 0-6 dB band SNR), not by moving a threshold.');
-    }
-    process.exit(failed || (quarantinedFailure && !allowQuarantine) ? 1 : 0);
+    process.exit(failed ? 1 : 0);
   }
 }

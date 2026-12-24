@@ -34,6 +34,11 @@ export function createSafeStorage(getBacking = () => globalThis.localStorage) {
   return {
     /** True when values survive a reload. */
     get persistent() { return attempt((b) => b.length).ok; },
+    get unsaved() { return memory.size > 0; },
+    isStored(key) {
+      const k = String(key);
+      return !memory.has(k) && attempt((b) => b.getItem(k)).value != null;
+    },
     getItem(key) {
       const k = String(key);
       // A value this session could not persist is still this session's value.
@@ -49,7 +54,9 @@ export function createSafeStorage(getBacking = () => globalThis.localStorage) {
     removeItem(key) {
       const k = String(key);
       memory.delete(k);
-      attempt((b) => b.removeItem(k));
+      const result = attempt((b) => b.removeItem(k));
+      if (!result.ok && backing) memory.set(k, null);
+      return result.ok || !backing;
     },
     key(index) {
       return allKeys()[index] ?? null;
@@ -60,4 +67,7 @@ export function createSafeStorage(getBacking = () => globalThis.localStorage) {
   };
 }
 
-export const safeStorage = createSafeStorage();
+// A shared-device session must never read or probe saved preferences.
+// Decide before any controller (including auto-reconnect) is constructed.
+export const isGuestSession = new URLSearchParams(globalThis.location?.search).get('guest') === '1';
+export const safeStorage = isGuestSession ? createSafeStorage(() => null) : createSafeStorage();

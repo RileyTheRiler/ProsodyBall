@@ -11,7 +11,7 @@ export function estimatePitchYin(input, {
   // must beat. Displayed pitch keeps the defaults. The resonance stage's voicing check loosens
   // both: irregular (creaky) phonation gives shallow dips but formants as good as any frame's.
   maxCmnd = 0.3, minConfidence = 0.35,
-  workspace = {},
+  workspace = {}, live = false,
 } = {}) {
   if (!input?.length || !Number.isFinite(sampleRate) || sampleRate <= 0 ||
       !(minHz > 0 && maxHz > minHz && maxHz < sampleRate / 2)) return silence;
@@ -109,20 +109,49 @@ export function estimatePitchYin(input, {
     }
     return 2 * (re * re + im * im) > 0.004 * length * length * variance;
   }
-  // Only move to a longer period with substantial extra evidence. Near-ties
-  // occur routinely between a pure tone and its integer multiples.
-  for (let lag = best * 2 - 2; lag <= Math.min(high, best * 2 + 2); lag++) {
-    if (cmnd[lag] <= cmnd[lag - 1] && cmnd[lag] < cmnd[lag + 1] &&
-        trough(lag) < trough(best) * 0.5 && trough(best) - trough(lag) > 0.012 &&
-        (trough(best) - trough(lag) > 0.05 || fundamentalPresent(lag))) {
-      best = lag;
-      break;
+  // A low vowel resonance can make H3 or H4 dominate a lower-pitched
+  // voice. Check up to H5 as well as the octave. Predict each lag from
+  // the fractional period to avoid compounding sample-rounding errors.
+  // Require substantially stronger evidence and take the first match.
+  // A pure tone has near-ties at every integer multiple of its period.
+  const original = trough(best);
+  const period = refinePeriod(diff, best, high + 1);
+  check: for (let multiple = 2; multiple <= 5 && original > 0.012; multiple++) {
+    const target = Math.round(multiple * period);
+    const margin = Math.max(2, Math.round(0.02 * target));
+    for (let lag = target - margin; lag <= Math.min(high, target + margin); lag++) {
+      if (cmnd[lag] > cmnd[lag - 1] || cmnd[lag] >= cmnd[lag + 1]) continue;
+      const next = trough(lag);
+      if (next < original * 0.5 && original - next > 0.012 &&
+          (original - next > 0.05 || fundamentalPresent(lag))) {
+        best = lag;
+        break check;
+      }
     }
   }
-  const hz = rate / refinePeriod(diff, best, high + 1);
+  let lag = refinePeriod(diff, best, high + 1);
   const confidence = Math.max(0, Math.min(1, 1 - cmnd[best] * confidenceFactor));
-  if (hz < minHz * .999 || hz > maxHz * 1.001 || !(confidence > minConfidence)) return silence;
-  return { hz: Math.max(minHz, Math.min(maxHz, hz)), confidence };
+  if (rate / lag < minHz * .999 || rate / lag > maxHz * 1.001 || !(confidence > minConfidence)) return silence;
+  if (live && 2 * lag <= 0.014 * rate) {
+    // Only refine the fractional offset of an already accepted trough
+    // with at least two full periods inside the recent interval.
+    // Index 0 is the newest sample. Give the newest 14 ms twice the
+    // weight of the preceding 6 ms to follow glides a little more closely.
+    // Keep the original lag on disagreement. This cannot change voicing,
+    // confidence, the selected harmonic, or the centered LPC/clip analysis.
+    const recent = Math.round(0.014 * rate);
+    for (let k = best - 1; k <= best + 1; k++) {
+      let older = 0;
+      for (let i = recent; i < size; ++i) {
+        const delta = samples[i] - samples[i + k];
+        older += delta * delta;
+      }
+      diff[k] -= 0.5 * older;
+    }
+    const refined = refinePeriod(diff, best, high + 1);
+    if (Math.abs(refined - lag) < 0.003 * lag) lag = refined;
+  }
+  return { hz: Math.max(minHz, Math.min(maxHz, rate / lag)), confidence };
 }
 
 // Vertex of the parabola through the left, center and right CMND samples.

@@ -1,5 +1,28 @@
 const MIB = 1024 * 1024;
 
+// WAV header over any little-endian mono PCM16 Blob or array of bytes.
+// Blob.slice can share the underlying audio between review sections.
+export function monoWav(pcm, sampleRate) {
+  const bytes = pcm.size ?? pcm.byteLength;
+  const header = new DataView(new ArrayBuffer(44));
+  const write = (offset, str) => {
+    for (let i = 0; i < str.length; i++) header.setUint8(offset + i, str.charCodeAt(i));
+  };
+  write(0, 'RIFF');
+  header.setUint32(4, 36 + bytes, true);
+  write(8, 'WAVEfmt ');
+  header.setUint32(16, 16, true);
+  header.setUint16(20, 1, true);
+  header.setUint16(22, 1, true);
+  header.setUint32(24, sampleRate, true);
+  header.setUint32(28, sampleRate * 2, true);
+  header.setUint16(32, 2, true);
+  header.setUint16(34, 16, true);
+  write(36, 'data');
+  header.setUint32(40, bytes, true);
+  return new Blob([header, pcm], { type: 'audio/wav' });
+}
+
 // Recordings are intentionally memory-only. These product limits bound a tab's retained
 // recording state without deleting an existing clip behind the user's back.
 export const RECORDING_LIMITS = Object.freeze({
@@ -13,6 +36,55 @@ export const RECORDING_LIMITS = Object.freeze({
   downloadUrlReleaseMs: 1000,
   maxPendingDownloads: 4,
 });
+
+// isTypeSupported is advisory. A browser can advertise a container and
+// still reject the combination of container, input rate and bitrate.
+export function startEncoding(stream, events, Recorder = globalThis.MediaRecorder) {
+  if (!stream || typeof Recorder !== 'function') return null;
+  const options = { audioBitsPerSecond: 128000 };
+  try {
+    const mime = ['audio/webm;codecs=opus', 'audio/mp4;codecs=mp4a.40.2',
+      'audio/mp4', 'audio/webm', 'audio/ogg;codecs=opus'].find(type => Recorder.isTypeSupported?.(type));
+    if (mime) options.mimeType = mime;
+  } catch { /* try the defaults */ }
+  for (const config of [options, undefined]) {
+    let recorder;
+    try {
+      recorder = new Recorder(stream, config);
+      recorder.ondataavailable = events.chunk;
+      recorder.onerror = events.error;
+      recorder.onstop = events.end;
+      recorder.start(RECORDING_LIMITS.mediaRecorderTimesliceMs);
+      return recorder;
+    } catch {
+      if (!recorder) continue;
+      recorder.ondataavailable = recorder.onerror = recorder.onstop = null;
+      try { if (recorder.state !== 'inactive') recorder.stop(); } catch { /* failed to start */ }
+    }
+  }
+  return null;
+}
+
+// A playing file has no microphone stream. If there is no AudioWorklet,
+// give the encoder a private stream from the same Web Audio source.
+export function fileRecordingStream(source, ctx) {
+  if (!source || !ctx?.createMediaStreamDestination) return null;
+  const destination = ctx.createMediaStreamDestination();
+  let active = true;
+  const release = () => {
+    if (!active) return;
+    active = false;
+    try { source.disconnect(destination); } catch { /* already stopped */ }
+    for (const track of destination.stream.getTracks()) track.stop();
+  };
+  try {
+    source.connect(destination);
+    return { stream: destination.stream, release };
+  } catch {
+    release();
+    return null;
+  }
+}
 
 export function retainedAudioBytes(recordings) {
   return (Array.isArray(recordings) ? recordings : []).reduce(
@@ -71,7 +143,7 @@ export class RecordingAttempt {
     const maxSamples = Math.ceil(this.limits.maxDurationMs / intervalMs) + 1;
     if (this.metricSamples.length >= maxSamples) return false;
     this.metricSamples.push(sample);
-    // Advance the ideal schedule so rounding an 11.6 ms recorder tick does not compound
+    // Advance the ideal schedule so rounding to the next measurement does not compound
     // into a lower sample rate. After a real stall, resume from now instead of backfilling.
     this.nextMetricAtMs = nowMs - this.nextMetricAtMs > intervalMs
       ? nowMs + intervalMs

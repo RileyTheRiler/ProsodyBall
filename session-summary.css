@@ -1,0 +1,121 @@
+#summaryOverlay {
+  display: none;
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-summary);
+  padding: 20px max(var(--safe-r), 16px) max(var(--safe-b), 20px) max(var(--safe-l), 16px);
+  background: radial-gradient(ellipse at 15% 90%, #181d39, transparent 55%), var(--bg-deep);
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--ink);
+  line-height: 1.45;
+  text-align: left;
+}
+#summaryOverlay.show { display: flex; flex-direction: column; }
+#summaryOverlay [hidden] { display: none; }
+.summary-card {
+  flex: none;
+  width: min(100%, 600px);
+  margin: auto;
+  min-width: 0;
+  padding: clamp(16px, 2.6vw, 32px);
+  background: #16192c;
+  border-radius: 24px;
+  border: 1px solid var(--edge);
+  box-shadow: 0 20px 60px #0507134d;
+  overflow-wrap: anywhere;
+}
+#summaryTitle {
+  line-height: 1.15;
+  letter-spacing: -.03em;
+  font-weight: 650;
+  font-size: clamp(1.6rem, 3.4vw, 2rem);
+  margin: 0 0 4px;
+}
+#app #summaryTitle:focus { outline: none; }
+#summaryOverlay p { margin: 0; color: var(--soft); }
+#summaryGrid {
+  margin-block: 20px 14px;
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+#summaryGrid div {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 14px 16px;
+  border-radius: 13px;
+  background: #202938;
+}
+#summaryGrid div:nth-child(n+3) { background: #26243e; }
+#summaryGrid dt { font-size: .95rem; color: var(--mint); font-weight: 500; }
+#summaryGrid div:nth-child(n+3) dt { color: #d5c7ff; }
+#summaryGrid dd {
+  margin: 6px 0 0;
+  font: 700 clamp(1.12rem, 4.5vw, 1.33rem)/1.3 "Space Mono", monospace;
+}
+#summaryDistribution { margin: 20px 0; }
+#summaryDistribution figcaption { font-weight: 550; }
+#summaryBars {
+  display: flex;
+  height: 68px;
+  gap: 3px;
+  align-items: flex-end;
+  margin: 12px 0 4px;
+  border-bottom: 1px solid #525b72;
+  background: linear-gradient(transparent 49%, #393e51 50%, transparent 51%);
+}
+#summaryBars span {
+  flex: auto;
+  border-radius: 4px 4px 0 0;
+  background: linear-gradient(to top, #649dd0, #79ecd4);
+}
+@media (forced-colors: active) {
+  #summaryBars span { forced-color-adjust: none; background: CanvasText; }
+  #summaryGrid div { border: 1px solid CanvasText; }
+}
+.summary-axis { display: flex; justify-content: space-between; color: var(--soft); font-size: .88rem; }
+#summaryOverlay #summaryPeak { font-size: .9rem; margin-top: 6px; }
+#summaryOverlay #summaryNote { margin-block: 16px 0; }
+.summary-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 20px; }
+.summary-actions button {
+  flex: auto;
+  min-height: 48px;
+  padding: 10px 14px;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--ink);
+  background: #24293f;
+  border: 1px solid #414767;
+  border-radius: 13px;
+}
+#summaryReviewBtn { color: #dad0ff; }
+#summaryAgainBtn { background: var(--mint); color: #082827; border-color: transparent; }
+@media (hover: hover) {
+  .summary-actions button:hover { filter: brightness(1.14); }
+}
+@media (max-width: 575px) {
+  #summaryOverlay { padding-block: 0 max(16px, var(--safe-b)); }
+  .summary-card { padding-inline: 0; background: transparent; box-shadow: none; border: none; }
+  #summaryReviewBtn { flex-basis: 100%; }
+  #summaryGrid { gap: 8px; }
+  #summaryGrid div { padding: 12px; }
+  #summaryGrid dt { line-height: 1.25; }
+  #summaryGrid dd { font-size: clamp(.99rem, 4.6vw, 1.2rem); letter-spacing: -.03em; }
+  #summaryBars { height: 52px; }
+}
+@media (max-width: 359px) {
+  #summaryGrid dt { font-size: .87rem; }
+  #summaryGrid div { padding: 10px 9px; }
+  .summary-actions button { padding-inline: 10px; }
+}
+@media (max-height: 540px) and (min-width: 530px) {
+  #summaryOverlay { padding-top: 12px; }
+  .summary-card { width: min(100%, 820px); padding: 16px; }
+  #summaryGrid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+  #summaryGrid div { padding: 9px; }
+  #summaryGrid dt { font-size: .9rem; line-height: 1.3; }
+  #summaryGrid dd { font-size: 1rem; }
+  #summaryBars { height: 43px; }
+}

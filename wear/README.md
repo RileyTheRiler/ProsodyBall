@@ -1,155 +1,110 @@
-# Vox Arcade for Wear OS (Galaxy Watch 7)
+# Vox Ball for Wear OS
 
-A thin Wear OS app that runs the existing ProsodyBall web app full-screen on your
-watch. It reuses the exact same audio/DSP engine as the web app — there is no
-separate logic to maintain. On launch you pick one of three modes:
+The watch app is a standalone Kotlin and Compose app for Wear OS 3 and later
+(minimum API 30). See [the installation guide](SETUP.md) for sideloading.
+The browser app has [recording review and comparison](../docs/RECORDING_REVIEW.md).
+Use the watch for live practice. It has its own microphone and signal processing.
 
-- **Vox Ball** — the visual voice-training game; the ball reacts to the pitch and
-  rhythm of your voice picked up by the watch mic.
-- **Necklace** — an eyes-free haptic mode for wearing the watch as a **pendant near
-  your mouth**. The screen stays dark and the watch **buzzes when your voice drifts
-  out of range** (pitch and/or spectral brightness by default). Built for private practice or
-  discreet use out in the world.
-- **Screen** — shows a static image instead of the meter or necklace panel, while the
-  same haptic alerts keep buzzing in the background against your set pitch/brightness
-  ranges. Useful when you'd rather the watch face show something else while you
-  practice. See [Screen mode](#screen-mode) below to swap in your own photo.
+## Start a session
 
-- **Target device:** Samsung Galaxy Watch 7 (Wear OS 5). Works on any Wear OS 3+
-  watch (`minSdk 30`).
+1. Open **Vox Ball** and choose **Start**. Grant microphone access when asked.
+2. **Voice** shows pitch and a ring. Equal musical intervals move the ring by
+   equal amounts. While waiting for pitch, the ring shows input level.
+3. **Cues** shows pitch and spectral brightness. Scroll down to choose your own
+   ranges and optionally enable either vibration. Return to the top for **Stop**.
+4. **Photo** shows an image with the same microphone controls. Enabled vibrations
+   continue while this view is on screen.
+5. Tap **Stop** to release the microphone. Leaving the activity also ends capture.
+   The app processes audio on the watch, with no recording files or network upload.
+   Settings and a successful room check are saved on the watch.
 
-> **📲 Just want to install it on your watch?** See **[SETUP.md](SETUP.md)** for the
-> full step-by-step sideload guide (install ADB → download the APK → pair over
-> Wi-Fi → install → open). The sections below are about how the app is built.
+For a room check, start the mic, choose **Cues**, scroll to **Check room** and
+stay quiet for two seconds. Keep the watch in the position you plan to use.
+Repeat after changing rooms or moving the mic. A failed check keeps the previous
+setting. Speech or sustained background sound can interfere with this step.
 
-## Mask mode (visual discretion)
+## Choose feedback
 
-The screen is always covered by a full-screen mask image (`drawable/mask_overlay.xml`,
-a plain analog watch face by default) so a glance at the watch reads as an ordinary
-watch, not Vox Ball or the necklace UI underneath — useful alongside Necklace mode for
-practicing out in the world.
+Both automatic cues start **off**, including after upgrading from a build with
+always-on alerts. Existing saved ranges are retained. The initial editable values
+of 130–200 Hz and 30–70% are placeholders. Choose ranges that support your own
+practice. Pitch can be shown in Hz, note names, or semitones from the geometric
+middle of your selected range. Choose **Test pitch cue** or **Test brightness
+cue** to try each below-range pattern without speaking.
 
-- **Long-press anywhere** on the screen to dim the mask to a faint 15% so you can see
-  the real UI underneath; taps now reach it instead of the mask. **Long-press again**
-  to snap the mask back to fully opaque and blocking — this is the default state on
-  launch.
-- **Use your own image:** delete `app/src/main/res/drawable/mask_overlay.xml` and drop
-  in a `mask_overlay.png` or `mask_overlay.jpg` (same name, same folder) sized for the
-  round screen (e.g. 454x454 for a Galaxy Watch 7). The code references the drawable
-  by name, so no other changes are needed.
+| Mode | Feedback |
+| --- | --- |
+| Discreet | One short tap for either metric in either direction |
+| Practice, pitch below or above | Three taps with the longer one last or first |
+| Practice, brightness below or above | Four short taps or one longer vibration |
 
-## Necklace mode (haptic biofeedback)
+If both cues are enabled, pitch takes priority. The same direction must persist
+for at least 160 ms. Cues pause during room checks and when pitch is missing or
+unclear. A repeated cue for one metric has a 600 ms cooldown. A calibrated
+signal less than 10 dB above the room level suppresses cues. In Practice mode
+the 10–20 dB range reduces intensity one step where possible. Some watches only
+support a single intensity.
 
-Wear the watch on a lanyard/pendant so the mic sits closer to your mouth, then pick
-**Necklace** on the launch screen.
+## What the watch measures
 
-- **Big Start/Stop button** — tap to turn the mic on/off. The mic is **off by
-  default** and **fully released when stopped**, so it saves battery and doesn't
-  listen to other people in public. A single buzz confirms *on*; a double buzz
-  confirms *off* — so you can tell eyes-free.
-- **Status dot** — grey = mic off, green = listening & in range, orange = out of
-  range (and buzzing).
-- **Buzz when out of range** — uses the engine's own alert rules. It only fires
-  **while you're actually speaking**, with a short cooldown so it nudges rather than
-  nags. Defaults to **pitch 150–250 Hz** and **brightness 30–70%**.
-- **Brightness is not the ball's resonance number.** The watch's native engine measures
-  *spectral brightness* (an F1/F2 cue blended with spectral tilt and centroid), while the
-  web app and the ESP32 necklace measure resonance from a vocal-tract-length model. They
-  are different quantities on the same 0–100% scale, so a band you learned on the ball is
-  not the same vocal target here, and the two must not be averaged into one session
-  statistic. Unifying them is tracked as Phase 6 in
-  [`../docs/RESONANCE_REDESIGN.md`](../docs/RESONANCE_REDESIGN.md).
-- **⚙ Alerts** — opens the rule panel to change which metric(s) trigger, the
-  direction (drops below / goes above), and the thresholds. Your custom rules are
-  preserved across sessions.
-- **Dark + dim** — the screen is pure black at low brightness (OLED pixels off ≈
-  minimal power) since it's under your collar. Use the **Start/Stop toggle** as your
-  main battery control.
+The mic supplies mono 16 kHz PCM. The analyzer advances by 40 ms and uses up
+to 64 ms of recent samples. The pitch detector estimates 50–600 Hz. It checks
+for a weak fundamental under stronger harmonics and clears the reading on a gap.
 
-> Note (v1): the app keeps running in the foreground while listening, so analysis
-> continues with the screen dark but not while the watch goes fully to sleep. Toggle
-> the mic off when you're not practicing. True screen-off background listening is a
-> possible future enhancement (foreground mic service + off-render-loop analysis).
+**Spectral brightness** depends on the vowel, pitch, mic placement and room.
+The LPC, harmonic and cepstral methods combine two spectral peaks with tilt
+and centroid. Estimated F1 and F2 are optional, approximate peak labels. The
+centroid method uses centroid and tilt alone. Compare the same sound with the
+same method, mic and position. A low number has no implied value judgment.
 
-## Screen mode
+The web app uses a different measure, [formant spacing](../docs/VOICE_ACOUSTICS.md).
+Keep watch brightness separate from the web resonance readings. Neither scale
+identifies gender or evaluates vocal health.
 
-Pick **Screen** on the launch row to show an image in place of the pitch meter or
-necklace panel. The haptic alert loop is unchanged — it still fires when your voice
-drifts outside the pitch/brightness ranges configured in Necklace mode, using the
-same intensity and discreet/practice setting.
+## Build and test
 
-- **Use your own image:** replace `app/src/main/res/drawable-nodpi/screen_image.jpg`
-  with your own `screen_image.png` or `screen_image.jpg` (same name, `drawable-nodpi`
-  folder so it isn't density-scaled). The code references the drawable by name, so no
-  other changes are needed. Ships with a stand-in photo by default.
+The [Wear workflow](../.github/workflows/wear-build.yml) runs JVM tests and
+builds a debug APK. From a successful run of **Build Wear OS APK**, download
+the artifact named `vox-ball-wear-debug-apk` and unzip it.
 
-## How it's put together
-
-| Piece | Purpose |
-|-------|---------|
-| `app/src/main/java/com/voxarcade/wear/MainActivity.kt` | The native shell: one full-screen `WebView`, mic-permission handling, keep-screen-on, a **native Vibrator bridge** (`AndroidHaptics`) so the page's `navigator.vibrate` produces strong, reliable buzzes, a **brightness bridge** (`AndroidScreen`) for necklace mode, and the **mask overlay** (long-press to peek) for visual discretion. |
-| `assets-overlay/watch.css` + `watch-boot.js` | Watch adaptation layer injected at runtime: the launch chooser, the Vox Ball layout, and the necklace UI (mic toggle, status dot, alert seeding). The canonical `index.html` is never edited. |
-| `app/build.gradle.kts` (`copyWebApp` task) | Copies the root web app (`index.html`, `app.js`, `dsp-utils.js`, …) + the overlay into the APK's assets at build time. |
-
-The biofeedback itself is the web app's existing vibration rule engine
-(`window.voxGame.vibration`); the watch layer just seeds sensible defaults and routes
-haptics to the system vibrator.
-
-The copied web assets live under `app/src/main/assets/web/` and are **git-ignored**
-— they're generated from the repo root on every build, so the web app stays the
-single source of truth.
-
-## Getting an installable APK (no Android Studio needed)
-
-A GitHub Actions workflow builds the APK for you:
-
-1. Push to the `claude/wear-os-smartwatch-support-*` branch (or run the
-   **Build Wear OS APK** workflow manually from the Actions tab).
-2. Open the finished run → **Artifacts** → download `vox-ball-wear-debug-apk`.
-3. Unzip it to get `app-debug.apk`.
-
-### Build locally instead (optional)
-
-Requires the Android SDK + JDK 17:
+For a local build with JDK 17, Gradle 8.7 and Android SDK 34, run from the
+repository root.
 
 ```bash
 cd wear
-gradle :app:assembleDebug      # or ./gradlew if you generate a wrapper
-# → app/build/outputs/apk/debug/app-debug.apk
+gradle :app:testDebugUnitTest :app:assembleDebug
 ```
 
-## Sideloading onto the Galaxy Watch 7
+The APK is `app/build/outputs/apk/debug/app-debug.apk` under this directory.
+To customize Photo, replace `app/src/main/res/drawable-nodpi/screen_image.jpg`
+with an image using the same resource name and rebuild.
 
-You need [ADB](https://developer.android.com/tools/adb) (part of the Android
-platform-tools) on a computer on the **same Wi-Fi network** as the watch.
+### Optional pitch replay
 
-1. **On the watch — enable developer + ADB:**
-   - Settings → About watch → Software → tap **Software version** ~7 times until
-     "Developer mode" turns on.
-   - Settings → Developer options → enable **ADB debugging** and **Debug over Wi-Fi**.
-   - Note the IP address shown under *Debug over Wi-Fi* (e.g. `192.168.1.42`).
+Get the original Hillenbrand et al. (1995) archive as described in
+[the recording benchmark](../docs/RECORDING_REVIEW.md#how-to-reproduce-the-measurement-check).
+Keep all audio private and outside published assets. From the repository root,
+prepare the 16 kHz PCM and run the optional test.
 
-2. **On your computer — connect and install:**
-   ```bash
-   adb connect 192.168.1.42:5555
-   adb install -r app-debug.apk
-   ```
-   Accept the "Allow debugging?" prompt on the watch the first time.
+```bash
+python3 tools/prepare-hillenbrand-audio.py .cache/h95-alldata.zip --wear
+export VOX_WEAR_REPLAY="$PWD/.cache/h95-recordings/wear-replay.bin"
+cd wear
+gradle :app:testDebugUnitTest --tests '*WordReplayTest' --rerun-tasks --info
+```
 
-3. **Launch it** from the watch's app list as **Vox Ball**, then **allow the
-   microphone** when prompted. Pick **Vox Ball** (visual) or **Necklace** (eyes-free
-   haptics) on the launch screen and speak.
+The same 100 speakers used for the web check contribute 1,200 isolated words.
+The pitch window is centered nominally 14 ms before the last sample. The first
+test places that center at the mean of the two published vowel marks. The second
+uses the nearest scheduled update from the streaming analyzer. It includes
+clipping checks and counts a gap as a miss even if a nearby value was available.
 
-### Troubleshooting
+| Native pitch check | Readings | Within 5% of reference | Errors over 20% |
+| --- | ---: | ---: | ---: |
+| Centered window | 1,186 | 1,153 | 13 |
+| Streaming | 1,166 | 1,116 | 20 |
 
-- **"Mic blocked — retry":** the microphone permission was denied. Grant it
-  in Settings → Apps → Vox Ball → Permissions, then reopen.
-- **No buzz in necklace mode:** confirm the watch isn't in a Do-Not-Disturb/theater
-  mode that suppresses vibration, and that you're actually speaking (alerts only fire
-  on voiced input). Use **⚙ Alerts** to check a rule is enabled.
-- **`adb connect` fails:** confirm both devices are on the same network and that
-  *Debug over Wi-Fi* is still on (it can time out). Re-open Developer options to
-  refresh the IP/port.
-- **Battery:** continuous mic capture + rendering is power-hungry; expect notably
-  faster drain during a session. The screen is kept awake on purpose while the app
-  is open.
+These are JVM checks on familiar American English recordings. They do not
+validate brightness, vibration timing on hardware, speech in conversation,
+or any clinical outcome. Check microphone behavior, fit on the round screen,
+battery use and feedback on a physical watch before a client session.

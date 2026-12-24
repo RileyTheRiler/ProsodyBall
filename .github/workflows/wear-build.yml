@@ -6,9 +6,7 @@ name: Build Wear OS APK
 on:
   push:
     branches:
-      # Build main on every merge so the "latest APK" artifact always matches the
-      # canonical (WebView-overlay) app, plus any claude/* feature branch that
-      # touches the watch files for pre-merge validation.
+      # Build the native watch app on main and the existing watch feature branches.
       - main
       - "claude/**"
     paths:
@@ -50,9 +48,9 @@ jobs:
         with:
           gradle-version: "8.7"
 
-      - name: Build debug APK
+      - name: Test native feedback and build debug APK
         working-directory: wear
-        run: gradle :app:assembleDebug --no-daemon --stacktrace
+        run: gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4

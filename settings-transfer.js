@@ -1,11 +1,13 @@
 import { parseResonanceProfile } from './resonance-metric.js';
+import { parseVibrationPreferences, serializeVibrationPreferences } from './vibration-preferences.js';
 
 const PORTABLE_KEY_PATTERNS = [
   /^vox:colorMode$/,
-  /^vox:daf:(enabled|delayMs|bassFilter)$/,
+  /^vox:daf:(delayMs|bassFilter)$/,
   /^vox:genderCue:[A-Za-z0-9_-]+$/,
   /^vox:goalMode$/,
   /^vox:motionPreference$/,
+  /^vox:(pitchDisplay|averageSeconds|alternatePalette|toneDisplay|onsetDisplay)$/,
   /^vox:(micDeviceId|echoCancellation|noiseSuppression|autoGainControl|speechGate)$/,
   /^vox:vibration:v1$/,
   // The calibrated personal span. It travels with the vibration rules DELIBERATELY: those
@@ -18,7 +20,7 @@ const PORTABLE_KEY_PATTERNS = [
 ];
 
 const BOOLEAN_KEYS = new Set([
-  'vox:daf:enabled',
+  'vox:alternatePalette',
   'vox:daf:bassFilter',
   'vox:echoCancellation',
   'vox:noiseSuppression',
@@ -42,9 +44,13 @@ export function normalizePortableSetting(key, value) {
   if (!isPortableSettingKey(key) || typeof value !== 'string') return null;
   if (BOOLEAN_KEYS.has(key) || key.startsWith('vox:genderCue:')) return normalizeBoolean(value);
 
-  if (key === 'vox:colorMode') return new Set(['pitch', 'gender']).has(value) ? value : null;
-  if (key === 'vox:goalMode') return new Set(['feminization', 'masculinization']).has(value) ? value : null;
+  if (key === 'vox:colorMode') return new Set(['pitch', 'gender', 'resonance', 'blend']).has(value) ? value : null;
+  if (key === 'vox:goalMode') return new Set(['explore', 'feminization', 'masculinization']).has(value) ? value : null;
   if (key === 'vox:motionPreference') return new Set(['auto', 'low', 'full']).has(value) ? value : null;
+  if (key === 'vox:pitchDisplay') return ['hz', 'note', 'range'].includes(value) ? value : null;
+  if (key === 'vox:averageSeconds') return ['0', '3', '5', '10'].includes(value) ? value : null;
+  if (key === 'vox:toneDisplay') return ['tilt', 'h1h2'].includes(value) ? value : null;
+  if (key === 'vox:onsetDisplay') return ['combined', 'rise', 'abrupt'].includes(value) ? value : null;
   if (key === 'vox:daf:delayMs') {
     const delay = Number(value);
     return Number.isInteger(delay) && delay >= 0 && delay <= 200 ? String(delay) : null;
@@ -65,7 +71,10 @@ export function normalizePortableSetting(key, value) {
     if (value.length > 100000) return null;
     try {
       const parsed = JSON.parse(value);
-      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? value : null;
+      if (!Array.isArray(parsed?.rules)) return null;
+      const checked = parseVibrationPreferences(parsed);
+      if (checked.rules.length !== parsed.rules.length) return null;
+      return serializeVibrationPreferences(checked);
     } catch {
       return null;
     }
@@ -93,19 +102,24 @@ export function exportPortableSettings(storage) {
   };
 }
 
-export function importPortableSettings(storage, bundle) {
+export function portableEntries(bundle) {
   if (!bundle || bundle.app !== 'ProsodyBall' || bundle.schemaVersion !== 1 ||
       !bundle.settings || typeof bundle.settings !== 'object' || Array.isArray(bundle.settings)) {
     throw new Error('This is not a supported ProsodyBall settings file.');
   }
-  let imported = 0;
+  const entries = [];
   for (const [key, value] of Object.entries(bundle.settings)) {
     const normalized = normalizePortableSetting(key, value);
     if (normalized === null) continue;
-    storage.setItem(key, normalized);
-    imported++;
+    entries.push([key, normalized]);
   }
-  return imported;
+  return entries;
+}
+
+export function importPortableSettings(storage, bundle) {
+  const entries = portableEntries(bundle);
+  for (const [key, value] of entries) storage.setItem(key, value);
+  return entries.length;
 }
 
 export function resetPortableSettings(storage) {

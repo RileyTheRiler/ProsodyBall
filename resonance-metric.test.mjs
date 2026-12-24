@@ -230,6 +230,19 @@ test('a span id changes when the span moves and not otherwise', () => {
   assert.notEqual(a, c);
 });
 
+test('damaged profile metadata cannot set a resampling rate or break startup', () => {
+  const base = { span: { min: 0.4, max: 0.62 }, metricVersion: 2 };
+  for (const bad of [
+    { calibratedAt: { toString: null } }, { spanSource: { toString: false } },
+    { ceilingHz: 0 }, { ceilingHz: '6000' }, { ceilingHz: 1e10 },
+  ]) {
+    assert.equal(parseResonanceProfile(JSON.stringify({ ...base, ...bad })).reason, 'span-unusable');
+  }
+  for (const ceilingHz of [4500, 5000, 5512.5, 6000, 6500]) {
+    assert.equal(parseResonanceProfile({ ...base, ceilingHz }).profile.ceilingHz, ceilingHz);
+  }
+});
+
 // --- aggregates never mix versions -----------------------------------------------------------
 
 test('an aggregate refuses readings from another version or another scale, and reports how many', () => {

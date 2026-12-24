@@ -1,18 +1,29 @@
+import { colorMode, updateBallColor } from './voice-color.js';
+import { Spectrum } from './audio-spectrum.js';
+import { ClipList } from './clips.js';
+import { PitchDistribution, renderSummary } from './session-summary.js';
+import { sampleHistory, drawHistory, pitchAxis, sizeChart } from './meter-charts.js';
+import { approach, baseRadius, canvasScale, drawGround, drawOrb, drawSky, frameBall, groundHeight, makeSky } from './voice-scene.js';
+import { alertValue, measuredPitch, measuredResonance, LiveGuidance, roomCheckMessage } from './live-feedback.js';
+import { F3_FLOOR_HZ, hasRhoticBand, LpcEstimator, periodicEvidence, supportedFormantBand } from './formant-estimator.js';
 import { attachCapture, clippedWindow, captureSuffix } from './audio-capture.js';
-import { safeStorage } from './safe-storage.js';
-import { computeProsodyScore, computeRawProsody, pitchHzToPosition, getMicDiagnostics, ensureAudioContextRunning, clamp01, computeFrameReliability, normalizeAgainstPercentiles, normalizeAgainstRange, computeWeightTarget, computeAttackHardness, computeGenderScore, genderScoreToHue, computeSpectralCentroid, fitFormantDispersion, formantEstimateConfidence, computeCepstrum, computeCPP, computeGenderScoreMulti, computeModalF0Femininity, computeSibilantFemininity, dispersionToFemininity, cppToFemininity, aPosterioriSnrDb, snrToConfidence, snrTier, adaptiveOverSubtraction, NOISE_PROFILE_UPDATE_RATE, steadyStateWeight, selectResonanceMethod, FEMINIZATION_CUE_WEIGHTS, MASCULINIZATION_CUE_WEIGHTS, pitchHzToLogPosition, semitoneSpread, noiseCalibrationKeepMask, roomCheckLooksLikeSpeech, summarizeVoiceCloud, voiceMapZoneFromRules, fitPersonalRange, rangeFromExtremeSamples, summarizeClipMetrics, summarizePhraseTake, fitFormantScale, formantPatternResiduals, resonanceAbsoluteV2, poolFormantScale, resonanceScoreV1, classifyVowel, f2PositionFromResidual, normalizeResidualScale, VOWEL_TEMPLATE_FORMANTS, VOWEL_TEMPLATES, adaptVowelTemplates, ResonanceAggregator, frameValidity, formantMeasurementNoise, crossEstimatorAgreement, resonanceConfidence, RESONANCE_CONFIDENCE_FLOOR, spectralBrightness, windowHomogeneity, rhoticFromRho, residualScaleFactor, selectLpcCeiling, LPC_DEFAULT_CEILING_HZ, LPC_CEILING_CANDIDATES_HZ, LPC_CEILING_MIN_FRAMES, FORMANT_NOISE_F0_REF_HZ, formantMaskedByNoise, FORMANT_MASK_MIN_SNR_DB } from './dsp-utils.js';
+import { RecordingReview } from './recording-review.js';
+import { isGuestSession, safeStorage } from './safe-storage.js';
+import { setupGuestSession } from './guest-session.js';
+import { computeProsodyScore, computeRawProsody, getMicDiagnostics, ensureAudioContextRunning, clamp01, computeFrameReliability, normalizeAgainstPercentiles, normalizeAgainstRange, computeWeightTarget, computeAttackHardness, computeSpectralCentroid, fitFormantDispersion, formantEstimateConfidence, computeCepstrum, computeCPP, aPosterioriSnrDb, snrToConfidence, snrTier, adaptiveOverSubtraction, NOISE_PROFILE_UPDATE_RATE, steadyStateWeight, selectResonanceMethod, pitchHzToLogPosition, semitoneSpread, noiseCalibrationKeepMask, roomCheckLooksLikeSpeech, summarizeVoiceCloud, voiceMapZoneFromRules, fitPersonalRange, rangeFromExtremeSamples, summarizeClipMetrics, fitFormantScale, formantPatternResiduals, resonanceAbsoluteV2, addScaleFit, poolFormantScale, resonanceScoreV1, classifyVowel, f2PositionFromResidual, normalizeResidualScale, VOWEL_TEMPLATE_FORMANTS, VOWEL_TEMPLATES, adaptVowelTemplates, ResonanceAggregator, frameValidity, formantMeasurementNoise, crossEstimatorAgreement, resonanceConfidence, RESONANCE_CONFIDENCE_FLOOR, spectralBrightness, windowHomogeneity, rhoticFromRho, residualScaleFactor, selectLpcCeiling, LPC_DEFAULT_CEILING_HZ, LPC_CEILING_CANDIDATES_HZ, LPC_CEILING_MIN_FRAMES, FORMANT_NOISE_F0_REF_HZ, formantMaskedByNoise, FORMANT_MASK_MIN_SNR_DB } from './dsp-utils.js';
 import {
   RESONANCE_METRIC_VERSION, RESONANCE_SCALE_ABSOLUTE, RESONANCE_SCALE_CONTROL,
   RESONANCE_POPULATION_SPAN, RESONANCE_PROFILE_KEY,
   resonanceControl, spanFromPostures, makeResonanceProfile, serializeResonanceProfile,
   parseResonanceProfile, spanIdFor, makeReading, aggregateReadings,
-  migrateResonanceRules, ruleMayFire, confirmResonanceRule,
+  migrateResonanceRules,
   resonanceSpanNotice, isReturningUser, RESONANCE_NOTICE_KEY,
 } from './resonance-metric.js';
 import { SNR_VOICE_BAND_LO_HZ, SNR_VOICE_BAND_HI_HZ } from './dsp-constants.generated.js';
 import { SpeechGate } from './speech-gate.js';
-import { PRACTICE_PHRASES, scorePhraseTake, buildContourSeries, practiceTipForGoal } from './phrase-coach.js';
-import { buildPhraseSpeechSummary } from './speech-feedback.js';
+import { PRACTICE_PHRASES, practiceGoal, practicePrompt } from './phrase-coach.js';
+import { GuidedPracticeView } from './guided-practice.js';
+import { localFeedbackVoice } from './speech-feedback.js';
 import { PerformanceMonitor } from './performance-monitor.js';
 import { CalibrationWizard } from './calibration-wizard.js';
 import { AnalysisClock } from './analysis-clock.js';
@@ -20,32 +31,31 @@ import { estimatePitchYin } from './pitch-estimator.js';
 import { runCalibrationWithTimeout } from './calibration-runner.js';
 import { BulbController } from './bulb-controller.js';
 import { NecklaceController, HapticSrc } from './necklace-controller.js';
+import { onCurrentScale, resetAlert, sustainedAlert, PracticeTargets } from './practice-targets.js';
 import {
-  VIBRATION_METRIC_SPECS,
   VIBRATION_STORAGE_KEY,
   parseVibrationPreferences,
   serializeVibrationPreferences,
 } from './vibration-preferences.js';
 import { ModalFocusManager } from './ui-dialog-manager.js';
-import { exportPortableSettings, importPortableSettings, resetPortableSettings } from './settings-transfer.js';
+import { SettingsView, bindDisplaySettings, bindSettingsTransfer } from './settings-view.js';
 import { SessionWakeLock, registerPwa } from './pwa.js';
-import { attachScrollCue } from './scroll-cue.js';
 import {
   RECORDING_LIMITS,
   RecordingAttempt,
   RecordingObjectUrlPool,
+  startEncoding,
+  fileRecordingStream,
+  monoWav,
   recordingCapacity,
   retainedAudioBytes,
   retainedMetricSamples,
 } from './recording-lifecycle.js';
-import {
-  DafEngine,
-  outputLatencyMs,
-  describeEffectiveDelay,
-  supportsOutputSelection,
-  browserSupportsOutputSelection,
-  diagnoseSilentOutput,
-} from './daf-engine.js';
+import { DafEngine } from './daf-engine.js';
+import { receivePhone } from './phone-link.js';
+import { PhonePairing } from './phone-pairing.js';
+import { Teleprompter } from './teleprompter.js';
+import { DelayPanel } from './delay-panel.js';
 
 function escapeHtml(text) {
   if (!text) return text;
@@ -56,10 +66,6 @@ function escapeHtml(text) {
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#039;");
 }
-
-// Guided phrase practice curriculum + scoring now live in phrase-coach.js:
-// each phrase declares what it trains (focus), the expected phrase-final
-// contour, a coaching tip, and its leniently-graded function words.
 
 // ============================================================
 // DSP TUNING CONSTANTS
@@ -94,6 +100,9 @@ const SYLLABLE_IMPULSE_DECAY = 0.88;     // Per-frame decay of syllable impulse
 // ages a formant out — only an estimator that keeps failing to find one does. ~12 frames is
 // 0.2 s of continuous phonation at the rAF frame rate.
 const FORMANT_STALE_FRAMES = 12;
+// A short closure can sit inside a word. A longer lack of voicing separates
+// attempts. Count audio time, since the pool itself only counts accepted fits.
+const RESONANCE_PAUSE_SEC = 0.6;
 // Half the span YIN reads (20 ms of signal + the 50 Hz lag = ~43 ms), so the resonance stage's
 // voicing check is centred on the LPC window's centre. See VoiceAnalyzer._resonanceVoicing.
 const RESONANCE_VOICING_HALF_SPAN_S = 0.0215;
@@ -113,9 +122,6 @@ const RESONANCE_VOICING_MAX_CMND = 0.45;
 // Hillenbrand recordings this took tracked F2 within 10% from 68.7% to 82.3% (2, 4 and 8 all
 // within 0.4 points of each other); formant-tracker.test.mjs pins it.
 const FORMANT_REACQUIRE_FRAMES = 4;
-// F4 admission bounds for the downsampled-LPC path (RESONANCE_REDESIGN.md §1.6). See the
-// assignment loop in _resonanceLPC for why they are tighter than the F1-F3 bounds.
-const F4_CEILING_HZ = 4800;
 // THE SHOWN SCALE'S OWN SOLVE. The limits above (poles ≤ 5000 Hz, F3 ≤ 4500, F4 ≤ 4800) and the
 // ceiling are fixed for the speaker the app calibrated, so when that speaker brightens their
 // resonance, their upper formants leave the admitted band and the scale stops following.
@@ -131,57 +137,16 @@ const RING_CEILING_PER_DELTA_F = 5512.5 / 1078;
 const RING_CEILING_MIN_HZ = 4500;
 const RING_CEILING_MAX_HZ = 7000;
 const RING_LIMIT_FRACTION = 0.95;
-// F3 admission floor. 2000 Hz is v1's, unchanged; the canonical path uses the lower one so a
-// rhotic F3 is reachable at all (P&B adult-male /ɝ/ F3 = 1690 Hz). 1500 Hz sits below every
-// published adult F3 including the rhotic and above every published adult F2 except /i/ and
-// /ɪ/, whose F2 is assigned before F3 is considered — so it widens the window for a rhotic
-// without opening one for an F2.
-const F3_FLOOR_HZ = 2000;
 // Presentation ramps for the "no reading" state (§5 Phase 4). Both in SECONDS, integrated
 // against the real frame interval. The fade-out is deliberately shorter than the shortest
 // measured suppression run on the Rainbow Passage (3 frames = 100 ms at the live rate), so
 // every real decline completes the transition; the fade-in is faster still, so a reading that
 // comes back is not held behind an animation.
-// A rule the user is creating or re-pointing RIGHT NOW is set against the metric that is
-// running right now, so it carries the current version and no suspension. Only rules that came
-// out of storage having been set against an older metric are suspended (§3.5) — which is why
-// this is a separate function from the migrator and is never called on load.
-function stampCurrentMetricVersion(rule, spanId = null) {
-  if (rule && rule.metric === 'resonance') {
-    rule.metricVersion = RESONANCE_METRIC_VERSION;
-    rule.spanId = spanId;
-    rule.suspended = false;
-    delete rule.suspendedReason;
-  }
-  return rule;
-}
 const RESONANCE_FADE_OUT_SEC = 0.09;
 const RESONANCE_FADE_IN_SEC = 0.06;
-const F3_RHOTIC_FLOOR_HZ = 1500;
-const F4_MAX_BW_HZ = 500;
-// Below this bandwidth an LPC pole is a harmonic-locked line rather than a resonance. Only the F1
-// slot may take one: at a high F0 a low F1 sits on a harmonic and the fit returns it this narrow.
-// It is the old blanket admission floor (`bw > 30`), now applied to the slots above F1 only.
-const F1_LOCK_MAX_BW_HZ = 30;
-// THE RHOTIC BAND RULE (`_rhoticBandFrame`). A frame is read as /ɝ/ when the rhotic-capable
-// assignment puts F3 in [F3_RHOTIC_FLOOR_HZ, F3_FLOOR_HZ) and close above F2. Both numbers are
-// read off Hillenbrand et al. (1995), all 139 speakers:
-//   - 0 of 1,493 non-rhotic tokens with F1–F3 measured has F3 in [1500, 2000) Hz; the lowest
-//     is 2013 Hz (/u/).
-//   - /ɝ/'s F3/F2 never exceeds 1.48. The ratio bound sits above that. A back vowel whose F3
-//     LPC places just under 2000 Hz is far outside it: /u/ at tract scale 0.9 (F3 2016 Hz,
-//     F2 783 Hz) has F3/F2 ≈ 2.5.
-const RHOTIC_MAX_F3_F2_RATIO = 1.6;
-// And the standard assignment must not have found a non-rhotic F3. On a real /ɝ/ the standard
-// pass skips the sub-2000 pole and takes F4 (≥ 3000 Hz, the F4 slot's own floor) as its F3, or
-// finds nothing. A standard F3 between 2000 and 3000 Hz is an ordinary vowel's F3, and the
-// sub-2000 pole beside it is spurious (measured: clean /ɛ/ at tract scale 0.9, F0 260, a
-// 1969 Hz pole 579 Hz wide, which would otherwise be named /ɝ/ on 18 frames).
-const RHOTIC_STANDARD_F3_MIN_HZ = 3000;
-
-// Rolling window the v2 formant scale is pooled over (RESONANCE_REDESIGN.md §5). 100 frames
-// is ~1.7 s at the app's 60 fps update rate: several vowel nuclei of connected speech, so the
-// shape excursion averages out, but short enough that a deliberate posture change still moves it.
+// The reference used to recognize vowel patterns spans several vowel
+// nuclei. The meter gives the most recent sounds more weight. Otherwise
+// even a full vowel can end before the previous sound stops dominating.
 const FORMANT_SCALE_POOL_FRAMES = 100;
 // Per-estimator calibration onto the shared confidence scale (see formantEstimateConfidence).
 // Calibrated so all four report a comparable median confidence on clean read speech, measured
@@ -259,13 +224,13 @@ const MAX_SPARKLES = 100;                // Maximum sparkle particles in ball mo
 // ============================================================
 export class VoiceAnalyzer {
   constructor() {
+    this.lpc = new LpcEstimator();
+    this.ringLpc = new LpcEstimator({ limitFraction: RING_LIMIT_FRACTION });
     this._buffers = {}; // Pre-allocated typed arrays for performance
     this.audioCtx = null;
     this.analyser = null;
     this.analyserFormant = null;
     this.analyserHF = null;
-    this.analyserRec = null;     // dedicated small-FFT analyser for recording capture
-    this.recTimeDomainData = null;
     this.source = null;
     this.stream = null;
     this.audioElement = null; // store audio element for cleanup
@@ -283,6 +248,7 @@ export class VoiceAnalyzer {
     this.lastVoicedHz = 0;
     this.smoothPitchHz = 160; // smoothed Hz for color mapping
     this.inputRms = 0; // RMS of the latest analysis window (absolute, not normalized)
+    this._roomFft = null;
     this._pitchWorkspace = {};
     this._resonanceVoicingWorkspace = {};
     this.pitchConfidence = 0;  // 0=unreliable, 1=very confident (from YIN CMND)
@@ -320,7 +286,7 @@ export class VoiceAnalyzer {
 
     // ====== RESONANCE v2 (docs/RESONANCE_REDESIGN.md §5 — instrumented only) ======
     // Computed alongside v1 every frame and displayed nowhere. v1 above remains the
-    // metric the ball, HUD, haptics, gender score, necklace and bulb all read.
+    // metric the ball, HUD, haptics, necklace and bulb all read.
     this.smoothF4 = 0;           // 0 = F4 never measured. No default: unlike F1/F2/F3 there is
                                  // no fallback value that is better than admitting absence,
                                  // and F3/F4 carry the scale regression between them, so a
@@ -345,6 +311,9 @@ export class VoiceAnalyzer {
     this.formantScaleFitQuality = 0;
     this.formantScaleFormantsUsed = 0;
     this._scalePool = [];        // rolling window of per-frame weighted ΔF + confidence
+    this._sinceScaleSec = 0;
+    this.resonanceHeld = false;  // a visual bridge must never count as another observation
+    this.resonanceEpoch = 0;
     this._ringScalePool = [];    // the same, from the shown scale's own solve (RING_CEILING_PER_DELTA_F)
     this.ringCeilingHz = 0;      // that solve's ceiling; 0 until the speaker's scale is known
     this._ringDeltaF = 0;
@@ -459,7 +428,7 @@ export class VoiceAnalyzer {
     // the F3 reference. Aged out on the same bound the scale fit uses.
     this._lastValidRef = [0, 0, 0, 0];
     this._lastValidRefAge = [Infinity, Infinity, Infinity, Infinity];
-    this._lpcSolveCount = 0;             // LPC solves this session; tools/estimator-budget.mjs
+    this._lpcSolveCount = 0;             // LPC solves this session; tools/estimator-discipline.mjs
     this._ringSolveCount = 0;            // the ring's own solves (pooled frames only)
     // Cross-estimator agreement (§3.4). The secondaries never redefine the scale; they produce
     // this one number and nothing else.
@@ -490,18 +459,9 @@ export class VoiceAnalyzer {
     this._resFrameSeq = 0;
     this._lpcCacheFrame = -1; this._lpcCacheCeiling = 0; this._lpcCache = null;
 
-    // ====== PERCEIVED-GENDER CUES (multi-cue model) ======
-    // Modal (habitual median) pitch over a voiced window, not the momentary note.
-    this.modalF0Buf = [];
-    this.modalF0BufMax = 90;     // ~1.5s of voiced frames
-    this.modalF0Hz = 0;
-    this.modalF0Confidence = 0;
-    // Sibilant /s/ center-of-gravity (higher = shorter front cavity = feminine).
-    this.sibilantCentroidHz = 0;
-    this.sibilantConfidence = 0;
     // Mean formant spacing (ΔF) -> apparent vocal-tract length.
     this.formantDispersionHz = 0;
-    // Cepstral Peak Prominence (breathiness; lower = breathier = feminine).
+    // Cepstral peak prominence for the optional tone feedback device.
     this.cppDb = 12;
     this.cppConfidence = 0;
     this._cppFrameCounter = 0;   // CPP runs every Nth frame (cost control)
@@ -532,6 +492,8 @@ export class VoiceAnalyzer {
     this.spectralWeight = 0.5; // 0=heavy, 1=light
     this.spectralTiltConfidence = 0;
     this.inputClipped = false;
+    this.lastAnalysisAt = null;
+    this.lastVoicedAt = -Infinity;
     this.roomContaminated = false;
 
     // Vocal weight (heaviness, 0=light .. 1=heavy) and vocal attack (onset hardness)
@@ -541,6 +503,8 @@ export class VoiceAnalyzer {
     this.attackWindowTimer = -1; // <0 = inactive; >=0 = counting up during capture window
     this.attackRiseCeiling = 0.02;
     this.attackImpulse = 0;
+    this.onsetMeasurement = null;
+    this.harmonicDifferenceDb = null;
     this.attackPeakTime = 0;     // time (s) into the onset window at which the rise peaked
     this.attackRiseHardness = 0; // latched per-onset rise-rate hardness (display sub-cue)
     this.attackAbruptness = 0;   // latched per-onset onset abruptness (display sub-cue)
@@ -641,7 +605,7 @@ export class VoiceAnalyzer {
     this.metrics = {
       bounce: 0, vowel: 0,
       articulation: 0,
-      pitch: 0, pitchEffort: 0, pitchZone: 0.5,
+      pitch: 0, pitchEffort: 0,
       energy: 0, resonance: 0,
       attack: 0, weight: 0,
       // Noise-trust surfaced to renderers/haptics (read-only, see docs/DSP_CONTRACT.md)
@@ -650,7 +614,6 @@ export class VoiceAnalyzer {
       // (resolves 'auto'). Read-only; surfaced for the eval harness / UI debugging.
       resSteadiness: 1, resMethod: 'harmonic'
     };
-    this.pitchZoneLabel = 'Ambiguous';
     this.frameConfidence = 0; // overall frame confidence for game-level gating
 
     // Optional speech-only gate (see speech-gate.js). Off by default: it is a
@@ -673,6 +636,13 @@ export class VoiceAnalyzer {
   }
 
   async start(audioFile = null, inputOptions = {}) {
+    // A browser permission prompt can outlive a cancelled start or a whole
+    // session. A late stream must never replace the new session's input.
+    if (this.audioCtx) this.stop();
+    this.isPhoneMic = !!inputOptions.phoneMic;
+    const request = this._activeInputRequest = {};
+    const cancelled = () => this._activeInputRequest !== request;
+    const abort = { ok: false, error: 'AbortError', message: 'Input cancelled' };
     try {
       this.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
 
@@ -684,13 +654,17 @@ export class VoiceAnalyzer {
       }
 
       if (audioFile) {
-        // Handle audio file input
+        // A file can contain someone else's voice. Temporarily use the
+        // same default range and ceiling as an imported recording review.
+        this._profileBeforeFile = this.resonanceProfileV2;
+        this.clearResonanceProfile();
         this.audioElement = new Audio();
         this.audioElement.src = URL.createObjectURL(audioFile);
         this.audioElement.loop = false;
 
         if (this.audioCtx.state === 'suspended') {
           await this.audioCtx.resume();
+          if (cancelled()) return abort;
         }
 
         this.source = this.audioCtx.createMediaElementSource(this.audioElement);
@@ -710,7 +684,12 @@ export class VoiceAnalyzer {
         if (inputOptions.deviceId) {
           requestedConstraints.deviceId = { exact: inputOptions.deviceId };
         }
-        this.stream = await navigator.mediaDevices.getUserMedia({ audio: requestedConstraints });
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: requestedConstraints });
+        if (cancelled()) {
+          stream.getTracks().forEach(track => track.stop());
+          return abort;
+        }
+        this.stream = stream;
         this.source = this.audioCtx.createMediaStreamSource(this.stream);
       }
 
@@ -750,17 +729,16 @@ export class VoiceAnalyzer {
           .filter(key => settings[key] === true),
       };
       try {
-        this.capture = await attachCapture(this, hfFilter);
+        const capture = await attachCapture(this, hfFilter);
+        if (cancelled()) {
+          capture?.close();
+          return abort;
+        }
+        this.capture = capture;
       } catch (err) {
+        if (cancelled()) return abort;
         console.warn('Sample-clock capture unavailable. Using display timing.', err);
       }
-
-      // Dedicated small-FFT analyser for recording — polls time-domain samples
-      // fftSize=512 → 11.6ms window at 44.1kHz, polled at matched interval
-      this.analyserRec = this.audioCtx.createAnalyser();
-      this.analyserRec.fftSize = 512;
-      this.source.connect(this.analyserRec);
-      this.recTimeDomainData = new Float32Array(512);
 
       this.isActive = true;
       if (audioFile) this.finalizeNoiseCalibration();
@@ -770,7 +748,9 @@ export class VoiceAnalyzer {
       if (this.audioElement) {
         try {
           await this.audioElement.play();
+          if (cancelled()) return abort;
         } catch (playErr) {
+          if (cancelled()) return abort;
           console.error("Autoplay prevented:", playErr);
           this.stop();
           return { ok: false, error: "AutoPlayError", message: playErr.message };
@@ -779,6 +759,7 @@ export class VoiceAnalyzer {
 
       return { ok: true, audioElement: this.audioElement };
     } catch (e) {
+      if (cancelled()) return abort;
       console.error('Mic/Audio access denied:', e);
       this.stop();
       return { ok: false, error: e.name, message: e.message };
@@ -786,9 +767,12 @@ export class VoiceAnalyzer {
   }
 
   stop() {
+    this._activeInputRequest = null;
     this.isActive = false;
     this.capture?.close();
     this.capture = null;
+    this.feedbackPaused = false;
+    this.isPhoneMic = false;
     this.roomCheckStart = 0;
     this.waitingForRoomCheck = false;
     this.smoothEnergy = 0;
@@ -803,6 +787,7 @@ export class VoiceAnalyzer {
     this.lastSyllableTime = 0;
 
     if (this.audioElement) {
+      this.audioElement.onended = this.audioElement.onerror = null;
       this.audioElement.pause();
       URL.revokeObjectURL(this.audioElement.src);
       this.audioElement.src = "";
@@ -812,7 +797,7 @@ export class VoiceAnalyzer {
     if (this.source) { try { this.source.disconnect(); } catch (e) { } }
     // FIX: stop stream tracks so mic LED turns off
     if (this.stream) {
-      this.stream.getTracks().forEach(t => t.stop());
+      this.stream.getTracks().forEach(t => { t.onended = null; t.stop(); });
       this.stream = null;
     }
     if (this.audioCtx && this.audioCtx.state !== 'closed') {
@@ -822,13 +807,13 @@ export class VoiceAnalyzer {
     this.analyser = null;
     this.analyserFormant = null;
     this.analyserHF = null;
-    this.analyserRec = null;
     this.source = null;
     this.pitchHistory = [];
     this.energyHistory = [];
     this.energyBaselineWindow = [];
     this.energyPercentiles = { p50: 0.002, p75: 0.004, p90: 0.008 };
     this.smoothPitchHz = 160;
+    this._roomFft = null;
     this._pitchWorkspace = {};
     this.pitchConfidence = 0;
     this.lastPitch = this.lastVoicedHz = 0;
@@ -862,6 +847,8 @@ export class VoiceAnalyzer {
     this.formantScaleFitQuality = 0;
     this.formantScaleFormantsUsed = 0;
     this._scalePool = [];
+    this._sinceScaleSec = 0;
+    this.resonanceHeld = false;
     this._ringScalePool = [];
     this.ringCeilingHz = 0;
     this._ringDeltaF = 0;
@@ -917,12 +904,6 @@ export class VoiceAnalyzer {
     this._rhoWindow = [];
     this._resFrameSeq = 0;
     this._lpcCacheFrame = -1; this._lpcCacheCeiling = 0; this._lpcCache = null;
-    // Perceived-gender cue state
-    this.modalF0Buf = [];
-    this.modalF0Hz = 0;
-    this.modalF0Confidence = 0;
-    this.sibilantCentroidHz = 0;
-    this.sibilantConfidence = 0;
     this.formantDispersionHz = 0;
     this.cppDb = 12;
     this.cppConfidence = 0;
@@ -948,6 +929,8 @@ export class VoiceAnalyzer {
     this.spectralWeight = 0.5;
     this.spectralTiltConfidence = 0;
     this.inputClipped = false;
+    this.lastAnalysisAt = null;
+    this.lastVoicedAt = -Infinity;
     this.roomContaminated = false;
     this.weightSmoothed = 0.5;
     this.prevGatedRms = 0;
@@ -955,6 +938,8 @@ export class VoiceAnalyzer {
     this.attackWindowTimer = -1;
     this.attackRiseCeiling = 0.02;
     this.attackImpulse = 0;
+    this.onsetMeasurement = null;
+    this.harmonicDifferenceDb = null;
     this.attackPeakTime = 0;
     this.attackRiseHardness = 0;
     this.attackAbruptness = 0;
@@ -963,7 +948,6 @@ export class VoiceAnalyzer {
     this.sustainedDuration = 0;
     this._phonationDurations = [];
     this._currentPhonationStart = -1;
-    this.pitchZoneLabel = 'Ambiguous';
     this.syllableImpulse = 0;
     this.syllableState = 'silent';
     this.noiseCalibrationSamples = [];
@@ -980,9 +964,13 @@ export class VoiceAnalyzer {
     this.tiltProfile = { samples: [], min: -34, max: -4, isLearned: false, voicedTime: 0, learningDuration: 5.0 };
     this.resonanceProfile = { samples: [], f1Min: 300, f1Max: 900, f2Min: 1000, f2Max: 2400, dispMin: 1029, dispMax: 1250, isLearned: false, voicedTime: 0, learningDuration: 6.0 };
     for (const k in this.metrics) this.metrics[k] = 0;
-    this.metrics.pitchZone = 0.5;
+    this.metrics.resonance = null;
     this.wasLastFrameReliable = false;
     this.noiseSpectralProfile = null;
+    if (this._profileBeforeFile) {
+      this.applyResonanceProfile(this._profileBeforeFile);
+      this._profileBeforeFile = null;
+    }
   }
 
   /** Reset calibration state so a fresh calibration can run cleanly */
@@ -1018,11 +1006,11 @@ export class VoiceAnalyzer {
   // session after the first used to start from nothing: no per-bin noise profile (no spectral
   // subtraction), no consonant noise baseline (fan hiss read as articulation), no room pitch
   // floor, and the default 0.015 floor instead of the measured one. Nothing told the user.
-  exportRoomCalibration() {
-    if (!this.isCalibrated || !this.noiseSpectralProfile || !this.audioCtx) return null;
+  exportRoomCalibration({ includeFallback = false } = {}) {
+    if (!this.isCalibrated || !this.audioCtx || (!includeFallback && !this.noiseSpectralProfile)) return null;
     return {
       sampleRate: this.audioCtx.sampleRate,
-      noiseSpectralProfile: Float32Array.from(this.noiseSpectralProfile),
+      noiseSpectralProfile: this.noiseSpectralProfile ? Float32Array.from(this.noiseSpectralProfile) : null,
       noiseFloor: this.noiseFloor,
       hfNoiseFloor: this.hfNoiseFloor,
       pitchRoomFloor: this.pitchRoomFloor,
@@ -1030,16 +1018,18 @@ export class VoiceAnalyzer {
       syllableThreshold: this.syllableThreshold,
       sustainedThreshold: this.sustainedThreshold,
       speechSuspected: this.noiseCalibrationSpeechSuspected,
+      roomContaminated: this.roomContaminated,
     };
   }
 
   // Apply a snapshot from exportRoomCalibration() in place of a new room check. Refused unless the
   // analysis matches it exactly (sample rate and spectrum size): a profile measured on another
   // grid would be subtracted from the wrong frequencies.
-  restoreRoomCalibration(snap) {
+  restoreRoomCalibration(snap, { includeFallback = false } = {}) {
     if (!snap || this.isCalibrated || !this.audioCtx || snap.sampleRate !== this.audioCtx.sampleRate) return false;
-    if (!this.frequencyData || snap.noiseSpectralProfile?.length !== this.frequencyData.length) return false;
-    this.noiseSpectralProfile = Float32Array.from(snap.noiseSpectralProfile);
+    const fallback = includeFallback && snap.noiseSpectralProfile === null;
+    if (!this.frequencyData || (!fallback && snap.noiseSpectralProfile?.length !== this.frequencyData.length)) return false;
+    this.noiseSpectralProfile = fallback ? null : Float32Array.from(snap.noiseSpectralProfile);
     this.noiseFloor = snap.noiseFloor;
     this.hfNoiseFloor = snap.hfNoiseFloor;
     this.pitchRoomFloor = snap.pitchRoomFloor;
@@ -1047,7 +1037,7 @@ export class VoiceAnalyzer {
     this.syllableThreshold = snap.syllableThreshold;
     this.sustainedThreshold = snap.sustainedThreshold;
     this.noiseCalibrationSpeechSuspected = !!snap.speechSuspected;
-    this.roomContaminated = false;
+    this.roomContaminated = !!snap.roomContaminated;
     this.noiseCalibrationSamples = [];
     this.noiseCalibrationMags = [];
     this.hfCalibrationSamples = [];
@@ -1236,8 +1226,13 @@ export class VoiceAnalyzer {
     // A profile carrying a ceiling but restored onto a different microphone is still the right
     // ceiling — it is a property of the SPEAKER's tract, not of the room (§5 Phase 3).
     if (Number.isFinite(profile.ceilingHz) && profile.ceilingHz > 0) {
+      if (profile.ceilingHz !== (this.lpcCeilingHz || LPC_DEFAULT_CEILING_HZ)) this.resetResonanceEvidence();
       this.lpcCeilingHz = profile.ceilingHz;
       this.lpcCeilingSource = 'calibrated';
+    }
+    // Moving the display span alone must never move the underlying measurement.
+    if (this.resonancePresent) {
+      this.metrics.resonance = this.resonanceControl = resonanceControl(this.resonanceAbsolute, this.resonanceSpan);
     }
     return true;
   }
@@ -1246,6 +1241,7 @@ export class VoiceAnalyzer {
   // when a stored profile is refused for being on another metric version — in both cases the
   // app falls back to an axis it can defend, rather than to no axis at all.
   clearResonanceProfile() {
+    this.resetResonanceEvidence();
     this.resonanceProfileV2 = null;
     this.resonanceSpan = RESONANCE_POPULATION_SPAN;
     this.resonanceSpanId = RESONANCE_POPULATION_SPAN.spanId;
@@ -1445,6 +1441,7 @@ export class VoiceAnalyzer {
     // A personal display range must never limit which pitches we can hear.
     const result = estimatePitchYin(this.timeDomainData, {
       sampleRate: this.audioCtx.sampleRate,
+      live: true,
       // The broadband game floor has an artificial lower bound. Require
       // headroom over actual measured room noise without inheriting that clamp.
       minRms: this.isCalibrated ? Math.max(this.pitchRoomFloor * 1.5, this.noiseFloor * 0.8) : 0.015,
@@ -1468,11 +1465,14 @@ export class VoiceAnalyzer {
   // latency (tools/pitch-accuracy.mjs). Only the canonical/v2 stream uses this check; the
   // legacy v1 path keeps its gate on displayed pitch so its golden vectors stay valid.
   //
-  // Same estimator, level floor and speech gate as detectPitch(); the audio differs, and so does
-  // how shallow a dip still counts (RESONANCE_VOICING_MAX_CMND: creaky voice). Any dip under that
-  // is voiced for this stage, whatever its confidence. Returns { hz, confidence }.
+  // Same detector, level floor and speech gate as detectPitch(). Keep
+  // interpolation centered for LPC instead of weighting recent samples.
   _resonanceVoicing() {
-    const td = this.timeDomainData;
+    if (!this.isSpeechFrame) return { hz: 0, confidence: 0 };
+    return this._centeredPitch(this.timeDomainData);
+  }
+
+  _centeredPitch(td) {
     const sr = this.audioCtx.sampleRate;
     const end = Math.min(td.length, (td.length >> 1) + Math.round(RESONANCE_VOICING_HALF_SPAN_S * sr));
     const result = estimatePitchYin(td.subarray(0, end), {
@@ -1482,7 +1482,6 @@ export class VoiceAnalyzer {
       maxCmnd: RESONANCE_VOICING_MAX_CMND,
       minConfidence: -1,
     });
-    if (!this.isSpeechFrame) return { hz: 0, confidence: 0 };
     return { hz: result.hz, confidence: result.confidence };
   }
 
@@ -1496,16 +1495,34 @@ export class VoiceAnalyzer {
   _invalidateInput(reason) {
     this.pitchBeforeSpeechGate = this.confidenceBeforeSpeechGate = 0;
     this.lastPitch = this.pitchConfidence = this.frameConfidence = 0;
+    this.lastVoicedAt = -Infinity;
     this.isSpeechFrame = false;
     this.resonanceVoiced = false;
     this.metrics.energy = 0;
     this._currentPhonationStart = -1;
-    this._decayCanonicalStream();
+    this.resetResonanceEvidence();
     this.frameInvalidReasons = [reason];
     this.resonanceSuppressReason = reason;
   }
 
-  _analyzeFrame(dt, now) {
+  // Analyze this window alone when measuring the room. The smoothed
+  // spectrum can still contain the preceding word in a silent pause.
+  // Worklet capture already has the transform. The AnalyserNode fallback
+  // needs its own only for calibration, pause updates and per-pole checks.
+  _currentMagnitude(current) {
+    if (current) return current;
+    if (this._roomFft?.window.length !== this.timeDomainData.length) {
+      this._roomFft = new Spectrum(this.timeDomainData.length);
+    }
+    this._roomFft.transform(this.timeDomainData);
+    return this._roomFft.magnitude;
+  }
+
+  _analyzeFrame(dt, now, currentSpectrum = null) {
+    if (this.feedbackPaused) return;
+    this.lastAnalysisAt = performance.now();
+    this.onsetMeasurement = null;
+    this.harmonicDifferenceDb = null;
     this.inputClipped = clippedWindow(this.timeDomainData);
     if (this.inputClipped) {
       if (this.captureStats) this.captureStats.clipped++;
@@ -1538,14 +1555,14 @@ export class VoiceAnalyzer {
       for (let i = 0; i < this.hfFrequencyData.length; i++) hfSample += this.hfFrequencyData[i];
       this.hfCalibrationSamples.push(hfSample / (this.hfFrequencyData.length * 255));
 
-      if (!this.capture) this.analyser.getFloatFrequencyData(this.frequencyData);
+      const calibrationMag = this._currentMagnitude(currentSpectrum);
       if (!this.noiseSpectralProfile) {
         this.noiseSpectralProfile = new Float32Array(this.frequencyData.length);
       }
       const frameMags = new Float32Array(this.frequencyData.length);
       this.noiseCalibrationMags.push(frameMags);
       for (let i = 0; i < this.frequencyData.length; i++) {
-        const mag = Math.pow(10, this.frequencyData[i] / 20);
+        const mag = calibrationMag[i];
         this.noiseSpectralProfile[i] += mag;
         frameMags[i] = mag;
       }
@@ -1614,10 +1631,13 @@ export class VoiceAnalyzer {
     this.overSubFactor = adaptiveOverSubtraction(this.snrDbSmoothed);
     const snrBinHz = this.audioCtx.sampleRate / this.analyser.fftSize;
     const SNR_LO_HZ = SNR_VOICE_BAND_LO_HZ, SNR_HI_HZ = SNR_VOICE_BAND_HI_HZ; // voice band (from spec); excludes <300 Hz rumble
-    const profileRate = rms < this.noiseFloor * 1.5 ? NOISE_PROFILE_UPDATE_RATE : 0; // pause → update
-    if (this.isCalibrated && this.noiseSpectralProfile) {
+    const profileRate = rms < this.noiseFloor * 1.5 && !(pitch > 0 && this.pitchConfidence > 0.35)
+      ? NOISE_PROFILE_UPDATE_RATE : 0;
+    const profiled = this.isCalibrated && this.noiseSpectralProfile;
+    const raw = profiled || profileRate ? this._currentMagnitude(currentSpectrum) : null;
+    if (profiled) {
       let snrSigPow = 0, snrNoisePow = 0;
-      // This frame's spectrum BEFORE subtraction, kept for the per-formant noise test in the
+      // This frame's spectrum before smoothing or subtraction, for the per-formant noise test in the
       // canonical path (formantMaskedByNoise). After subtraction every band looks clean, which
       // is exactly what that test must not be fooled by.
       if (!this._rawSpectrumMag || this._rawSpectrumMag.length !== this.frequencyData.length) {
@@ -1626,15 +1646,15 @@ export class VoiceAnalyzer {
       this._rawSpectrumFrame = this._resFrameSeq + 1;
       for (let i = 0; i < this.frequencyData.length; i++) {
         let signalMag = Math.pow(10, this.frequencyData[i] / 20);
-        this._rawSpectrumMag[i] = signalMag;
+        this._rawSpectrumMag[i] = raw[i];
         if (profileRate > 0) {
           // A pause frame is a fresh ambient sample: nudge the per-bin profile toward it.
-          this.noiseSpectralProfile[i] += (signalMag - this.noiseSpectralProfile[i]) * profileRate;
+          this.noiseSpectralProfile[i] += (raw[i] - this.noiseSpectralProfile[i]) * profileRate;
         }
         let noiseMag = this.noiseSpectralProfile[i] || 0;
         const fHz = i * snrBinHz;
         if (fHz >= SNR_LO_HZ && fHz <= SNR_HI_HZ) {
-          snrSigPow += signalMag * signalMag;
+          snrSigPow += (profileRate ? raw[i] : signalMag) ** 2;
           snrNoisePow += noiseMag * noiseMag;
         }
         // SNR-adaptive over-subtraction (floor 0.01) — replaces the old constant 1.5.
@@ -1658,14 +1678,15 @@ export class VoiceAnalyzer {
         const fHz = i * snrBinHz;
         if (fHz < SNR_LO_HZ) continue;
         if (fHz > SNR_HI_HZ) break;
-        const signalMag = Math.pow(10, this.frequencyData[i] / 20);
+        const signalMag = profileRate ? raw[i] : Math.pow(10, this.frequencyData[i] / 20);
         snrSigPow += signalMag * signalMag;
       }
-      if (profileRate > 0 && snrSigPow > 0) {
-        // Pause frame: seed on the first one, then track the room like the per-bin profile does.
+      if (profileRate) {
+        // Silence is a valid observation, including on a digital input.
+        const ambientPow = Math.max(1e-12, snrSigPow);
         this.voiceBandNoisePow = this.voiceBandNoisePow > 0
-          ? this.voiceBandNoisePow + (snrSigPow - this.voiceBandNoisePow) * profileRate
-          : snrSigPow;
+          ? this.voiceBandNoisePow + (ambientPow - this.voiceBandNoisePow) * profileRate
+          : ambientPow;
       }
       this.snrDb = this.voiceBandNoisePow > 0
         // Until a pause has been observed there is no voice-band noise estimate yet, so keep
@@ -1709,23 +1730,10 @@ export class VoiceAnalyzer {
     }
     this.lastPitch = pitch;
     if (pitch > 0) {
+      if (this.pitchConfidence > 0.35) this.lastVoicedAt = this.lastAnalysisAt;
       this.lastVoicedHz = pitch;
       this.pitchHistory.push(pitch);
       if (this.pitchHistory.length > this.pitchHistoryMax) this.pitchHistory.shift();
-      // --- MODAL (median) F0 over a voiced window — habitual pitch, not the momentary note ---
-      if (this.pitchConfidence > 0.4) {
-        this.modalF0Buf.push(pitch);
-        if (this.modalF0Buf.length > this.modalF0BufMax) this.modalF0Buf.shift();
-      }
-      if (this.modalF0Buf.length >= 8) {
-        const p10 = this._percentile(this.modalF0Buf, 0.10);
-        const p50 = this._percentile(this.modalF0Buf, 0.50);
-        const p90 = this._percentile(this.modalF0Buf, 0.90);
-        this.modalF0Hz = p50;
-        const fill = Math.min(1, this.modalF0Buf.length / this.modalF0BufMax);
-        const relSpread = p50 > 0 ? (p90 - p10) / (2 * p50) : 1;
-        this.modalF0Confidence = Math.max(0, Math.min(1, fill * (1 - relSpread)));
-      }
       // Only update smooth Hz when confident — prevents flicker during breathy/whispered speech
       if (this.pitchConfidence > 0.4) {
         const lerpRate = 0.08 + this.pitchConfidence * 0.12; // faster lerp when more confident
@@ -1744,7 +1752,6 @@ export class VoiceAnalyzer {
             this.pitchProfile.min = Math.max(50, p05 * 0.85);
             this.pitchProfile.max = Math.min(800, p95 * 1.25);
             this.pitchProfile.isLearned = true;
-            console.log(`[ProsodyBall] Learned User Pitch Range: ${this.pitchProfile.min.toFixed(0)}Hz - ${this.pitchProfile.max.toFixed(0)}Hz`);
           }
         }
       }
@@ -1786,6 +1793,7 @@ export class VoiceAnalyzer {
     
     // Ambient spectral tilt describes the room, not a calibrated microphone response.
     this.spectralTiltRawDb = rawTiltDb;
+    this.hasBandBalance = eLowTilt > eps && eHighTilt > eps;
 
     // EMA smoothing to reduce frame jitter while preserving control latency.
     const tiltAlpha = 0.16;
@@ -1809,7 +1817,6 @@ export class VoiceAnalyzer {
           this.tiltProfile.min = median - spread * 0.55;
           this.tiltProfile.max = median + spread * 0.45;
           this.tiltProfile.isLearned = true;
-          console.log(`[ProsodyBall] Learned User Tilt Range: ${this.tiltProfile.min.toFixed(1)}dB to ${this.tiltProfile.max.toFixed(1)}dB`);
         }
       }
     }
@@ -1823,9 +1830,8 @@ export class VoiceAnalyzer {
     this.spectralTiltConfidence += (tiltConfidenceGate - this.spectralTiltConfidence) * 0.2;
 
     // ====== H1–H2 (open quotient / breathiness cue for weight) ======
-    // Amplitude of the 1st vs 2nd harmonic (dB). High H1-H2 = open/breathy/light; low or
-    // negative = pressed/heavy. As a ratio of two nearby harmonics it is largely immune to
-    // microphone colouration, complementing the (mic-sensitive) absolute spectral tilt.
+    // The raw difference between harmonic levels also depends on formants,
+    // microphone response and pitch. Show it only when both peaks have energy.
     if (pitch > 0 && this.pitchConfidence > 0.4 && activeF0 > 0) {
       const hSearch = Math.max(1, Math.floor((activeF0 / fftBinHz) * 0.25));
       const harmonicPeakDb = (centerHz) => {
@@ -1839,6 +1845,7 @@ export class VoiceAnalyzer {
       const h1 = harmonicPeakDb(activeF0);
       const h2 = harmonicPeakDb(activeF0 * 2);
       if (isFinite(h1) && isFinite(h2)) {
+        if (Math.min(h1, h2) > -95) this.harmonicDifferenceDb = h1 - h2;
         this.h1h2SmoothedDb += ((h1 - h2) - this.h1h2SmoothedDb) * 0.16;
         this.h1h2Confidence += (clamp01(this.pitchConfidence) - this.h1h2Confidence) * 0.2;
       }
@@ -1873,24 +1880,6 @@ export class VoiceAnalyzer {
     const hasEnough = gatedRms > this.sustainedThreshold;
     const rawVowelLike = hasEnough ? Math.max(0, vowelRatio - fricativeRatio) : 0;
     this.vowelLikelihood += (rawVowelLike - this.vowelLikelihood) * 0.2;
-
-    // --- Sibilant /s/ spectral centroid (gender cue that works on UNVOICED speech) ---
-    // Only sample during clear fricative frames; otherwise let confidence decay so a silent
-    // or voiced frame never injects a bogus centroid into the blend.
-    if (fricativeRatio > 0.5 && hfEnergy > 0 && rms > this.noiseFloor * 1.3) {
-      const hfBinHz = this.audioCtx.sampleRate / this.analyserHF.fftSize;
-      // Lower bound raised to 4 kHz to exclude /ʃ/ (~2.5–3.5 kHz) so only /s/ frames
-      // are measured. Upper bound 8500 Hz reaches the feminine /s/ ceiling without
-      // requiring > 44.1 kHz sample rate (Nyquist must exceed 8.5 kHz).
-      const rawCentroid = computeSpectralCentroid(this.hfFrequencyData, hfBinHz, 4000, 8500);
-      if (rawCentroid > 0) {
-        this.sibilantCentroidHz += (rawCentroid - this.sibilantCentroidHz) * 0.25;
-        const target = Math.min(1, fricativeRatio);
-        this.sibilantConfidence += (target - this.sibilantConfidence) * 0.25;
-      }
-    } else {
-      this.sibilantConfidence *= 0.9;
-    }
 
     // --- Stage 2: Resonance estimation (method-selectable) ---
     // Only run during confident voiced vowels
@@ -1934,15 +1923,13 @@ export class VoiceAnalyzer {
       // three of them mid-session. Every swap is a step in the reported resonance that the
       // speaker did not cause. Hysteresis made the steps rarer; only this makes them stop.
       //
-      // COST, measured rather than assumed (tools/estimator-budget.mjs): the cache below means
-      // an uncalibrated user on `lpc` — which is every current user, every fixture and every
-      // golden test — pays NOTHING, because v1's solve and the canonical solve are the same
-      // call. A second solve appears only for a user who has calibrated a non-default ceiling,
-      // or who has forced a non-LPC estimator for v1. That duplication exists solely because v1
-      // must stay byte-identical while it is still the displayed number; Phase 4 retires v1 and
-      // the second solve goes with it.
+      // Both LPC paths share one polynomial root search, including at a
+      // personal ceiling. The optional background ceiling check is separate.
       this._resFrameSeq++;
-      const canonical = this._lpcAtCeiling(this.lpcCeilingHz || LPC_DEFAULT_CEILING_HZ);
+      const periodicHz = this.isCalibrated && this._rawSpectrumFrame === this._resFrameSeq
+        ? periodicEvidence(this._rawSpectrumMag, this.noiseSpectralProfile, binHz, resVoicing) : 0;
+      const sourceHz = resVoicing.confidence >= 0.65 ? resVoicing.hz : 0;
+      const canonical = this._lpcAtCeiling(this.lpcCeilingHz || LPC_DEFAULT_CEILING_HZ, periodicHz, sourceHz);
 
       // Shared by v1's steadiness weight and v2's scale pool; reads only the pitch history.
       let pitchDevSt = 0;
@@ -1996,7 +1983,7 @@ export class VoiceAnalyzer {
             // byte-identical. That pin is the whole reason a second LPC solve per frame existed
             // (§5's Phase 3 budget table: 0.994 solves/frame shared, 1.989 when the two ceilings
             // differed). v1 is no longer displayed, so the pin has nothing left to protect and
-            // the duplicate solve goes with it. Measured after: tools/resonance-budget.mjs.
+            // the duplicate solve goes with it. Measured after: tools/resonance-two-scale.mjs.
             //
             // v1 stays COMPUTABLE, which is what migration needs: `resonanceScoreV1` is untouched,
             // its golden vectors are untouched, and for an uncalibrated user — every fixture and
@@ -2057,7 +2044,7 @@ export class VoiceAnalyzer {
         if (f4Candidate > 0) { this.smoothF4 = this._kalmanUpdate(this._kalmanF4, f4Candidate, R); this._f4Age = 0; }
         this.formantConfidence += (conf - this.formantConfidence) * 0.15;
 
-        // --- Formant dispersion (ΔF) -> apparent vocal-tract length gender cue ---
+        // --- Formant dispersion (ΔF) ---
         // Computed BEFORE the resonance score, not after: ΔF is the score's largest single term,
         // and updating it afterwards meant every frame's resonance was built on the previous
         // frame's tract-length estimate (and, on the first voiced frame of a session, on 0).
@@ -2145,13 +2132,15 @@ export class VoiceAnalyzer {
         // ================= resonanceAbsolute v2 — instrumented only ==================
         // docs/RESONANCE_REDESIGN.md §5. Computed every frame beside v1 and displayed
         // nowhere: `smoothResonance` above is still the number the ball, HUD, haptics,
-        // gender score, necklace and bulb read. Nothing below writes to it.
+        // necklace and bulb read. Nothing below writes to it.
         //
         // Phase 3 moved this out of line and off the active estimator. It now runs on the
         // canonical LPC solve and its own Kalman filters, so nothing in it can be moved by
         // which estimator the room's noise selected — see _updateResonanceV2.
       }
-      if (this.resonanceVoiced) this._updateResonanceV2(canonical, resPitch, pitchDevSt, dt);
+      if (this.resonanceVoiced) {
+        this._updateResonanceV2(canonical, resPitch, pitchDevSt, dt);
+      }
       // ============================ end v2 ========================================
 
       if (v1Voiced) {
@@ -2223,8 +2212,13 @@ export class VoiceAnalyzer {
       // formants age on exactly the bound the scale fit already uses, and the reading is cleared
       // when they have all gone stale, which is ~0.2 s of continuous non-phonation.
       this._canF1Age++; this._canF2Age++; this._canF3Age++; this._canF4Age++;
+      this.resonanceHeld = this.resonancePresent;
+      const previousQuiet = this._sinceScaleSec;
+      this._sinceScaleSec += dt;
       this.canonicalConfidence *= 0.95;
-      if (this._canF1Age > FORMANT_STALE_FRAMES && this._canF2Age > FORMANT_STALE_FRAMES
+      if (previousQuiet < RESONANCE_PAUSE_SEC && this._sinceScaleSec >= RESONANCE_PAUSE_SEC) {
+        this.resetResonanceEvidence();
+      } else if (this._canF1Age > FORMANT_STALE_FRAMES && this._canF2Age > FORMANT_STALE_FRAMES
         && this._canF3Age > FORMANT_STALE_FRAMES && this._canF4Age > FORMANT_STALE_FRAMES) {
         this._decayCanonicalStream();
       }
@@ -2352,6 +2346,9 @@ export class VoiceAnalyzer {
         // rise-rate hardness (steepness of the energy onset) vs onset abruptness (timing).
         this.attackRiseHardness = clamp01(this.attackRisePeak / Math.max(1e-6, this.attackRiseCeiling));
         this.attackAbruptness = onsetAbruptness;
+        // Keep one value per voiced onset. The visual impulse decays over
+        // many frames and would count strong onsets more than once.
+        if (pitch > 0 && this.pitchConfidence > 0.35) this.onsetMeasurement = hardness;
         this.attackWindowTimer = -1; // close window
       }
     }
@@ -2402,19 +2399,6 @@ export class VoiceAnalyzer {
     this.metrics.pitchEffort = pitch > 0 ? Math.max(0, Math.min(1, (pitch - this.pitchProfile.min) / pitchRange)) : this.metrics.pitchEffort * 0.95;
     // Legacy alias so existing UI reads of metrics.pitch still work.
     this.metrics.pitch = this.metrics.pitchEffort;
-    // pitchZone: absolute position across the F0 range where perceived gender shifts
-    // (110 Hz → 230 Hz), independent of the user's own range. 0 = the low end of that range,
-    // 1 = the high end. F0 is the strongest single predictor of perceived gender, but the
-    // distributions overlap substantially, so a position on this axis is a tendency, not a
-    // verdict about a speaker.
-    if (this.modalF0Hz > 0) {
-      this.metrics.pitchZone = clamp01((this.modalF0Hz - 110) / 120);
-      const hz = this.modalF0Hz;
-      this.pitchZoneLabel = hz < 145 ? 'Masculine'
-        : hz < 175 ? 'Ambiguous'
-        : hz < 180 ? 'Transitional'
-        : 'Feminine';
-    }
     this.metrics.energy = normalizeAgainstPercentiles(gatedRms, this.energyPercentiles.p50, this.energyPercentiles.p90, 1.1);
     // §4: the ball, HUD and haptics read CONTROL. `metrics.resonance` is the shared bus every
     // presentation surface hangs off, so this one assignment is where v1 stops being displayed.
@@ -2452,7 +2436,7 @@ export class VoiceAnalyzer {
     // a gate-rejected frame gets 0 instead, because that floor is what would let a
     // running fan keep nudging the meters all session.
     this.frameConfidence = reliableFrame ? confidenceGate : (this.isSpeechFrame ? 0.15 : 0);
-    this.onMeasurement?.(dt);
+    this.onMeasurement?.(dt, now);
   }
 
   // The Phase-2 session summary (docs/RESONANCE_REDESIGN.md §5), in both aggregation modes.
@@ -2498,7 +2482,6 @@ export class VoiceAnalyzer {
     rp.f2Min = f2.min; rp.f2Max = f2.max;
     rp.dispMin = disp.min; rp.dispMax = disp.max;
     rp.isLearned = true;
-    console.log(`[ProsodyBall] Learned User Resonance Range — F1 ${rp.f1Min.toFixed(0)}–${rp.f1Max.toFixed(0)} Hz, F2 ${rp.f2Min.toFixed(0)}–${rp.f2Max.toFixed(0)} Hz, ΔF ${rp.dispMin.toFixed(0)}–${rp.dispMax.toFixed(0)} Hz`);
   }
 
   // ============================================
@@ -2711,18 +2694,21 @@ export class VoiceAnalyzer {
   // Still instrumented only. v1's smoothResonance remains the sole displayed number, and §6's
   // "the user should still see one ring" is not relaxed by any of this.
 
-  // Memoised LPC solve, keyed on (frame, ceiling). The canonical path and v1's `lpc` case share
+  // Memoised LPC solve, keyed on frame, ceiling and pitch inputs. The canonical path and v1's `lpc` case share
   // one solve whenever they want the same ceiling, which is the uncalibrated default — so the
   // common case costs exactly what it cost before Phase 3.
-  _lpcAtCeiling(ceilingHz) {
-    if (this._lpcCacheFrame === this._resFrameSeq && this._lpcCacheCeiling === ceilingHz) {
+  _lpcAtCeiling(ceilingHz, periodicHz = 0, sourceHz = 0) {
+    if (this._lpcCacheFrame === this._resFrameSeq && this._lpcCacheCeiling === ceilingHz
+        && this._lpcCachePeriodicHz === periodicHz && this._lpcCacheSourceHz === sourceHz) {
       return this._lpcCache;
     }
-    const r = this._resonanceLPC({ ceilingHz });
+    const r = this._resonanceLPC({ ceilingHz, periodicHz, sourceHz });
     this._lpcCacheFrame = this._resFrameSeq;
     this._lpcCacheCeiling = ceilingHz;
+    this._lpcCachePeriodicHz = periodicHz;
+    this._lpcCacheSourceHz = sourceHz;
     this._lpcCache = r;
-    this._lpcSolveCount++;      // read by tools/estimator-budget.mjs; §5 requires the cost measured
+    this._lpcSolveCount++;      // read by tools/estimator-discipline.mjs; §5 requires the cost measured
     return r;
   }
 
@@ -2743,14 +2729,15 @@ export class VoiceAnalyzer {
   // Which of this frame's F3/F4 sit in a band the calibrated room noise already fills. All false
   // when there is no calibrated noise profile or no unsubtracted spectrum for THIS frame: the
   // absence of a noise measurement is never read as noise.
-  _noiseMaskedFormants(formants) {
+  _noiseMaskedFormants(formants, periodicHz = 0) {
     const none = [false, false, false, false];
     if (!this.isCalibrated || !this.noiseSpectralProfile || !this._rawSpectrumMag) return none;
     if (this._rawSpectrumFrame !== this._resFrameSeq || !Array.isArray(formants)) return none;
     const binHz = this.audioCtx.sampleRate / this.analyser.fftSize;
     return [0, 1, 2, 3].map((i) => i >= 2 && formants[i] > 0
-      && formantMaskedByNoise(this._rawSpectrumMag, this.noiseSpectralProfile, formants[i], binHz,
-        this.formantMaskMinSnrDb));
+      && (formantMaskedByNoise(this._rawSpectrumMag, this.noiseSpectralProfile, formants[i], binHz,
+        this.formantMaskMinSnrDb)
+        || (periodicHz > 0 && !supportedFormantBand(this._rawSpectrumMag, formants[i], periodicHz, binHz))));
   }
 
   _selectCanonicalAssignment(canonical) {
@@ -2767,13 +2754,7 @@ export class VoiceAnalyzer {
   // RHOTIC_STANDARD_F3_MIN_HZ for where each condition comes from. A noise-masked rhotic F3 is
   // never one: the noise mask exists so a noise pole is not read as a formant.
   _rhoticBandFrame(canonical) {
-    const rr = (canonical && canonical.measuredRhotic) || [0, 0, 0, 0];
-    const std = (canonical && canonical.measured) || [0, 0, 0, 0];
-    return rr[0] > 0 && rr[1] > 0
-      && rr[2] >= F3_RHOTIC_FLOOR_HZ && rr[2] < F3_FLOOR_HZ
-      && rr[2] / rr[1] <= RHOTIC_MAX_F3_F2_RATIO
-      && !(std[2] > 0 && std[2] < RHOTIC_STANDARD_F3_MIN_HZ)
-      && !this._noiseMaskedFormants(rr)[2];
+    return hasRhoticBand(canonical) && !this._noiseMaskedFormants(canonical.measuredRhotic, canonical?.periodicHz)[2];
   }
 
   _updateResonanceV2(canonical, pitchHz, pitchDevSt, frameSec) {
@@ -2790,12 +2771,12 @@ export class VoiceAnalyzer {
       const rr = canonical.measuredRhotic;
       measured = [rr[0], rr[1], 0, rr[3]];
     }
-    const bandwidths = (canonical && canonical.bandwidths) || [];
+    const bandwidths = (this.rhoticFrame ? canonical?.bandwidthsRhotic : canonical?.bandwidths) || [];
     // F3 and F4 whose band the calibrated room noise already fills (formantMaskedByNoise).
     // They are withheld here, as a per-formant gate, so the Kalman filters, the scale fit and
     // the vowel never see a noise pole as a formant. F1 and F2 are not tested: they are the
     // strongest part of a vowel and the voice-band SNR already covers their band.
-    const masked = this._noiseMaskedFormants(measured);
+    const masked = this._noiseMaskedFormants(measured, canonical?.periodicHz);
     if (masked[2] || masked[3]) this._noiseMaskedAge = 0;
     else if (this._noiseMaskedAge < Infinity) this._noiseMaskedAge++;
 
@@ -2923,24 +2904,28 @@ export class VoiceAnalyzer {
     this.formantScaleFitQuality = this.rhoticFrame ? this._lastFitQuality : scaleFit.fitQuality;
     this.formantScaleFormantsUsed = scaleFit.n;
 
-    // While the room noise is masking F3/F4, only a frame that MEASURED an upper formant itself
-    // adds evidence to the pool. The scale inputs above may carry an F3 the Kalman filter is
-    // coasting from up to 0.2 s ago; in clean audio that bridges a frame or two where the F3 pole
-    // came out too broad, but in noise it let one stray frame whose noise pole scraped past the
-    // mask feed the pool for the next twelve (measured: /u/ at 20 dB, 34 of 67 frames wrong). A
-    // held value is not fresh evidence there (PROGRAM_REVIEW §8). Clean audio never masks, so
-    // this changes nothing without a calibrated noise profile.
-    const noiseMaskingNow = this._noiseMaskedAge <= FORMANT_STALE_FRAMES;
+    // Only a fresh upper formant can support a new fit. A brief visual
+    // bridge is useful across consonants, but a sustained voiced sound
+    // without measurable F3/F4 must also let the previous vowel expire.
     const freshUpperFormant = accepted[2] > 0 || accepted[3] > 0;
-    if (scaleFit.deltaF > 0 && this.frameValid && !this.rhoticFrame
-        && (freshUpperFormant || !noiseMaskingNow)) {
-      this._scalePool.push({
-        deltaF: scaleFit.deltaF,
-        weight: Math.max(1e-3, this.canonicalConfidence * this.canonicalSteadiness * scaleFit.fitQuality),
-      });
+    this.resonanceHeld = !this.frameValid || !freshUpperFormant || this.rhoticFrame || !scaleFit.deltaF;
+    if (this.resonanceHeld) {
+      this._sinceScaleSec += frameSec;
+      if (this._sinceScaleSec >= RESONANCE_PAUSE_SEC && this._scalePool.length) {
+        const rhotic = this.rhoticFrame;
+        this.resetResonanceEvidence();
+        this.rhoticFrame = rhotic;
+        this.resonanceSuppressReason = rhotic ? 'rhotic' : 'no-pooled-scale';
+        return;
+      }
+    } else {
+      const afterGap = this._sinceScaleSec > FORMANT_STALE_FRAMES / 60;
+      this._sinceScaleSec = 0;
+      const weight = Math.max(1e-3, this.canonicalConfidence * this.canonicalSteadiness * scaleFit.fitQuality);
+      addScaleFit(this._scalePool, { deltaF: scaleFit.deltaF, weight, accepted }, afterGap);
       if (this._scalePool.length > FORMANT_SCALE_POOL_FRAMES) this._scalePool.shift();
+      this._updateRingScale(canonical, afterGap);
     }
-    this._updateRingScale();
 
     // ---- 5. Cross-estimator check, at reduced rate (§3.4) -----------------------------
     // The secondaries do not vote and never touch the value. They answer one question — is the
@@ -2976,7 +2961,7 @@ export class VoiceAnalyzer {
       this.crossCheckDeltaFHz[which] = checkFit.deltaF;
       // AGREEMENT IS POOLED, NOT PER FRAME, and that is a correction to how this was first
       // built rather than a convenience. The canonical value the app reports is pooled over the
-      // ~1.7 s window; the question a cross-check answers is "do the other methods put ΔF in
+      // reference window; the question a cross-check answers is "do the other methods put ΔF in
       // the same place over that window", not "do a root solve and a harmonic envelope agree on
       // one 16.7 ms hop". Measured per frame on the Rainbow Passage, median agreement is 0.38 —
       // a residual 7.4% of ΔF that is genuine single-frame scatter between two very different
@@ -3058,9 +3043,11 @@ export class VoiceAnalyzer {
     this.resonanceConfidenceV2 = resonanceConfidence({ ...terms, agreement: this.crossEstimatorAgreement });
     this.resonanceSuppressionConfidence = resonanceConfidence(terms);
 
-    const pooled = poolFormantScale(this._scalePool);
+    const pooled = poolFormantScale(this._scalePool, { includeRecent: true });
+    const currentDeltaF = pooled.recentDeltaF;
     const belowFloor = this.resonanceSuppressionConfidence < RESONANCE_CONFIDENCE_FLOOR;
-    if (belowFloor || !(pooled.deltaF > 0)) {
+    const expired = this._sinceScaleSec > FORMANT_STALE_FRAMES / 60;
+    if (belowFloor || !(currentDeltaF > 0) || expired) {
       // §5: "below the SNR floor the app shows NO resonance rather than a substitute." Every
       // v2 output is cleared, not frozen and not defaulted — a stale reading presented as a
       // live one is the same lie as a fabricated one, and D1 is explicit that the low-SNR case
@@ -3069,9 +3056,11 @@ export class VoiceAnalyzer {
       this.resonanceSuppressed = true;
       // When the pool is empty because the room noise has been masking F3/F4, say so: "too noisy
       // for resonance" calls for different advice than "no formant structure".
-      this.resonanceSuppressReason = !(pooled.deltaF > 0)
-        ? (this._noiseMaskedAge <= FORMANT_STALE_FRAMES ? 'formants-masked-by-noise' : 'no-pooled-scale')
-        : this._weakestConfidenceTerm(pitchHz);
+      const maskedUpperBand = this._noiseMaskedAge <= FORMANT_STALE_FRAMES
+        && (!(currentDeltaF > 0) || !hasUpperFormant);
+      this.resonanceSuppressReason = maskedUpperBand ? 'formants-masked-by-noise'
+        : this.rhoticFrame ? 'rhotic'
+        : expired || !(currentDeltaF > 0) ? 'no-pooled-scale' : this._weakestConfidenceTerm(pitchHz);
       this.resonanceAbsolute = null;
       this.resonanceControl = null;
       this.resonancePresent = false;
@@ -3084,10 +3073,19 @@ export class VoiceAnalyzer {
       this.formantPattern = [];
       this.formantPatternNormalized = [];
       this.formantPatternScaleFactor = 0;
-      this.vowelId = null;
-      this.vowelPosterior = 0;
-      this.vowelDistance = 0;
-      this.vowelAbstainReason = this.resonanceSuppressReason;
+      // A vowel's relative pattern is independent of the reporting scale.
+      // During pool warm-up the classifier normalizes the *current* F1–F3
+      // internally, so it needs no historical vowel or borrowed scale.
+      // This never supplies a numeric resonance reading or aggregate.
+      const rhotic = this.rhoticFrame && this.frameValid && !maskedUpperBand;
+      const warming = !pooled.deltaF && !belowFloor && !this.resonanceHeld
+        && accepted[0] && accepted[1] && accepted[2];
+      const vc = warming ? classifyVowel(formantPatternResiduals(scaleInputs, scaleFit.deltaF),
+        { templates: this.vowelTemplates }) : null;
+      this.vowelId = rhotic ? 'ɝ' : vc?.vowel ?? null;
+      this.vowelPosterior = rhotic ? 1 : vc?.posterior ?? 0;
+      this.vowelDistance = Number.isFinite(vc?.distance) ? vc.distance : 0;
+      this.vowelAbstainReason = this.vowelId ? 'ok' : vc?.reason ?? this.resonanceSuppressReason;
       this.f2PositionRatio = 0;
       this.rhoticDetected = false;
       this.rhoRelative = 0;
@@ -3104,9 +3102,10 @@ export class VoiceAnalyzer {
     this.resonanceSuppressReason = 'ok';
     // The shown scale comes from its own solve (see RING_CEILING_PER_DELTA_F); naming keeps the
     // canonical pool. Whether anything is shown at all is still the canonical pool's decision.
-    const shownDeltaF = this._ringDeltaF > 0 ? this._ringDeltaF : pooled.deltaF;
+    const shownDeltaF = this._ringDeltaF > 0 ? this._ringDeltaF : currentDeltaF;
     this.formantScaleHz = shownDeltaF;
     this.apparentVtlV2Cm = 35000 / (2 * shownDeltaF);
+    // Pattern and rhotic comparisons need context from other vowels.
     this.formantPattern = formantPatternResiduals(scaleInputs, pooled.deltaF);
     // ---- THE TWO SCALES, computed once, here (§4) ----------------------------------
     // `resonanceAbsolute` is what the perception model and every cross-speaker or cross-device
@@ -3177,7 +3176,7 @@ export class VoiceAnalyzer {
     let rh = rhoticFromRho(pattern.scaleFactor, rhoOpts);
     if (!rh.rhotic) {
       const rhoticMeasured = (canonical && canonical.measuredRhotic) || [0, 0, 0, 0];
-      const rhoticMasked = this._noiseMaskedFormants(rhoticMeasured);
+      const rhoticMasked = this._noiseMaskedFormants(rhoticMeasured, canonical?.periodicHz);
       const rhoticRaw = rhoticMeasured.map((f, i) => (rhoticMasked[i] ? 0 : f));
       // Only when the widened slot actually found something the standard pass did not: a pole
       // below the standard F3 floor. Otherwise the two assignments are the same vector and
@@ -3224,7 +3223,7 @@ export class VoiceAnalyzer {
         : 0;
     }
 
-    const aggWeight = Math.max(0, this.canonicalConfidence * this.canonicalSteadiness);
+    const aggWeight = this.resonanceHeld ? 0 : Math.max(0, this.canonicalConfidence * this.canonicalSteadiness);
     const aggSample = { weight: aggWeight, vowel: this.vowelId, index: this._v2FrameIndex };
     // The aggregator carries ABSOLUTE, always. Session statistics that survive a recalibration
     // have to be on the axis that does not move when the span does (§4).
@@ -3236,16 +3235,33 @@ export class VoiceAnalyzer {
     this._backgroundCeilingRecheck(canonical);
   }
 
-  // Unvoiced or silent: no measurement was made, so there is nothing to report. Called from the
-  // resonance stage's else branch. It does NOT clear the pooling window — a pause between two
-  // phrases does not make the speaker's tract a different length, and the pool's own weights
-  // and the formant ages already handle a long enough silence — but it does clear everything
-  // that describes THIS frame, and it closes any open vowel nucleus.
+  // A new take, calibration posture, prolonged pause, or broken input starts
+  // a fresh measurement. Keep the speaker profile and completed session data.
+  // Otherwise a full median pool needs 50 new *accepted* fits before moving.
+  resetResonanceEvidence() {
+    this._decayCanonicalStream();
+    this.resonanceEpoch++;
+    this._scalePool.length = this._rhoWindow.length = this._validityHistory.length = 0;
+    this._ringScalePool.length = 0;   // the ring keeps its ceiling, a property of the speaker
+    this._ringDeltaF = 0;
+    this._lastValidRef.fill(0);
+    this._lastValidRefAge.fill(Infinity);
+    this._canF1Age = this._canF2Age = this._canF3Age = this._canF4Age = Infinity;
+    this.canonicalF1 = this.canonicalF2 = this.canonicalF3 = this.canonicalF4 = 0;
+    this._prevCanF1 = this._prevCanF2 = this._lastFitQuality = 0;
+    this.canonicalConfidence = this.validityRate = this.formantScaleFitQuality = 0;
+    this.canonicalSteadiness = 1;
+    this._noiseMaskedAge = Infinity;
+    this._crossPool.cepstral.length = this._crossPool.harmonic.length = 0;
+    this.crossEstimatorAgreement = null;
+    this._crossCheckClock = this._crossCheckTurn = 0;
+  }
+
+  // Clear the readout ahead of expiring the pool, so ordinary between-syllable
+  // gaps do not force a full refill. Close any open vowel nucleus here.
   _decayCanonicalStream() {
-    // The POOLING WINDOW IS NOT CLEARED. A pause between two phrases does not make the
-    // speaker's tract a different length, and the window is a rolling one — it ages out on its
-    // own. Clearing it forces an eight-frame refill at every pause and buys nothing, because the
-    // reading is already suppressed for as long as there is nothing to read.
+    this.resonanceHeld = false;
+    this.metrics.resonance = null;
     this.frameValid = false;
     this.frameInvalidReasons = ['not-voiced'];
     this.resonanceSuppressed = true;
@@ -3299,11 +3315,8 @@ export class VoiceAnalyzer {
 
   // ---- Per-user LPC analysis ceiling (§5) ---------------------------------------------
   //
-  // CALIBRATION ENTRY POINT. Phase 3 owns the SEARCH; Phase 4 owns the guided vowel-set
-  // calibration UI that would run it, so this is deliberately a plain method with no UI
-  // attached — hand it audio and it returns a ceiling. Nothing in the app calls it yet. That is
-  // the stub the scope note asks to be declared: the search is real and measured
-  // (tools/lpc-ceiling.mjs), the thing missing is the screen that collects the audio.
+  // The guided resonance setup supplies separate vowel holds here.
+  // The same search is exercised by tools/lpc-ceiling.mjs.
   //
   // `segments` is an array of SEGMENTS, each an array of Float32Array analysis windows at
   // this.audioCtx.sampleRate. A flat array of windows is accepted as a single segment. The
@@ -3318,49 +3331,86 @@ export class VoiceAnalyzer {
   // Each candidate ceiling is run over ALL the audio — the multi-solve §3.4 forbids per frame
   // and permits here, because calibration is not real time.
   calibrateLpcCeiling(segments, { candidates = LPC_CEILING_CANDIDATES_HZ } = {}) {
+    const sweep = this._ceilingSweep(segments, candidates);
+    let step;
+    do { step = sweep.next(); } while (!step.done);
+    return step.value.ceiling;
+  }
+
+  // Use the same solver and order in the wizard and in synchronous offline
+  // benchmarks. A yield point is always between frames. No saved microphone
+  // buffer or live estimator state can leak into the next recording.
+  async calibrateVowelsInSteps(segments, checkpoint) {
+    const context = this.audioCtx;
+    const sweep = this._ceilingSweep(segments, LPC_CEILING_CANDIDATES_HZ);
+    const total = segments.reduce((n, segment) => n + segment.length, 0) * LPC_CEILING_CANDIDATES_HZ.length;
+    let nextYield = performance.now() + 8, count = 0;
+    while (true) {
+      const step = sweep.next();
+      if (step.done) return step.value;
+      count++;
+      if (performance.now() < nextYield && count < total) continue;
+      if (!await checkpoint(count / total) || this.audioCtx !== context) return null;
+      nextYield = performance.now() + 8;
+    }
+  }
+
+  * _ceilingSweep(segments, candidates) {
     const segs = Array.isArray(segments) && segments.length && Array.isArray(segments[0])
       ? segments : [segments];
-    if (!segs.length || !segs.some((seg) => Array.isArray(seg) && seg.length)) {
-      return { ceilingHz: LPC_DEFAULT_CEILING_HZ, selected: false, reason: 'no-audio', scored: [] };
+    if (!segs.some(seg => Array.isArray(seg) && seg.length)) {
+      return { ceiling: { ceilingHz: LPC_DEFAULT_CEILING_HZ, selected: false, reason: 'no-audio', scored: [] } };
     }
-    const saved = this.timeDomainData;
     const tracks = [];
+    const pitches = new WeakMap();
     for (const ceilingHz of candidates) {
-      const collected = [];
+      const frames = [];
+      const evidence = new Map();
       for (const seg of segs) {
         if (!Array.isArray(seg)) continue;
-        // Fresh continuity state per segment, and the same ageing the live path uses, so a
-        // reference the tracker has lost cannot hold every later frame hostage.
-        const ref = [0, 0, 0, 0];
-        const refAge = [Infinity, Infinity, Infinity, Infinity];
-        for (const frame of seg) {
-          this.timeDomainData = frame;
-          const r = this._resonanceLPC({ ceilingHz });
-          const m = (r && r.measured) || [0, 0, 0, 0];
-          const v = frameValidity(m, {
-            bandwidths: r.bandwidths, previous: ref, previousAgeFrames: refAge,
-            residual: r.modelResidual,
-          });
-          if (v.failed.length === 0) {
-            for (let i = 0; i < 4; i++) {
-              if (v.accepted[i] > 0) { ref[i] = v.accepted[i]; refAge[i] = 0; }
-            }
-          }
-          for (let i = 0; i < 4; i++) {
-            if (++refAge[i] > FORMANT_STALE_FRAMES) ref[i] = 0;
-          }
-          collected.push({ formants: v.accepted, bandwidths: r.bandwidths, valid: v.valid });
+        const valid = [];
+        for (const reading of this._vowelFrames(seg, ceilingHz, pitches)) {
+          frames.push(reading);
+          if (reading.valid) valid.push(reading.formants);
+          yield;
         }
+        evidence.set(seg, valid);
       }
-      tracks.push({ ceilingHz, frames: collected });
+      tracks.push({ ceilingHz, frames, evidence });
     }
-    this.timeDomainData = saved;
-    const chosen = selectLpcCeiling(tracks);
-    if (chosen.selected) {
-      this.lpcCeilingHz = chosen.ceilingHz;
+    const ceiling = selectLpcCeiling(tracks);
+    if (ceiling.selected) {
+      if (this.lpcCeilingHz !== ceiling.ceilingHz) this.resetResonanceEvidence();
+      this.lpcCeilingHz = ceiling.ceilingHz;
       this.lpcCeilingSource = 'calibrated';
     }
-    return chosen;
+    const hz = this.lpcCeilingHz || LPC_DEFAULT_CEILING_HZ;
+    return { ceiling, evidence: tracks.find(track => track.ceilingHz === hz)?.evidence };
+  }
+
+  // A fresh continuity reference for every vowel. Pass each saved window
+  // directly to LPC, without ever replacing the live microphone buffer.
+  * _vowelFrames(seg, ceilingHz, pitches = new WeakMap()) {
+    const ref = [0, 0, 0, 0];
+    const ages = [Infinity, Infinity, Infinity, Infinity];
+    for (const frame of seg) {
+      // Match live pulse weighting, computing F0 just once per saved
+      // window across candidate ceilings. Never reuse the current mic's
+      // voicing decision or spectrum to condition an earlier vowel.
+      if (!pitches.has(frame)) {
+        const { hz, confidence } = this._centeredPitch(frame);
+        pitches.set(frame, confidence >= 0.65 ? hz : 0);
+      }
+      const r = this.lpc.measure(frame, this.audioCtx.sampleRate, ceilingHz, 0, pitches.get(frame));
+      const v = frameValidity(r?.measured || [0, 0, 0, 0], {
+        bandwidths: r?.bandwidths, previous: ref, previousAgeFrames: ages, residual: r?.modelResidual,
+      });
+      for (let k = 0; k < 4; k++) {
+        if (!v.failed.length && v.accepted[k] > 0) { ref[k] = v.accepted[k]; ages[k] = 0; }
+        if (++ages[k] > FORMANT_STALE_FRAMES) ref[k] = 0;
+      }
+      yield { formants: v.accepted, bandwidths: r?.bandwidths, valid: v.valid };
+    }
   }
 
   // How far THIS speaker's vowels move the absolute axis, measured from the guided vowel-set
@@ -3384,14 +3434,14 @@ export class VoiceAnalyzer {
   // Returns null rather than a guess when there is too little to measure. spanFromPostures then
   // falls back to the published half-excursion, which is still the population span's own
   // construction — a worse number than the speaker's own, but never a fabricated one.
-  measureVowelSetExcursion(segments, { minVowels = 3, minFramesPerVowel = 6 } = {}) {
+  measureVowelSetExcursion(segments, { minVowels = 3, minFramesPerVowel = 6, evidence = null } = {}) {
     const segs = Array.isArray(segments) && segments.length && Array.isArray(segments[0])
       ? segments : [segments];
     if (!segs.length) return null;
     const perVowel = [];
     for (const seg of segs) {
       const deltas = [];
-      for (const accepted of this._replayValidFormants(seg)) {
+      for (const accepted of evidence?.get(seg) ?? this._replayValidFormants(seg)) {
         const fit = fitFormantScale(accepted);
         if (fit.deltaF > 0) deltas.push(fit.deltaF);
       }
@@ -3412,14 +3462,14 @@ export class VoiceAnalyzer {
   //
   // The /æ/ entry is what adaptVowelTemplates moves the user's /æ/ template toward. The others
   // are stored with the profile so a later change can use them without asking for new holds.
-  measureVowelSetPatterns(segments, vowels, { minFramesPerVowel = 6 } = {}) {
+  measureVowelSetPatterns(segments, vowels, { minFramesPerVowel = 6, evidence = null } = {}) {
     const out = {};
     if (!Array.isArray(segments) || !Array.isArray(vowels)) return out;
     segments.forEach((seg, i) => {
       const v = vowels[i];
       if (!v) return;
       const dims = [[], [], []];
-      for (const accepted of this._replayValidFormants(seg)) {
+      for (const accepted of evidence?.get(seg) ?? this._replayValidFormants(seg)) {
         if (![0, 1, 2].every((k) => accepted[k] > 0)) continue;
         const fit = fitFormantScale(accepted);
         if (!(fit.deltaF > 0)) continue;
@@ -3441,34 +3491,9 @@ export class VoiceAnalyzer {
   // validity gates reject is not a quieter vote, it is no vote — the rule the displayed value
   // follows. MUST RUN AFTER calibrateLpcCeiling (see measureVowelSetExcursion).
   * _replayValidFormants(seg) {
-    if (!Array.isArray(seg) || !seg.length) return;
-    const saved = this.timeDomainData;
-    try {
-      const ref = [0, 0, 0, 0];
-      const refAge = [Infinity, Infinity, Infinity, Infinity];
-      for (const frame of seg) {
-        this.timeDomainData = frame;
-        const r = this._resonanceLPC({ ceilingHz: this.lpcCeilingHz || LPC_DEFAULT_CEILING_HZ });
-        const m = (r && r.measured) || [0, 0, 0, 0];
-        const v = frameValidity(m, {
-          bandwidths: r.bandwidths, previous: ref, previousAgeFrames: refAge,
-          residual: r.modelResidual,
-        });
-        if (v.failed.length === 0) {
-          for (let i = 0; i < 4; i++) {
-            if (v.accepted[i] > 0) { ref[i] = v.accepted[i]; refAge[i] = 0; }
-          }
-        }
-        for (let i = 0; i < 4; i++) {
-          if (++refAge[i] > FORMANT_STALE_FRAMES) ref[i] = 0;
-        }
-        if (!v.valid) continue;
-        // Restore the caller's buffer before handing control back, in case the consumer reads it.
-        this.timeDomainData = saved;
-        yield v.accepted;
-      }
-    } finally {
-      this.timeDomainData = saved;
+    if (!Array.isArray(seg)) return;
+    for (const frame of this._vowelFrames(seg, this.lpcCeilingHz || LPC_DEFAULT_CEILING_HZ)) {
+      if (frame.valid) yield frame.formants;
     }
   }
 
@@ -3487,7 +3512,8 @@ export class VoiceAnalyzer {
     }
     const track = this._ceilingTracks[this._ceilingRecheckIdx % this._ceilingTracks.length];
     this._ceilingRecheckIdx++;
-    const r = track.ceilingHz === current ? canonical : this._lpcAtCeiling(track.ceilingHz);
+    const r = track.ceilingHz === current ? canonical
+      : this._lpcAtCeiling(track.ceilingHz, canonical?.periodicHz, canonical?.sourceHz);
     const m = (r && r.measured) || [0, 0, 0, 0];
     const v = frameValidity(m, { bandwidths: r.bandwidths, residual: r.modelResidual });
     track.frames.push({ formants: v.accepted, bandwidths: r.bandwidths, valid: v.valid });
@@ -3496,364 +3522,54 @@ export class VoiceAnalyzer {
     if (this._ceilingTracks.some((t) => t.frames.length < LPC_CEILING_MIN_FRAMES)) return;
     const chosen = selectLpcCeiling(this._ceilingTracks);
     if (chosen.selected && chosen.ceilingHz !== current) {
+      this.resetResonanceEvidence();
       this.lpcCeilingHz = chosen.ceilingHz;
       this.lpcCeilingSource = 'background';
     }
     this._ceilingTracks = null;
   }
 
-  // ============================================
-  // RESONANCE METHOD C: LPC with Root-Solving (Refined)
-  // The Praat-style gold standard approach.
-  // Improvements over v1:
-  //  - Downsamples to ~11 kHz before LPC (proper Praat approach — concentrates
-  //    modeling capacity on the formant region instead of wasting poles on > 5kHz)
-  //  - Adaptive order = 2 + downsampledRate/1000 (≈ 13 for 11kHz → 6 pole pairs)
-  //  - Root-solving on the LPC polynomial for direct formant extraction
-  //    (gives exact frequency + bandwidth, not just spectral peak approx)
-  //  - Formant bandwidth rejection (bandwidth > 500 Hz → likely not a real formant)
-  // ============================================
-  //
-  // PHASE 3: the ANALYSIS CEILING is a parameter, and it is a property of the SPEAKER.
-  // Praat calls it "maximum formant" and publishes two values for it — 5000 Hz "for men",
-  // 5500 Hz "for women" — which is a two-point lookup on a continuous property. A short tract
-  // puts its formants higher, so a ceiling chosen for a long one spends pole pairs on empty
-  // band and starves the region the formants are actually in. Choosing it per user is the
-  // FormantPath-style multi-ceiling search in calibrateLpcCeiling(); LIVE FRAMES USE THE ONE
-  // SELECTED CEILING, because §3.4 measured that a per-frame multi-solve is not affordable.
-  //
-  // AT THE DEFAULT CEILING THIS IS ARITHMETICALLY IDENTICAL TO WHAT IT WAS. 5512.5 Hz is
-  // 44100/4/2, so dsFactor is exactly 4, the resampler's targets land exactly on the samples
-  // the decimation loop used to take (including its offset of dsFactor−1), the anti-alias
-  // cutoff 0.9·ceiling is the old 0.45·dsRate, and the order rule is unchanged. That identity
-  // is what lets v1 stay byte-identical while the canonical path moves to a chosen ceiling,
-  // and it is asserted rather than argued: see resonance-estimator-discipline.test.mjs.
   // The shown scale's solve: at a ceiling that follows the speaker's pooled scale, with the
-  // admission limits scaled to it (RING_CEILING_PER_DELTA_F). Same validity gate and weights as
-  // the canonical pool, so it adds evidence on exactly the frames the canonical pool would.
-  _updateRingScale() {
-    if (!this.frameValid || this.rhoticFrame) return;
+  // admission limits scaled to it (RING_CEILING_PER_DELTA_F). It runs on exactly the frames that
+  // add to the canonical pool, with the same pitch inputs and weights, and pools the same way.
+  _updateRingScale(canonical, afterGap) {
     const ceilingHz = this.ringCeilingHz || LPC_DEFAULT_CEILING_HZ;
-    const r = this._resonanceLPC({ ceilingHz, limitsFollowCeiling: true });
+    const r = this.ringLpc.measure(this.timeDomainData, this.audioCtx.sampleRate, ceilingHz,
+      canonical?.periodicHz || 0, canonical?.sourceHz || 0);
     this._ringSolveCount++;     // kept apart from _lpcSolveCount (the naming path's one solve per frame)
-    const m = (r && r.measured) || [0, 0, 0, 0];
-    const v = frameValidity(m, { bandwidths: r.bandwidths, residual: r.modelResidual });
-    const f = v.accepted || m;
-    if (v.valid !== false && (f[2] > 0 || f[3] > 0)) {
-      const fit = fitFormantScale(f);
-      if (fit.deltaF > 0) {
-        this._ringScalePool.push({
-          deltaF: fit.deltaF,
-          weight: Math.max(1e-3, this.canonicalConfidence * this.canonicalSteadiness * fit.fitQuality),
-        });
-        if (this._ringScalePool.length > FORMANT_SCALE_POOL_FRAMES) this._ringScalePool.shift();
-      }
-    }
-    this._ringDeltaF = poolFormantScale(this._ringScalePool).deltaF;
-    if (this._ringDeltaF > 0) {
+    if (!r) return;
+    const v = frameValidity(r.measured, { bandwidths: r.bandwidths, residual: r.modelResidual });
+    const f = v.accepted || r.measured;
+    if (v.valid === false || !(f[2] > 0 || f[3] > 0)) return;
+    const fit = fitFormantScale(f);
+    if (!(fit.deltaF > 0)) return;
+    const weight = Math.max(1e-3, this.canonicalConfidence * this.canonicalSteadiness * fit.fitQuality);
+    addScaleFit(this._ringScalePool, { deltaF: fit.deltaF, weight, accepted: f }, afterGap);
+    if (this._ringScalePool.length > FORMANT_SCALE_POOL_FRAMES) this._ringScalePool.shift();
+    const pooled = poolFormantScale(this._ringScalePool, { includeRecent: true });
+    this._ringDeltaF = pooled.recentDeltaF || 0;
+    if (pooled.deltaF > 0) {
       this.ringCeilingHz = Math.max(RING_CEILING_MIN_HZ,
-        Math.min(RING_CEILING_MAX_HZ, RING_CEILING_PER_DELTA_F * this._ringDeltaF));
+        Math.min(RING_CEILING_MAX_HZ, RING_CEILING_PER_DELTA_F * pooled.deltaF));
     }
   }
 
-  _resonanceLPC({ ceilingHz = LPC_DEFAULT_CEILING_HZ, limitsFollowCeiling = false } = {}) {
-    const td = this.timeDomainData;
-    const N = td.length;
-    const sampleRate = this.audioCtx.sampleRate;
-
-    // --- Resample to 2·ceiling for proper formant resolution ---
-    // The model is asked to describe exactly the band up to the ceiling and nothing above it.
-    const dsRate = 2 * ceilingHz;
-    const dsFactor = sampleRate / dsRate;
-    // A ceiling above the input's own Nyquist cannot be analysed — there is no band there.
-    if (!(dsFactor >= 1)) return { f1: 0, f2: 0, f3: 0, confidence: 0, ceilingHz };
-    const dsN = Math.floor(N / dsFactor);
-    if (dsN < 50) return { f1: 0, f2: 0, f3: 0, confidence: 0, ceilingHz };
-
-    // Anti-aliasing filter before decimation: 2nd-order Butterworth low-pass
-    // Cutoff below the Nyquist of the target rate (which is the ceiling itself) to prevent
-    // spectral aliasing. This is critical — without it, energy above the ceiling folds back
-    // into the formant region and corrupts F1/F2/F3 estimates.
-    const cutoffHz = ceilingHz * 0.9; // slightly below Nyquist to avoid ringing
-    const wc = Math.tan(Math.PI * cutoffHz / sampleRate);
-    const wc2 = wc * wc;
-    const sqrt2 = Math.SQRT2;
-    const k = 1 / (1 + sqrt2 * wc + wc2);
-    const b0 = wc2 * k, b1 = 2 * b0, b2 = b0;
-    const a1 = 2 * (wc2 - 1) * k;
-    const a2 = (1 - sqrt2 * wc + wc2) * k;
-
-    // Apply filter + resample in one pass. Output sample j is taken at input position
-    // (j+1)·dsFactor − 1, linearly interpolated when that position is not an integer. The
-    // offset is the decimation loop's own (it emitted on the dsFactor-th sample, i.e. index
-    // dsFactor−1), kept so that an integer dsFactor reproduces the old output exactly rather
-    // than shifting the window by three samples. Linear interpolation is adequate here
-    // precisely because the anti-alias filter above has already removed everything near the
-    // new Nyquist — there is nothing left for it to distort.
-    let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
-    const filtered = this._getBuffer('filtered', Float32Array, dsN);
-    let dsIdx = 0;
-    let target = dsFactor - 1;
-    let yPrev = 0;
-    for (let i = 0; i < N && dsIdx < dsN; i++) {
-      const x0 = td[i];
-      const y0 = b0 * x0 + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
-      x2 = x1; x1 = x0; y2 = y1; y1 = y0;
-      while (dsIdx < dsN && target <= i) {
-        const frac = i - target;                 // 0 at an exact hit, (0,1) between samples
-        filtered[dsIdx++] = frac > 0 ? y0 + (yPrev - y0) * frac : y0;
-        target = (dsIdx + 1) * dsFactor - 1;
-      }
-      yPrev = y0;
-    }
-
-    // Pre-emphasis on filtered/downsampled signal
-    const preEmph = this._getBuffer('preEmph', Float32Array, dsN);
-    preEmph[0] = filtered[0];
-    for (let i = 1; i < dsN; i++) {
-      preEmph[i] = filtered[i] - 0.97 * filtered[i - 1];
-    }
-
-    // Hamming window
-    const windowed = this._getBuffer('windowed', Float32Array, dsN);
-    for (let i = 0; i < dsN; i++) {
-      windowed[i] = preEmph[i] * (0.54 - 0.46 * Math.cos(2 * Math.PI * i / (dsN - 1)));
-    }
-
-    // Adaptive LPC order: 2 + dsRate/1000 ≈ 13 for 11kHz
-    const order = Math.min(20, Math.max(8, Math.round(2 + dsRate / 1000)));
-
-    // Autocorrelation
-    const R = this._getBuffer('R', Float64Array, order + 1);
-    for (let k = 0; k <= order; k++) {
-      let sum = 0;
-      for (let i = 0; i < dsN - k; i++) sum += windowed[i] * windowed[i + k];
-      R[k] = sum;
-    }
-    if (R[0] < 1e-10) return { f1: 0, f2: 0, f3: 0, confidence: 0 };
-
-    // Levinson-Durbin
-    const a = this._getBuffer('a', Float64Array, order + 1);
-    const aTemp = this._getBuffer('aTemp', Float64Array, order + 1);
-    let E = R[0];
-    for (let i = 1; i <= order; i++) {
-      let lambda = 0;
-      for (let j = 1; j < i; j++) lambda += a[j] * R[i - j];
-      lambda = (R[i] - lambda) / E;
-      for (let j = 1; j < i; j++) aTemp[j] = a[j] - lambda * a[i - j];
-      aTemp[i] = lambda;
-      for (let j = 1; j <= i; j++) a[j] = aTemp[j];
-      E *= (1 - lambda * lambda);
-      if (E < 1e-20) break;
-    }
-    // Normalised LPC residual: the fraction of the frame's energy the all-pole model failed to
-    // predict. Phase 3's model-fit validity gate reads it. Near 0 on a clean voiced vowel at
-    // this order; toward 1 on a fricative, a click or noise, where an all-pole source-filter
-    // model is not describing the signal at all and its "formants" are an artefact of asking.
-    const modelResidual = R[0] > 0 ? Math.max(0, E) / R[0] : 1;
-
-    // --- Root-solving via companion matrix eigenvalues ---
-    // Find roots of A(z) = 1 - a[1]z^-1 - a[2]z^-2 - ...
-    // Equivalent polynomial: z^order - a[1]z^(order-1) - ... - a[order] = 0
-    const { rootsRe, rootsIm, converged } = this._findLPCRoots(a, order);
-    // Absolute limits for the canonical solve; the shown scale's solve scales them with its ceiling.
-    const poleMaxHz = limitsFollowCeiling ? RING_LIMIT_FRACTION * ceilingHz : 5000;
-    const f3MaxHz = limitsFollowCeiling ? RING_LIMIT_FRACTION * ceilingHz : 4500;
-    const f4MaxHz = limitsFollowCeiling ? RING_LIMIT_FRACTION * ceilingHz : F4_CEILING_HZ;
-
-    // Extract formants from roots: each complex conjugate pair with positive
-    // imaginary part gives a formant frequency and bandwidth
-    const formants = [];
-    for (let i = 0; i < order; i++) {
-      const re = rootsRe[i];
-      const im = rootsIm[i];
-      if (im <= 0) continue;
-      const freq = Math.atan2(im, re) * dsRate / (2 * Math.PI);
-      const mag = Math.sqrt(re * re + im * im);
-      const bw = -dsRate * Math.log(Math.max(mag, 1e-12)) / Math.PI;
-      // A pole narrower than F1_LOCK_MAX_BW_HZ is admitted, but flagged, and only the F1 slot may
-      // take it (see `assign`). At a high F0 a low formant sits close to one harmonic and the
-      // all-pole fit locks onto that harmonic: the pole lands on the formant's frequency with a
-      // bandwidth of 20–30 Hz. A blanket `bw > 30` dropped it, and the loop then took the next
-      // pole up as F1. /ɑ/ at F0 180 reached the F1 slot as 1079 Hz on every frame and read as
-      // /æ/; /ɛ/ lost its 536 Hz F1 entirely and abstained. Above F1 a pole that narrow is
-      // still treated as a line, not a resonance, so nothing else changes.
-      if (freq >= 90 && freq <= poleMaxHz && bw > 0 && bw < 600) {
-        formants.push({ freq, bw, narrow: bw <= F1_LOCK_MAX_BW_HZ });
-      }
-    }
-
-    formants.sort((lhs, rhs) => lhs.freq - rhs.freq);
-
-    // Slot assignment over the admitted poles. Factored into a function only so it can be run
-    // TWICE over the SAME pole list — see `assignRhotic` below. The expensive work (the LPC
-    // solve and the root find) has already happened; a second pass over at most a dozen poles
-    // costs nothing measurable, which is why this is not a second solve.
-    const assign = (f3FloorHz) => {
-      let f1 = 0, f2 = 0, f3 = 0, f4 = 0;
-      let f1Bw = 999, f2Bw = 999, f3Bw = 0, f4Bw = 0;
-      // The admission bands stay in Hz and are NOT scaled with the ceiling. They are physical
-      // bounds on where an adult formant can be, and the ceiling already truncates from above by
-      // construction — a root cannot sit past the resampled Nyquist, which is the ceiling itself.
-      // Scaling them would make the same voice admissible at one ceiling and not at another,
-      // which would corrupt the multi-ceiling comparison the search depends on.
-      const minSep = 200;
-      for (const fm of formants) {
-        if (fm.narrow && !(f1 === 0 && fm.freq >= 150 && fm.freq <= 1200)) continue;
-        if (f1 === 0 && fm.freq >= 150 && fm.freq <= 1200) {
-          f1 = fm.freq; f1Bw = fm.bw;
-        } else if (f2 === 0 && fm.freq >= 600 && fm.freq <= 3500 && fm.freq > f1 + minSep) {
-          f2 = fm.freq; f2Bw = fm.bw;
-        } else if (f3 === 0 && fm.freq >= f3FloorHz && fm.freq <= f3MaxHz && fm.freq > f2 + minSep) {
-          f3 = fm.freq; f3Bw = fm.bw;
-        } else if (f3 > 0 && f4 === 0 && fm.freq >= 3000 && fm.freq <= f4MaxHz
-                 && fm.freq > f3 + minSep && fm.bw < F4_MAX_BW_HZ) {
-        // --- F4 (docs/RESONANCE_REDESIGN.md §1.6, §5) ---
-        // F4 sits inside the band this path already analyses -- after 4x decimation the
-        // anti-alias cutoff is 0.45*11025 ~= 4961 Hz and the order-13 model carries 6 pole
-        // pairs -- but nothing was reading it out. This branch is purely additive: it runs
-        // only after F3 has been assigned, over poles the loop above had already discarded,
-        // so F1/F2/F3 and the confidence built from them are what they were.
-        //
-        // Two conditions beyond the F1-F3 pattern, because a wrong F4 is worse than no F4:
-        // F3 and F4 carry the scale regression between them. The ceiling stays
-        // below the anti-alias corner so a pole parked on the filter skirt cannot be read as
-        // a formant, and the bandwidth bound is tighter than the generic 600 Hz admission
-        // limit because broad spurious poles collect in exactly this band.
-          f4 = fm.freq; f4Bw = fm.bw;
-        }
-      }
-      return { f1, f2, f3, f4, f1Bw, f2Bw, f3Bw, f4Bw };
-    };
-
-    // v1's assignment, with the F3 floor it has always had.
-    const slots = assign(F3_FLOOR_HZ);
-    let { f1, f2, f3, f4 } = slots;
-    const { f1Bw, f2Bw, f3Bw, f4Bw } = slots;
-
-    // --- RHOTIC-CAPABLE ASSIGNMENT, for the canonical path only ---------------------------
-    // A 2000 Hz floor on F3 cannot see a rhotic. Peterson & Barney's adult-male /ɝ/ has
-    // F3 = 1690 Hz — a rhotic constriction lowers F3 by ~800 Hz, which is the entire reason
-    // /ɝ/ is the most isolated vowel in the residual space (§5's Phase 2 entry) — so the one
-    // vowel Phase 3 inherited the job of reaching is the one the extractor structurally cannot
-    // resolve an F3 for. Measured on the Rainbow Passage before this existed: the lowest F3 the
-    // canonical path ever reported was 2091 Hz, and ρ never came within 6% of the rhotic
-    // threshold, so the rhotic rule fired on 0 frames of connected speech while working
-    // perfectly on the P&B norms it was derived from.
-    //
-    // The lower floor is NOT applied to v1: v1's displayed output may not move, and this would
-    // move it. It is a second assignment over the pole list the solve already produced, so the
-    // real-time cost is a loop over a dozen numbers rather than another LPC.
-    const rhoticSlots = assign(F3_RHOTIC_FLOOR_HZ);
-
-    const nFound = (f1 > 0 ? 1 : 0) + (f2 > 0 ? 1 : 0) + (f3 > 0 ? 1 : 0);
-    let bwScore = 0;
-    if (f1 > 0) bwScore += Math.max(0, 1 - f1Bw / 400);
-    if (f2 > 0) bwScore += Math.max(0, 1 - f2Bw / 400);
-    bwScore = nFound > 0 ? bwScore / Math.min(2, nFound) : 0;
-    const conf = formantEstimateConfidence({
-      // A non-converged root solve still produces numbers; it does not produce the LPC model's
-      // poles. Halve the structure term rather than discard the frame outright, so a hard frame
-      // degrades toward the Kalman prediction instead of dropping out of the estimate entirely.
-      structure: (nFound / 3) * bwScore * (converged ? 1 : 0.5),
+  _resonanceLPC({ ceilingHz = LPC_DEFAULT_CEILING_HZ, periodicHz = 0, sourceHz = 0 } = {}) {
+    const r = this.lpc.measure(this.timeDomainData, this.audioCtx.sampleRate, ceilingHz, periodicHz, sourceHz);
+    if (!r) return { f1: 0, f2: 0, f3: 0, confidence: 0, ceilingHz, periodicHz: 0 };
+    const confidence = formantEstimateConfidence({
+      structure: r.structure,
       gain: FORMANT_CONF_GAIN.lpc,
       pitchConfidence: this.pitchConfidence,
       vowelLikelihood: this.vowelLikelihood,
     });
-
-    // The F1/F2 defaults below are v1's behaviour and stay exactly as they were. The canonical
-    // path must not see them: a defaulted 500/1500 Hz is not a measurement, and feeding it to a
-    // validity gate would have the gate certify a number the mic never produced. `measured`
-    // carries the pre-default values, so the two callers can want different things from the
-    // same solve without either being lied to.
-    const measured = [f1, f2, f3, f4];
-    const measuredRhotic = [rhoticSlots.f1, rhoticSlots.f2, rhoticSlots.f3, rhoticSlots.f4];
-    if (f1 === 0) f1 = 500;
-    if (f2 === 0) f2 = 1500;
-
-    // f4 is 0 when this frame did not yield one; it is never defaulted. Every other
-    // estimator omits it entirely, which is the same statement.
-    //
-    // `bandwidths`, `modelResidual`, `measured` and `ceilingHz` are Phase 3 additions read by
-    // the canonical path's validity gates and by the ceiling search. v1's call site destructures
-    // f1/f2/f3/f4/confidence and is unaffected by their presence.
-    return {
-      f1, f2, f3, f4, confidence: conf,
-      measured,
-      bandwidths: [f1Bw < 999 ? f1Bw : 0, f2Bw < 999 ? f2Bw : 0, f3Bw, f4Bw],
-      // The rhotic-capable assignment and its bandwidths, for the canonical path.
-      measuredRhotic,
-      bandwidthsRhotic: [rhoticSlots.f1Bw < 999 ? rhoticSlots.f1Bw : 0,
-        rhoticSlots.f2Bw < 999 ? rhoticSlots.f2Bw : 0, rhoticSlots.f3Bw, rhoticSlots.f4Bw],
-      modelResidual,
-      converged,
-      ceilingHz,
-    };
-  }
-
-  // Durand-Kerner root finding for LPC polynomial
-  // Finds all roots of z^n - a[1]z^(n-1) - a[2]z^(n-2) - ... - a[n] = 0
-  _findLPCRoots(a, order) {
-    const rootsRe = this._getBuffer('lpcRootsRe', Float64Array, order);
-    const rootsIm = this._getBuffer('lpcRootsIm', Float64Array, order);
-
-    // Deterministic seeding. This used to jitter the start radius with Math.random(), which
-    // made the app's most precise formant estimator non-reproducible: the same audio frame
-    // could yield different F1/F2/F3 from one run to the next, and neither the golden harness
-    // nor a user comparing two takes could tell a real change from re-seeding noise. Durand-
-    // Kerner only needs the initial points to be distinct and off the real axis, so a fixed
-    // irrational-angle spiral serves the same purpose reproducibly.
-    const PHI = 0.6180339887498949; // golden ratio conjugate — spreads radii without repeating
-    for (let k = 0; k < order; k++) {
-      const angle = 2 * Math.PI * (k + 0.5) / order;
-      const radius = 0.9 + 0.05 * (((k + 1) * PHI) % 1);
-      rootsRe[k] = radius * Math.cos(angle);
-      rootsIm[k] = radius * Math.sin(angle);
-    }
-
-    let converged = false;
-    for (let iter = 0; iter < 50; iter++) {
-      let maxDelta = 0;
-      for (let k = 0; k < order; k++) {
-        const zRe = rootsRe[k];
-        const zIm = rootsIm[k];
-
-        let pRe = 1;
-        let pIm = 0;
-        for (let j = 1; j <= order; j++) {
-          const nextRe = pRe * zRe - pIm * zIm;
-          const nextIm = pRe * zIm + pIm * zRe;
-          pRe = nextRe - a[j];
-          pIm = nextIm;
-        }
-
-        let prodRe = 1;
-        let prodIm = 0;
-        for (let j = 0; j < order; j++) {
-          if (j === k) continue;
-          const dRe = zRe - rootsRe[j];
-          const dIm = zIm - rootsIm[j];
-          const nextProdRe = prodRe * dRe - prodIm * dIm;
-          const nextProdIm = prodRe * dIm + prodIm * dRe;
-          prodRe = nextProdRe;
-          prodIm = nextProdIm;
-        }
-
-        const denom = prodRe * prodRe + prodIm * prodIm + 1e-30;
-        const deltaRe = (pRe * prodRe + pIm * prodIm) / denom;
-        const deltaIm = (pIm * prodRe - pRe * prodIm) / denom;
-        rootsRe[k] = zRe - deltaRe;
-        rootsIm[k] = zIm - deltaIm;
-        maxDelta = Math.max(maxDelta, Math.hypot(deltaRe, deltaIm));
-      }
-      if (maxDelta < 1e-8) { converged = true; break; }
-    }
-
-    // Report convergence instead of silently returning half-solved roots. A polynomial the
-    // solver did not finish gives formant frequencies and bandwidths that are not the LPC
-    // model's — treating them as equal to a converged solve is how a confident-looking
-    // number gets built on nothing.
-    return { rootsRe, rootsIm, converged };
+    // Only the legacy display stream substitutes F1 and F2. The canonical
+    // estimator and clip review always use the measured array.
+    const [f1, f2, f3, f4] = r.measured;
+    // Require harmonic support only when the cycle average ran. In moving
+    // speech, the smoothed FFT can still contain the previous vowel's pitch.
+    return { ...r, f1: f1 || 500, f2: f2 || 1500, f3, f4, confidence, sourceHz,
+      periodicHz: r.averaged ? periodicHz : 0 };
   }
 
   // ============================================
@@ -4072,12 +3788,11 @@ export class VoxBallGame {
     this.canvas = document.getElementById('gameCanvas');
     this.ctx = this.canvas.getContext('2d');
     this.analyzer = new VoiceAnalyzer();
-    this.analyzer.onMeasurement = dt => this._accumulateMeasurement(dt);
+    this.analyzer.onMeasurement = (dt, end) => this._accumulateMeasurement(dt, end);
     this.analysisClock = new AnalysisClock();
     this.isRunning = false;
     this._isStarting = false; // guard for startGame/stopGame race
     this.lastTime = 0;
-    this.idleAnimId = null;
     this._disposables = []; // cleanup callbacks for listeners/observers
     this._pendingTimeouts = []; // track setTimeout IDs for cleanup
     this.dialogManager = new ModalFocusManager({ root: document.getElementById('app') });
@@ -4092,28 +3807,27 @@ export class VoxBallGame {
     this.ball = {
       x: 0, y: 0, vy: 0,
       radius: 22, baseRadius: 22, targetRadius: 22,
-      rotation: 0, squash: 1, onGround: true
+      squash: 1, onGround: true
     };
 
     this.groundY = 0;
     this.scrollX = 0;
     this.scrollSpeed = 120;
     this.targetScrollSpeed = 120;
-    this.cameraY = 0;       // current camera vertical offset (negative = looking up)
-    this.targetCameraY = 0; // smooth target
+    this.cameraY = 0;
     this.cameraZoom = 1.4;  // current zoom level
-    this.targetZoom = 1.4;  // target zoom (computed from ball height)
+    this.targetZoom = 1.4;
     this.userZoomMultiplier = 1; // manual zoom in/out, applied on top of the dynamic zoom
     this.prosodyScore = 0;  // smoothed composite prosody signal (0=monotone, 1=expressive)
     this.particles = [];
     this.trailPoints = [];
     this.sparkles = [];
-    this.themeMode = 'highcontrast';
     this.colorblindMode = false;
-    // Orb color mode: 'pitch' (hue from F0) or 'gender' (hue from perceived vocal gender).
-    this.colorMode = safeStorage.getItem('vox:colorMode') || 'pitch';
-    this.dafEnabled = safeStorage.getItem('vox:daf:enabled') === 'true';
-    this.dafDelayMs = parseInt(safeStorage.getItem('vox:daf:delayMs') || '75');
+    this.colorMode = colorMode(safeStorage.getItem('vox:colorMode'));
+    // Outputs can change between sessions. Always start monitoring muted.
+    this.dafEnabled = false;
+    const delay = Number(safeStorage.getItem('vox:daf:delayMs') ?? 75);
+    this.dafDelayMs = Number.isFinite(delay) ? Math.max(0, Math.min(200, Math.round(delay / 5) * 5)) : 75;
     // Default OFF so DAF plays back the full raw voice band instead of cutting bass.
     this.dafBassFilter = safeStorage.getItem('vox:daf:bassFilter') === 'true';
     // Optional voice-only measurement gate; see speech-gate.js. Default off.
@@ -4122,30 +3836,7 @@ export class VoxBallGame {
     this.dafOutputDeviceId = safeStorage.getItem('vox:daf:outputDeviceId') || '';
     // Native Web Audio delay line; see daf-engine.js for why it is not a JS buffer loop.
     this.daf = new DafEngine({ delayMs: this.dafDelayMs, bassFilter: this.dafBassFilter });
-    this.smoothGenderScore = 0.5; // EMA of the 0..1 perceived-gender score (0.5 = androgynous)
-    this.genderUncertainty = 1;   // 0..1 spread/disagreement of the gender cues
-    // Per-cue toggles for the perceived-gender model. pitch + resonance are always on (the
-    // original baseline); these are user-toggleable. Intonation is a sociolinguistic stereotype
-    // (not anatomy) so it defaults OFF.
-    const cueOn = (key, dflt) => {
-      const v = safeStorage.getItem(key);
-      return v == null ? dflt : v === 'true';
-    };
-    this.genderCues = {
-      // pitchZone, resonance always on. Weight is kept for stored prefs but never used: see
-      // the enabledMap in the gender score.
-      weight: cueOn('vox:genderCue:weight', false),
-      sibilant: cueOn('vox:genderCue:sibilant', true),
-      intonation: cueOn('vox:genderCue:intonation', false),
-      // Legacy keys preserved so stored user prefs are not silently lost.
-      modalF0: cueOn('vox:genderCue:modalF0', true),
-      dispersion: cueOn('vox:genderCue:dispersion', true),
-      cpp: cueOn('vox:genderCue:cpp', true),
-    };
-    // Goal direction: 'feminization' | 'masculinization'. Determines cue weights and
-    // incongruence-guard direction. Defaults to feminization.
-    const storedGoal = safeStorage.getItem('vox:goalMode');
-    this.goalMode = storedGoal === 'masculinization' ? 'masculinization' : 'feminization';
+    this.goalMode = practiceGoal(safeStorage.getItem('vox:goalMode'));
     this.gameMode = 'ball';
 
     // Recording
@@ -4153,8 +3844,6 @@ export class VoxBallGame {
     this._recInterval = null;
     this._recSampleRate = 48000;
     this._mediaRecorder = null;
-    this._recUseMediaRecorder = false;
-    this._recMimeType = null;
     this._recordingGeneration = 0;
     this._recordingAttempt = null;
     this._recordingFinalizePromise = null;
@@ -4168,22 +3857,17 @@ export class VoxBallGame {
     this.recordingStartTime = 0;
     this.currentPlayback = null;
     this.currentSpeech = null; // in-flight SpeechSynthesisUtterance for the practice results "Hear feedback" button
-    this._recTickSec = 1 / RECORDING_LIMITS.metricSamplesPerSecond;
 
     // Guided phrase practice flow state; stage: 'prompt' (read & record) | 'results' (review take)
     this.practice = { active: false, index: 0, stage: 'prompt', takeId: null };
 
-    // Procedural infinite terrain — layered sine waves, no finite array
-    this.terrainLayers = [];
-    for (let i = 0; i < 5; i++) {
-      this.terrainLayers.push({
-        amplitude: 10 + Math.random() * 25,
-        frequency: 0.002 + Math.random() * 0.005,
-        phase: Math.random() * Math.PI * 2
-      });
-    }
-
     this.stars = [];
+
+    // Restore the active calibration before matching saved alert coordinates.
+    // Otherwise a reload compares personal limits to the default range.
+    const profile = parseResonanceProfile(safeStorage.getItem(RESONANCE_PROFILE_KEY));
+    this.resonanceProfileStatus = profile.reason;
+    if (profile.profile) this.analyzer.applyResonanceProfile(profile.profile);
 
     // ====== VIBRATION ALERT STATE ======
     this.vibration = {
@@ -4203,10 +3887,6 @@ export class VoxBallGame {
       // memory in a state where a later code path might read it as current. Every resonance
       // rule that predates the metric split comes back SUSPENDED with its threshold intact;
       // `resonanceRulesNeedingReprompt` is what the settings panel shows the user.
-      // Checked against the span the analyzer is actually on, which at this point is either a
-      // profile restored a few lines below or the population span. Both cases are handled the
-      // same way: a rule that cannot be shown to belong to the live span does not fire until
-      // the user says it should.
       const migration = migrateResonanceRules(savedVibration.rules, { spanId: this.analyzer.resonanceSpanId });
       this.vibration.rules = migration.rules;
       this.vibration.nextId = savedVibration.nextId;
@@ -4219,21 +3899,6 @@ export class VoxBallGame {
       }
     } catch {
       // Storage can be unavailable in private/embedded contexts; defaults remain usable.
-    }
-
-    // ====== THE PERSONAL SPAN (§3.5) ======
-    // The persistence that did not exist before this phase. Grepped on main: no localStorage key
-    // held a resonance profile or a session history, so the "learned personal range" §3.5 lists
-    // as existing user state died with the tab. This is versioned from its first write — a
-    // profile from another metric version is refused by parseResonanceProfile, and the app falls
-    // back to the published population span rather than to a number it cannot interpret.
-    this.resonanceProfileStatus = 'absent';
-    try {
-      const parsed = parseResonanceProfile(safeStorage.getItem(RESONANCE_PROFILE_KEY));
-      this.resonanceProfileStatus = parsed.reason;
-      if (parsed.profile) this.analyzer.applyResonanceProfile(parsed.profile);
-    } catch {
-      // Same as above: an unreadable store is not a reason to fail to start.
     }
 
     // §3.5's re-prompt, for the SPAN. `migrateResonanceRules` above already does this for
@@ -4267,6 +3932,9 @@ export class VoxBallGame {
       duration: 0,
       pitchSum: 0,
       pitchCount: 0,
+      pitches: new PitchDistribution(),
+      spacingSum: 0,
+      spacingWeight: 0,
       pitchMin: Infinity,
       pitchMax: 0,
       // `resonanceSum` is CONTROL — the scale the ring showed, and the one the summary card
@@ -4321,67 +3989,31 @@ export class VoxBallGame {
     this.necklaceController = new NecklaceController({ onStatus: (s) => this._onNecklaceStatus(s) });
     this._skippedRoomKey = null;
     this._roomCalibration = null; // { key, snap }: the last measured room, per input
-    this.guidedStartTs = 0;
-    this.guidedDurationSec = 5;
-    this.guidedDismissed = false;
-    this.guidedCloseHitbox = null;
-    this.guidedPitchStable = 0;
-    this.guidedChecklist = {
-      roomReady: false,
-      voiceDetected: false,
-      pitchLocked: false,
-    };
+    this.liveGuidance = new LiveGuidance();
     // Reliability presentation (Layer B; see docs/DSP_CONTRACT.md): a render-side EMA of
     // the analyzer's snrConfidence drives ball vividness so the user can tell whether
     // they're changing their voice or just their room. Starts trusted so nothing flashes.
     this.trustVividness = 1;
     this._lowTrustSecs = 0; // sustained red-tier time; gates the calm text nudge
     this.pitchGridStrength = 'strong';
-    this.teleprompterMode = 'off';
-    this.voiceProfilePreset = 'auto';
-    this.teleprompterCustomText = '';
-    this.teleprompterRainbowText = (`When the sunlight strikes raindrops in the air, they act as a prism and form a rainbow. ` +
-      `The rainbow is a division of white light into many beautiful colors. These take the shape of a long round arch, ` +
-      `with its path high above, and its two ends apparently beyond the horizon. There is, according to legend, a boiling pot of gold at one end.`);
-
-    this.teleprompterIndex = 0;
-    this.teleprompterSentenceIndex = 0; // current sentence for manual (Space/Tap) advance
     this.metricHighlightTimers = { bounce: 0, tempo: 0, vowel: 0, articulation: 0, syllable: 0 };
     this.metricExtremeLatch = { bounce: false, tempo: false, vowel: false, articulation: false, syllable: false };
 
     // ====== EXPANDED METRICS STATE ======
     this.metersExpanded = false;
     this.metricPopupOpen = null; // null or metric key string
-    this._metricHistoryMax = 120; // ~2 seconds at 60fps (default)
-    this._metricHistoryMaxLong = 600; // ~10 seconds at 60fps (pitch, bounce)
-    this._metricHistory = {
-      pitch: [],       // raw Hz values
-      resonance: [],   // 0-1 resonance score
-      bounce: [],      // 0-1
-      vowels: [],      // 0-1
-      attack: [],      // 0-1 onset hardness
-      weight: [],      // 0-1 perceived heaviness
-    };
+    this._metricHistory = []; // last ten seconds, sampled on the analysis clock
+    this._lastChartPaint = -Infinity;
     this._vowelPlotPoints = []; // {x, y} for F1/F2 scatter
     this._vowelPlotMax = 80;
 
     // ====== VOICE MAP (pitch × resonance constellation) ======
-    // Session-long cloud of confidence-weighted {t, hz, res, score, w} samples on the
-    // pitch(log-Hz) × resonance plane. Sampled ~10×/s inside _pushAvgSamples — which runs
-    // unconditionally every frame — so the cloud accumulates even while the panel is closed;
-    // it is only *rendered* when the Voice Map card or popup is visible.
+    // Recent paired measurements. Color follows resonance position only.
     this._voiceMapPoints = [];
     this._voiceMapMax = 900;      // ≈90 s of confident voicing at 10 samples/s
     this._voiceMapLastPush = 0;
     this._voiceMapStats = null;   // throttled summarizeVoiceCloud output
     this._voiceMapStatsAt = 0;
-    // Background hue-field canvases keyed by size+palette. A Map (not a single slot) because
-    // the card and the focus popup render at different sizes in the same frame — a single
-    // cache would rebuild the field twice per frame while the popup is open.
-    this._voiceMapBgCache = new Map();
-    // Vocal-attack orb animation: condenses gas→solid on each onset at a speed set by the
-    // measured onset hardness, then evaporates. (Weight orb reads m.weight directly.)
-    this._attackOrb = { solidity: 0, prevAttack: 0, hardness: 0, lastT: 0 };
 
     // ====== WHAT THE USER SEES WHEN THERE IS NO READING (§5 Phase 4, §6) ======
     //
@@ -4420,7 +4052,7 @@ export class VoxBallGame {
     // bars/orbs/graphs stay instantaneous. Buffers are TIME-stamped and fed every frame.
     this._avgWindowSecs = 3.0;        // selectable window length; 0 ⇒ "Live" (instantaneous)
     this._avgWindowMaxSecs = 10;      // retain up to this much history so window switches are instant
-    this._avgRefreshSecs = 0.6;       // throttle: only recompute the displayed number this often
+    this._avgRefreshSecs = 0.25;       // throttle: only recompute the displayed number this often
     this._avgBuffers = { pitch: [], resonance: [], attack: [], weight: [] };
     this._avgCache = {};              // last computed summary per metric (or null)
     this._avgLastRefresh = -Infinity;         // performance.now()/1000 of last cache recompute
@@ -4428,25 +4060,25 @@ export class VoxBallGame {
     this._avgLastFrameId = -1;
     // Per-metric display modes (mirrors the Resonance method selector the user likes)
     this.pitchDisplayMode = 'hz';     // 'hz' | 'note' | 'range'
-    this.weightMode = 'combined';     // 'combined' | 'tilt' | 'h1h2'
+    this.weightMode = 'tilt';         // 'tilt' | 'h1h2'
     this.attackMode = 'combined';     // 'combined' | 'rise' | 'abrupt'
 
     this.resize();
     const onResize = () => this.resize();
     window.addEventListener('resize', onResize);
     this._disposables.push(() => window.removeEventListener('resize', onResize));
+    // The actual stage also changes when the header wraps or meters
+    // expand, with no corresponding window resize on many phones.
+    if (typeof ResizeObserver === 'function') {
+      const stageObserver = new ResizeObserver(([{ contentRect }]) => {
+        if (contentRect.width !== this.width || contentRect.height !== this.height) this.resize();
+      });
+      stageObserver.observe(this.canvas.parentElement);
+      this._disposables.push(() => stageObserver.disconnect());
+    }
     this.setupUI();
-    const onPageHide = () => {
-      this.cancelRecording('pagehide');
-      this.stopPlayback();
-      this._recordingUrls.releaseAll();
-    };
-    window.addEventListener('pagehide', onPageHide);
-    this._disposables.push(() => window.removeEventListener('pagehide', onPageHide));
-    this._updateHelpContent();
-    this._setupMobile();
+    setupGuestSession(this);
     this._setupInfoPopups();
-    this.drawIdleScene();
   }
 
 
@@ -4480,232 +4112,61 @@ export class VoxBallGame {
     });
   }
 
-  /** Mobile-only UX enhancements (no-op on desktop/tablet) */
-  _setupMobile() {
-    const mobileQuery = window.matchMedia('(max-width: 600px) and (pointer: coarse)');
-    if (!mobileQuery.matches) return;
-
-    // 1. Close drawers/panels when tapping outside on mobile
-    const onMobilePointerDown = (e) => {
-      if (!mobileQuery.matches) return;
-      const vibPanel = document.getElementById('vibPanel');
-      const vibToggle = document.getElementById('vibToggle');
-      if (vibPanel?.classList.contains('show') && !vibPanel.contains(e.target) && e.target !== vibToggle) {
-        vibPanel.classList.remove('show');
-        vibToggle?.setAttribute('aria-expanded', 'false');
-        vibToggle?.classList.remove('active');
-        if (vibToggle) vibToggle.setAttribute('aria-expanded', 'false');
-        vibToggle?.setAttribute('aria-expanded', 'false');
-      }
-      const recDrawer = document.getElementById('recordingsDrawer');
-      const recBtn = document.getElementById('recordingsBtn');
-      if (recDrawer?.classList.contains('show') && !recDrawer.contains(e.target) && e.target !== recBtn && !recBtn?.contains(e.target)) {
-        recDrawer.classList.remove('show');
-        if (recBtn) recBtn.setAttribute('aria-expanded', 'false');
-        recBtn?.setAttribute('aria-expanded', 'false');
-      }
-      const helpTooltip = document.getElementById('helpTooltip');
-      const helpBtn = document.getElementById('helpBtn');
-      if (helpTooltip?.classList.contains('show') && !helpTooltip.contains(e.target) && e.target !== helpBtn) {
-        helpTooltip.classList.remove('show');
-        if (helpBtn) helpBtn.setAttribute('aria-expanded', 'false');
-        helpBtn?.setAttribute('aria-expanded', 'false');
-      }
-    };
-    document.addEventListener('pointerdown', onMobilePointerDown);
-    this._disposables.push(() => document.removeEventListener('pointerdown', onMobilePointerDown));
-
-    // 2. Prevent rubber-band bounce on iOS when scrolling at boundaries
-    const appEl = document.getElementById('app');
-    if (appEl) {
-      appEl.style.overscrollBehavior = 'contain';
-    }
-
-    // 3. Add active state feedback for mobile tap via event delegation
-    const mobileActiveSelector = '.btn, .btn-big, .rec-btn, .help-tab';
-    const onTouchStart = (e) => {
-      const el = e.target.closest(mobileActiveSelector);
-      if (el) el.classList.add('mobile-active');
-    };
-    const onTouchEnd = (e) => {
-      const el = e.target.closest(mobileActiveSelector);
-      if (el) el.classList.remove('mobile-active');
-    };
-    document.addEventListener('touchstart', onTouchStart, { passive: true });
-    document.addEventListener('touchend', onTouchEnd, { passive: true });
-    document.addEventListener('touchcancel', onTouchEnd, { passive: true });
-    this._disposables.push(
-      () => document.removeEventListener('touchstart', onTouchStart),
-      () => document.removeEventListener('touchend', onTouchEnd),
-      () => document.removeEventListener('touchcancel', onTouchEnd)
-    );
-
-    // 4. Inject mobile active state CSS (visual feedback on tap)
-    const mobileStyle = document.createElement('style');
-    mobileStyle.textContent = `
-      @media (max-width: 600px) and (pointer: coarse) {
-        .mobile-active {
-          opacity: 0.85;
-          transform: scale(0.97) !important;
-        }
-      }
-    `;
-    document.head.appendChild(mobileStyle);
-
-    // 5. Scroll fade indicators on horizontally-scrollable areas
-    this._initScrollFades();
-  }
-
-  /** Attach scroll-fade edge indicators to horizontal scroll containers */
-  _initScrollFades() {
-    const scrollables = [
-      document.querySelector('.hud-secondary'),
-    ].filter(Boolean);
-
-    const updateFade = (el) => {
-      const { scrollLeft, scrollWidth, clientWidth } = el;
-      const threshold = 4;
-      const canScrollLeft = scrollLeft > threshold;
-      const canScrollRight = scrollLeft + clientWidth < scrollWidth - threshold;
-      el.classList.toggle('fade-left', canScrollLeft && !canScrollRight);
-      el.classList.toggle('fade-right', canScrollRight && !canScrollLeft);
-      el.classList.toggle('fade-both', canScrollLeft && canScrollRight);
-      if (!canScrollLeft && !canScrollRight) {
-        el.classList.remove('fade-left', 'fade-right', 'fade-both');
-      }
-    };
-
-    scrollables.forEach(el => {
-      el.classList.add('mobile-scroll-fade');
-      // Initial check (deferred to ensure layout is computed)
-      requestAnimationFrame(() => updateFade(el));
-      el.addEventListener('scroll', () => updateFade(el), { passive: true });
-      // Re-check when children change (e.g. mode cards appearing)
-      const resizeObs = new ResizeObserver(() => updateFade(el));
-      resizeObs.observe(el);
-      this._disposables.push(() => resizeObs.disconnect());
-    });
-  }
-
-
   _applyMotionPreferences() {
     const lowMotion = this.userMotionPreference === 'low' || (this.userMotionPreference === 'auto' && this.reducedMotion);
-    this.baseParticleScale = lowMotion ? 0.15 : 1;
+    this.lowMotion = lowMotion;
+    this.baseParticleScale = lowMotion ? 0 : 1;
+    if (lowMotion) {
+      this.particles.length = this.sparkles.length = this.trailPoints.length = 0;
+      this._gameArea?.classList.remove('vib-shake');
+    }
     this.particleScale = this.baseParticleScale * this.dynamicQualityScale;
     document.body.classList.toggle('low-motion', lowMotion);
   }
 
-  _updateHelpContent() {
-    const el = document.getElementById('helpHowTo');
-    if (!el) return;
-    const c = (color, label, desc) => ({ color, label, desc });
-    const helpData = {
-      ball: {
-        title: 'Voice → Ball Mapping',
-        items: [
-          c('bounce', 'Bounciness', 'Pitch variation controls bounce height. Speak with intonation!'),
-          c('vowel', 'Vowel Elongation', 'Sustained sounds grow the ball and leave trails.'),
-          c('artic', 'Articulation', 'Sharp consonants create sparkle bursts. Be crisp!'),
-        ],
-      },
-    };
-    const data = helpData.ball;
-    el.textContent = '';
-    const h3 = document.createElement('h3');
-    h3.textContent = data.title;
-    const p = document.createElement('p');
-    const fragment = document.createDocumentFragment();
-    data.items.forEach((item, index) => {
-      if (index > 0) {
-        fragment.appendChild(document.createElement('br'));
-        fragment.appendChild(document.createElement('br'));
-      }
-      const b = document.createElement('b');
-      b.style.color = `var(--accent-${item.color})`;
-      b.textContent = `${item.label}:`;
-      fragment.append(b, ' ', item.desc);
-    });
-    p.appendChild(fragment);
-    el.append(h3, p);
-  }
-
   resize() {
-    const rect = this.canvas.parentElement.getBoundingClientRect();
-    const dpr = window.devicePixelRatio || 1;
-    this.canvas.width = rect.width * dpr;
-    this.canvas.height = rect.height * dpr;
-    this.canvas.style.width = rect.width + 'px';
-    this.canvas.style.height = rect.height + 'px';
-    // FIX: Reset transform before scaling — prevents compound scaling on multiple resizes
+    const { width, height } = this.canvas.parentElement.getBoundingClientRect();
+    const dpr = canvasScale(width, height, window.devicePixelRatio);
+    if (this.width === width && this.height === height && this._scale === dpr) return;
+    const oldHeight = this.height;
+    const altitude = oldHeight && this.isRunning
+      ? Math.max(0, (this.getGroundHeight(this.scrollX + this.ball.x) - this.ball.y - this.ball.radius) / oldHeight)
+      : 0;
+    this.width = width;
+    this.height = height;
+    this._scale = dpr;
+    this.canvas.parentElement.classList?.toggle('short-stage', height < 116);
+    this.canvas.parentElement.classList?.toggle('tiny-stage', height < 54);
+    this.canvas.width = Math.max(1, Math.round(width * dpr));
+    this.canvas.height = Math.max(1, Math.round(height * dpr));
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    this.width = rect.width;
-    this.height = rect.height;
-    this.groundY = this.height * 0.75;
-    this.ball.y = this.groundY - this.ball.radius;
-
-    // FIX: Generate stars sized to actual canvas dimensions
-    this.stars = [];
-    for (let i = 0; i < 80; i++) {
-      this.stars.push({
-        x: Math.random() * 3000,
-        y: Math.random() * this.height * 0.55,
-        size: Math.random() * 1.5 + 0.5,
-        twinkle: Math.random() * Math.PI * 2
-      });
+    this.groundY = height * 0.73;
+    this.ball.x = width * 0.45;
+    const radius = baseRadius(width, height);
+    this.ball.radius *= radius / this.ball.baseRadius;
+    this.ball.baseRadius = radius;
+    this.ball.y = this.getGroundHeight(this.scrollX + this.ball.x) - this.ball.radius - altitude * height;
+    if (oldHeight) {
+      this.cameraY *= height / oldHeight;
+      this.ball.vy *= height / oldHeight;
     }
-
-    // Generate mountain layers (procedural, infinite via sine sums)
-    if (!this.mountainLayers) {
-      this.mountainLayers = [
-        // Far mountains — slow parallax, taller, lighter
-        {
-          parallax: 0.08, baseY: 0.52, layers: [
-            { amp: 60, freq: 0.0008, phase: 0.0 },
-            { amp: 30, freq: 0.002, phase: 1.2 },
-            { amp: 15, freq: 0.005, phase: 3.7 },
-          ]
-        },
-        // Mid mountains — medium parallax
-        {
-          parallax: 0.18, baseY: 0.58, layers: [
-            { amp: 55, freq: 0.0012, phase: 2.1 },
-            { amp: 25, freq: 0.003, phase: 0.5 },
-            { amp: 12, freq: 0.007, phase: 4.2 },
-          ]
-        },
-        // Near hills — faster parallax, smaller, darker
-        {
-          parallax: 0.35, baseY: 0.65, layers: [
-            { amp: 35, freq: 0.002, phase: 4.5 },
-            { amp: 18, freq: 0.005, phase: 1.8 },
-            { amp: 8, freq: 0.012, phase: 0.3 },
-          ]
-        },
-      ];
-    }
-    // Theme-aware mountain + ground colors
-    const mtnColors = {
-      highcontrast: ['#12122a', '#0e0e22', '#0a0a1a'],
-    };
-    const groundColors = {
-      highcontrast: ['#14142a', '#101024', '#0c0c1e'],
-    };
-    const mc = mtnColors[this.themeMode] || mtnColors.highcontrast;
-    this.mountainLayers[0].color = mc[0];
-    this.mountainLayers[1].color = mc[1];
-    this.mountainLayers[2].color = mc[2];
-    this._groundColors = groundColors[this.themeMode] || groundColors.highcontrast;
-
-    if (!this.isRunning) this.drawIdleScene();
+    this.stars = makeSky(width, height);
+    this.trailPoints.length = 0;
+    this.sparkles.length = 0;
+    this.particles.length = 0;
+    this._frameCamera(0);
+    if (this.metersExpanded) this._sizeExpandedCanvases();
+    if (this.metricPopupOpen) this._sizePopupCanvas();
   }
 
-  // FIX: Infinite procedural terrain
+  _frameCamera(dt) {
+    const view = frameBall(this, dt);
+    this.cameraZoom = view.zoom;
+    this.cameraY = view.cameraY;
+  }
+
   getGroundHeight(worldX) {
-    let h = 0;
-    for (const layer of this.terrainLayers) {
-      h += layer.amplitude * Math.sin(worldX * layer.frequency + layer.phase);
-    }
-    return this.groundY + h * 0.4;
+    return groundHeight(worldX, this.height);
   }
 
   // FIX: Helper for proper HSLA color strings
@@ -4718,12 +4179,13 @@ export class VoxBallGame {
 
   // ============================================
   // RECORDING
-  // MediaRecorder encodes live streams. The worklet supplies aligned review
-  // metrics and the unseen PCM suffix for WAV. Only legacy browsers without
-  // worklet support poll the recording analyser.
+  // The browser encoder or the capture worklet owns the audio clock.
+  // A display-timed analyzer can contribute metrics, never waveform samples.
   startRecording() {
     const a = this.analyzer;
-    if (!a.audioCtx || !a.analyserRec || this.isRecording || this._recordingFinalizePromise) return false;
+    if (!a.audioCtx || this.isRecording || this._recordingFinalizePromise
+        || this.review?.active || this.calibrationWizard?.isWizardLoopActive) return false;
+    this.stopPlayback();
     const capacity = recordingCapacity(this.recordings);
     if (!capacity.ok) {
       const message = capacity.reason === 'clip-count'
@@ -4742,21 +4204,46 @@ export class VoxBallGame {
     });
     // Done, Stop, Home, shortcuts and capture limits all finalize this same take.
     attempt.phraseDef = this.practice?.active && this.practice.stage === 'prompt'
-      ? PRACTICE_PHRASES[this.practice.index] : null;
+      ? practicePrompt(this.practice) : null;
     attempt.goalMode = this.goalMode;
+    // A later calibration must not silently reinterpret a saved take.
+    attempt.reviewSettings = {
+      ceilingHz: a.lpcCeilingHz || LPC_DEFAULT_CEILING_HZ,
+      span: {
+        ...(a.resonanceSpan || RESONANCE_POPULATION_SPAN),
+        spanId: a.resonanceSpanId || RESONANCE_POPULATION_SPAN.spanId,
+      },
+    };
     this._recordingAttempt = attempt;
     this._recordingLimitStopRequested = false;
     try {
       this._recSampleRate = a.audioCtx.sampleRate;
-      const fftSize = a.analyserRec.fftSize; // 512
-
-      // Poll interval = window duration in ms (e.g. 512/44100*1000 ≈ 11.6ms)
-      const intervalMs = Math.round(1000 * fftSize / this._recSampleRate);
-      // Metrics are intentionally sampled at 25 Hz. Phrase timing remains frame-indexed,
-      // while a ten-minute take retains at most 15,001 small snapshots.
-      this._recTickSec = 1 / RECORDING_LIMITS.metricSamplesPerSecond;
-
-      this._recUseMediaRecorder = !!(a.stream && typeof MediaRecorder !== 'undefined');
+      if (!a.stream && !a.capture && a.audioElement) {
+        attempt.fileOutput = fileRecordingStream(a.source, a.audioCtx);
+      }
+      this._mediaRecorder = startEncoding(a.stream || attempt.fileOutput?.stream, {
+        chunk: event => {
+          if (!attempt.accepts(token)) return;
+          if (attempt.addEncodedChunk(token, event.data)) this._requestRecordingLimitStop('memory', token);
+        },
+        end: () => {
+          if (!attempt.accepts(token) || !this.isRecording) return;
+          // The last track can end before the input's ended listener runs.
+          attempt.encoderEnded = true;
+          this._requestRecordingLimitStop('gap', token);
+        },
+        error: () => {
+          if (!attempt.accepts(token)) return;
+          this.cancelRecording('recorder-error');
+          this._notifyRecording('Recording stopped because the browser recorder failed. No clip was saved.');
+        },
+      });
+      attempt.encoded = !!this._mediaRecorder;
+      if (!attempt.encoded && !a.capture) {
+        this.cancelRecording('no-capture');
+        this._notifyRecording('This browser can’t capture a continuous recording here. You can still use live feedback or review a file.');
+        return false;
+      }
       this.recordingStartTime = startedAtMs;
       this.isRecording = true;
 
@@ -4769,29 +4256,20 @@ export class VoxBallGame {
       };
       const collect = (data, nowMs) => {
         if (!this.isRecording || !attempt.accepts(token)) return;
-        let sum = 0;
-        for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
-        const localRms = Math.sqrt(sum / data.length);
-
-        if (!this._recUseMediaRecorder) {
+        if (!attempt.encoded) {
           // Preserve the raw waveform like MediaRecorder. Speech gating belongs to metrics.
           if (attempt.addPcmFrame(token, data)) this._requestRecordingLimitStop('memory', token);
         }
 
         // Snapshot live analysis so the clip can carry review metrics. The attempt owns
-        // and rate-limits this array; the recorder timer itself may run faster for PCM.
+        // and rate-limits this array independently of the audio sample rate.
         attempt.addMetric(token, nowMs, {
-          hz: a.lastPitch,
+          hz: measuredPitch(a),
           conf: a.pitchConfidence,
-          voiced: a.lastPitch > 0 && a.pitchConfidence > 0.35 && a.isSpeechFrame !== false && !a.inputClipped,
-          // Clip review is a presentation surface: it reads CONTROL, the same number the ball
-          // showed while the clip was being recorded. A suppressed frame has no reading and is
-          // excluded from the clip average by `voiced`, so it is never averaged in as 0.
-          res: a.resonanceControl,
+          voiced: measuredPitch(a) != null,
+          res: measuredResonance(a),
           resMetricVersion: RESONANCE_METRIC_VERSION,
           prosody: this.prosodyScore,
-          energy: localRms,       // raw window RMS (pre-gate) → phrase segmentation contour
-          syl: a.syllableImpulse, // decaying onset impulse → word-split boundary hints
         });
         if (attempt.durationLimitReached(nowMs)) this._requestRecordingLimitStop('duration', token);
       };
@@ -4810,37 +4288,15 @@ export class VoxBallGame {
           this._detachCapture = null;
         };
       } else {
-        this._recInterval = setInterval(() => {
-          if (!a.analyserRec) return;
-          a.analyserRec.getFloatTimeDomainData(a.recTimeDomainData);
-          collect(a.recTimeDomainData, performance.now());
-        }, intervalMs);
+        this._recInterval = setInterval(() => collect(null, performance.now()),
+          1000 / RECORDING_LIMITS.metricSamplesPerSecond);
       }
       this._recDurationTimer = setTimeout(
         () => this._requestRecordingLimitStop('duration', token),
         RECORDING_LIMITS.maxDurationMs,
       );
 
-      if (this._recUseMediaRecorder) {
-        const mimeType = this._pickRecordingMimeType();
-        const options = { audioBitsPerSecond: 128000 };
-        if (mimeType) options.mimeType = mimeType;
-        this._mediaRecorder = new MediaRecorder(a.stream, options);
-        this._recMimeType = this._mediaRecorder.mimeType || mimeType || 'audio/webm';
-        this._mediaRecorder.ondataavailable = (e) => {
-          if (!attempt.accepts(token)) return;
-          if (attempt.addEncodedChunk(token, e.data)) this._requestRecordingLimitStop('memory', token);
-        };
-        this._mediaRecorder.onerror = (e) => {
-          if (!attempt.accepts(token)) return;
-          console.error('MediaRecorder error:', e && e.error ? e.error : e);
-          this.cancelRecording('recorder-error');
-          this._notifyRecording('Recording stopped because the browser recorder failed. No clip was saved.');
-        };
-        // One-second chunks make active encoded memory countable and let the byte cap
-        // stop a take promptly instead of receiving one unbounded Blob at the end.
-        this._mediaRecorder.start(RECORDING_LIMITS.mediaRecorderTimesliceMs);
-      }
+      a.resetResonanceEvidence?.();
       return true;
     } catch (e) {
       console.error('Recording failed:', e);
@@ -4863,7 +4319,8 @@ export class VoxBallGame {
     this._recordingLimitStopRequested = true;
     queueMicrotask(async () => {
       if (!this._recordingAttempt?.accepts(token)) return;
-      const saved = await this.stopRecording();
+      const practice = this.practice?.active && this._recordingAttempt.phraseDef;
+      const saved = practice ? await this._practiceRecordToggle() : await this.stopRecording();
       if (!saved) {
         this._notifyRecording('Recording stopped. No clip was saved.');
         return;
@@ -4879,26 +4336,12 @@ export class VoxBallGame {
     });
   }
 
-  _pickRecordingMimeType() {
-    if (typeof MediaRecorder === 'undefined' || !MediaRecorder.isTypeSupported) return null;
-    const candidates = [
-      'audio/webm;codecs=opus',
-      'audio/mp4;codecs=mp4a.40.2', // Safari
-      'audio/mp4',
-      'audio/webm',
-      'audio/ogg;codecs=opus',
-    ];
-    for (const type of candidates) {
-      if (MediaRecorder.isTypeSupported(type)) return type;
-    }
-    return null;
-  }
-
   stopRecording() {
     if (!this.isRecording) return this._recordingFinalizePromise || Promise.resolve(null);
     const attempt = this._recordingAttempt;
     if (!attempt) return Promise.resolve(null);
     const token = attempt.id;
+    const stoppedAtMs = performance.now();
     this.isRecording = false;
 
     this._detachCapture?.();
@@ -4922,7 +4365,9 @@ export class VoxBallGame {
           recorder.onstop = null;
           recorder.onerror = null;
         }
+        attempt.fileOutput?.release();
         this._mediaRecorder = null;
+        this._abortRecordingFinalize = null;
         if (this._recordingAttempt === attempt) this._recordingAttempt = null;
         this._recordingLimitStopRequested = false;
         this._updateVoiceRecBtn();
@@ -4933,6 +4378,9 @@ export class VoxBallGame {
         attempt.clear();
         settle();
       };
+      // pagehide or an interrupted session can cancel during the recorder
+      // flush. Removing event listeners alone would strand every awaiter.
+      this._abortRecordingFinalize = abort;
 
       const finalize = (audioBlob, mimeType, resources) => {
         try {
@@ -4943,28 +4391,14 @@ export class VoxBallGame {
           const metricSamples = resources.metricSamples;
           // Summarize the metric snapshots into per-clip review stats (null = no usable voice)
           const metrics = summarizeClipMetrics(metricSamples);
-          // Practice takes carry the known phrase → segment + align + per-word analysis,
-          // then the coaching layer (phrase-coach.js) turns it into scores + a sparkline.
           const { phraseDef, goalMode } = attempt;
           const phrase = phraseDef?.text ?? null;
           const label = phrase ? `Practice: “${phrase}”` : null;
-          const phraseAnalysis = phrase
-            ? summarizePhraseTake(metricSamples, phrase, {
-                tickSec: this._recTickSec,
-                noiseFloor: this.analyzer.isCalibrated ? this.analyzer.noiseFloor : 0,
-              })
-            : null;
-          const phraseScore = phraseDef && phraseAnalysis
-            ? scorePhraseTake(phraseAnalysis, phraseDef, { goalMode })
-            : null;
-          const contourSeries = phraseAnalysis && phraseAnalysis.overall
-            ? buildContourSeries(metricSamples, { tickSec: this._recTickSec })
-            : null;
           resources.metricSamples = [];
 
-          const duration = mimeType === 'audio/wav'
+          const duration = !attempt.encoded
             ? resources.pcmChunks.reduce((n, chunk) => n + chunk.length, 0) / this._recSampleRate
-            : (performance.now() - this.recordingStartTime) / 1000;
+            : (stoppedAtMs - attempt.startedAtMs) / 1000;
           const now = new Date();
           const ts = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
           const fileTs = now.toISOString().replace(/[:.]/g, '-').slice(0, 19);
@@ -4973,6 +4407,7 @@ export class VoxBallGame {
           // object URLs and release them when that consumer finishes.
           const clip = {
             id: `clip-${token}`,
+            sessionId: this.session?.startTimeId,
             blob: audioBlob,
             duration,
             timestamp: ts,
@@ -4981,10 +4416,8 @@ export class VoxBallGame {
             metrics,
             label,
             phrase,
-            phraseAnalysis,
-            phraseScore,
-            contourSeries,
             goalMode,
+            reviewSettings: attempt.reviewSettings,
           };
           this.recordings.push(clip);
           this.updateRecordingsUI();
@@ -4997,12 +4430,12 @@ export class VoxBallGame {
       };
 
       try {
-        if (this._recUseMediaRecorder && this._mediaRecorder) {
+        if (attempt.encoded && this._mediaRecorder) {
           const mr = this._mediaRecorder;
-          const mimeType = this._recMimeType || 'audio/webm';
           mr.onstop = () => {
             const resources = attempt.detach(token);
-            if (!resources || resources.encodedChunks.length === 0) { abort(); return; }
+            if (!resources || !resources.encodedChunks.length) { abort(); return; }
+            const mimeType = resources.encodedChunks[0].type || mr.mimeType || 'audio/webm';
             finalize(new Blob(resources.encodedChunks, { type: mimeType }), mimeType, resources);
           };
           mr.onerror = (e) => {
@@ -5010,13 +4443,12 @@ export class VoxBallGame {
             abort();
             this._notifyRecording('Recording stopped because the browser recorder failed. No clip was saved.');
           };
-          if (mr.state !== 'inactive') {
-            mr.stop();
-            // Broken implementations have failed to deliver `stop`; never retain the
-            // attempt arrays or leave session shutdown waiting forever.
-            this._recStopTimer = setTimeout(abort, RECORDING_LIMITS.recorderStopTimeoutMs);
+          if (attempt.encoderEnded) mr.onstop();
+          else {
+            // Inactive can also mean the final data and stop events are queued.
+            if (mr.state !== 'inactive') mr.stop();
+            if (!settled) this._recStopTimer = setTimeout(abort, RECORDING_LIMITS.recorderStopTimeoutMs);
           }
-          else abort();
         } else {
           const resources = attempt.detach(token);
           if (!resources || resources.pcmChunks.length === 0) { abort(); return; }
@@ -5030,7 +4462,10 @@ export class VoxBallGame {
     });
     this._recordingFinalizePromise = finalizePromise;
     return finalizePromise.finally(() => {
-      if (this._recordingFinalizePromise === finalizePromise) this._recordingFinalizePromise = null;
+      if (this._recordingFinalizePromise === finalizePromise) {
+        this._recordingFinalizePromise = null;
+        this.clips?.update();
+      }
     });
   }
 
@@ -5052,7 +4487,9 @@ export class VoxBallGame {
       recorder.onerror = null;
       try { if (recorder.state !== 'inactive') recorder.stop(); } catch (_) { /* already failed */ }
     }
+    attempt?.fileOutput?.release();
     this._mediaRecorder = null;
+    this._abortRecordingFinalize?.();
     attempt?.clear();
     this._recordingAttempt = null;
     this._recordingFinalizePromise = null;
@@ -5064,168 +4501,19 @@ export class VoxBallGame {
   // DAF (Delayed Auditory Feedback) is a native Web Audio delay line living in
   // daf-engine.js — see that file for why it is a DelayNode and not a JS
   // buffer loop. These wrappers just bind it to the analyzer's live graph.
-  startDAF() {
-    const a = this.analyzer;
-    const started = this.daf.start(a?.audioCtx, a?.source);
-    // Reapply the saved sink: a fresh context always comes up on the system
-    // default, so without this the choice silently reverts every session.
-    if (started && this.dafOutputDeviceId) {
-      this.daf.setOutputDevice(this.dafOutputDeviceId).catch(() => {});
-    }
-  }
-
-  stopDAF() {
-    this.daf.stop();
-  }
-
-  /** True while the DAF delay line is live in the audio graph. */
-  get dafActive() {
-    return this.daf.active;
-  }
-
-  /**
-   * Refresh the "what you actually hear" line under the delay slider.
-   *
-   * The slider sets the DelayNode, but a Bluetooth sink buffers 150-250ms on
-   * top of it, which is what makes DAF feel broken on wireless headphones —
-   * the delay is real, it is just far past the window where it does anything.
-   * `outputLatency` is the only part of that we can measure, so show it rather
-   * than let the slider imply a number it does not deliver.
-   */
-  _updateDafLatencyReadout() {
-    const el = document.getElementById('dafLatencyReadout');
-    if (!el) return;
-
-    if (!this.dafEnabled) {
-      el.textContent = '';
-      el.className = 'daf-latency';
-      return;
-    }
-
-    // Only meaningful against a live context — a closed/absent one reports
-    // nothing useful, and guessing there would be worse than saying nothing.
-    const ctx = this.analyzer?.audioCtx;
-    if (!ctx || ctx.state === 'closed') {
-      el.textContent = 'Start a session to see the delay you actually hear.';
-      el.className = 'daf-latency';
-      return;
-    }
-
-    const { status, text } = describeEffectiveDelay(this.dafDelayMs, outputLatencyMs(ctx));
-    el.textContent = text;
-    el.className = `daf-latency is-${status}`;
-  }
-
-  /**
-   * Fill the DAF output picker and explain what to do when nothing is audible.
-   *
-   * Output selection is far less available than input selection: Android Chrome
-   * enumerates no audiooutput devices at all, and Safari exposes none either.
-   * An empty list is the normal case on a phone, not an error, so the hint has
-   * to carry the explanation instead of the dropdown.
-   */
-  async _refreshDafOutputs() {
-    const select = document.getElementById('dafOutputSelect');
-    const hint = document.getElementById('dafOutputHint');
-    if (!select || !hint) return;
-
-    // Fall back to the prototype probe: the panel opens before any session, and
-    // asking a null context would wrongly report the browser as incapable.
-    const ctx = this.analyzer?.audioCtx;
-    const canSelectSink = ctx ? supportsOutputSelection(ctx) : browserSupportsOutputSelection();
-
-    let outputs = [];
-    if (canSelectSink && navigator.mediaDevices?.enumerateDevices) {
-      try {
-        const devices = await navigator.mediaDevices.enumerateDevices();
-        outputs = devices.filter((d) => d.kind === 'audiooutput');
-      } catch (e) {
-        outputs = [];
-      }
-    }
-
-    select.textContent = '';
-    const defaultOption = document.createElement('option');
-    defaultOption.value = '';
-    defaultOption.textContent = 'System Default';
-    select.appendChild(defaultOption);
-    outputs.forEach((out, idx) => {
-      const option = document.createElement('option');
-      option.value = out.deviceId;
-      option.textContent = out.label || `Output ${idx + 1}`;
-      select.appendChild(option);
-    });
-    select.value = this.dafOutputDeviceId || '';
-    select.disabled = !canSelectSink || outputs.length === 0;
-
-    hint.textContent = diagnoseSilentOutput({
-      canSelectSink,
-      outputDeviceCount: outputs.length,
-      echoCancellation: this.micInputPreferences?.echoCancellation,
-    }).text;
-  }
-
-  /**
-   * Poll the readout while the DAF panel is open — headphones can connect or
-   * drop mid-session, which changes the sink latency under us.
-   *
-   * Self-terminates when the panel closes so the many places that hide the
-   * panel (outside click, Escape, opening another panel, session stop) don't
-   * each need to remember to stop the timer.
-   */
-  _startDafLatencyWatch() {
-    this._stopDafLatencyWatch();
-    this._updateDafLatencyReadout();
-    this._dafLatencyTimer = setInterval(() => {
-      if (!document.getElementById('dafPanel')?.classList.contains('show')) {
-        this._stopDafLatencyWatch();
-        return;
-      }
-      this._updateDafLatencyReadout();
-    }, 1500);
-  }
-
-  _stopDafLatencyWatch() {
-    if (this._dafLatencyTimer) {
-      clearInterval(this._dafLatencyTimer);
-      this._dafLatencyTimer = null;
-    }
-  }
+  startDAF() { return this.delayPanel.start(); }
+  stopDAF() { this.delayPanel.stop(); }
+  get dafActive() { return this.daf.active; }
 
   _encodeWAV(chunks, sampleRate) {
-    // PCM 16-bit mono WAV
-    const numChannels = 1;
-    const bitsPerSample = 16;
-    const byteRate = sampleRate * numChannels * bitsPerSample / 8;
-    const blockAlign = numChannels * bitsPerSample / 8;
     let sampleCount = 0;
     for (const chunk of chunks) sampleCount += chunk.length;
-    const dataLength = sampleCount * blockAlign;
-    const buffer = new ArrayBuffer(44 + dataLength);
+    const buffer = new ArrayBuffer(sampleCount * 2);
     const view = new DataView(buffer);
-
-    // RIFF header
-    this._writeString(view, 0, 'RIFF');
-    view.setUint32(4, 36 + dataLength, true);
-    this._writeString(view, 8, 'WAVE');
-
-    // fmt chunk
-    this._writeString(view, 12, 'fmt ');
-    view.setUint32(16, 16, true);           // chunk size
-    view.setUint16(20, 1, true);            // PCM format
-    view.setUint16(22, numChannels, true);
-    view.setUint32(24, sampleRate, true);
-    view.setUint32(28, byteRate, true);
-    view.setUint16(32, blockAlign, true);
-    view.setUint16(34, bitsPerSample, true);
-
-    // data chunk
-    this._writeString(view, 36, 'data');
-    view.setUint32(40, dataLength, true);
 
     // Copy the already-quantized frames directly. Keeping Int16 during capture halves
     // fallback retention and avoids a full merged Float32 allocation at stop.
-    let p = 44;
+    let p = 0;
     for (const chunk of chunks) {
       for (let i = 0; i < chunk.length; i++) {
         view.setInt16(p, chunk[i], true);
@@ -5233,18 +4521,58 @@ export class VoxBallGame {
       }
     }
 
-    return new Blob([buffer], { type: 'audio/wav' });
+    return monoWav(buffer, sampleRate);
   }
 
-  _writeString(view, offset, str) {
-    for (let i = 0; i < str.length; i++) {
-      view.setUint8(offset + i, str.charCodeAt(i));
+  // Playback through speakers can generate a very convincing second
+  // "performance" at the microphone. Keep it out of the session and
+  // calibration, and pause delayed feedback for the whole review.
+  _syncReviewAudio() {
+    const a = this.analyzer;
+    const pause = !!(this.review?.active || this.currentPlayback || this.currentSpeech ||
+      (this.practice?.active && this.practice.stage !== 'prompt'));
+    if (!this.isRunning || !a || pause === !!a.feedbackPaused) return;
+    a.feedbackPaused = pause;
+    document.getElementById('app')?.classList.toggle('listening-back', pause);
+    if (pause) {
+      this._feedbackPausedAt = performance.now();
+      this._resumeDAF = this.dafEnabled;
+      if (this._resumeDAF) this.stopDAF();
+      this._pausedSource = a.audioElement && !a.audioElement.paused ? a.audioElement : null;
+      this._pausedSource?.pause();
+      a._invalidateInput('playback');
+      a.speechGate.reset();
+      for (const series of Object.values(this._avgBuffers)) series.length = 0;
+      this._avgCache = {};
+      this._avgLastRefresh = -Infinity;
+      this._resDisplayValue = null;
+      this._resPresence = 0;
+      this.updateMeters();
+      this._updateLiveGuidance(performance.now(), true);
+      this.checkVibrationAlerts(0);
+      this._updateVibLiveUI?.();
+    } else {
+      this.session.startTime += Math.max(0, performance.now() - this._feedbackPausedAt);
+      if (this._resumeDAF && this.dafEnabled) this.startDAF();
+      if (this._pausedSource && this._pausedSource === a.audioElement) {
+        this._pausedSource.play().catch(() => this._notifyRecording('Couldn’t resume the audio file.'));
+      }
+      this._pausedSource = null;
+      this.lastTime = performance.now();
+      this.analysisClock.reset();
     }
+  }
+
+  _reviewClip(clip) {
+    if (clip) this.review?.open({
+      prepared: this.practiceView?.clip === clip ? this.practiceView.result : null,
+      ...clip, name: 'Take ' + (this.recordings.indexOf(clip) + 1) + ' · ' + clip.timestamp,
+    });
   }
 
   playRecording(index) {
     const rec = this.recordings[index];
-    if (!rec) return;
+    if (!rec || this.review?.active || this.isRecording || this.calibrationWizard?.isWizardLoopActive) return;
     this.stopPlayback();
 
     const audio = new Audio();
@@ -5255,11 +4583,10 @@ export class VoxBallGame {
       audio,
       url,
       recordingId: rec.id,
-      indexAtStart: index,
       listeners: [],
     };
     this.currentPlayback = playback;
-    this.updateRecItemState(index, true);
+    this._syncReviewAudio();
     this._updateVoiceRecBtn();
 
     const on = (type, listener, options) => {
@@ -5269,10 +4596,12 @@ export class VoxBallGame {
     };
     on('timeupdate', () => {
       if (this.currentPlayback !== playback) return;
-      const progress = audio.duration > 0 ? (audio.currentTime / audio.duration) * 100 : 0;
+      const duration = Number.isFinite(audio.duration) ? audio.duration : rec.duration;
+      const progress = duration > 0 ? Math.min(100, audio.currentTime / duration * 100) : 0;
       const currentIndex = this.recordings.findIndex((item) => item.id === playback.recordingId);
       const el = document.getElementById(`rec-progress-${currentIndex}`);
       if (el) el.style.width = progress + '%';
+      if (this.practiceView?.clip === rec) this.practiceView.playback(audio.currentTime);
     });
 
     on('ended', () => {
@@ -5284,20 +4613,16 @@ export class VoxBallGame {
       const detail = audio.error ? `${audio.error.code}: ${audio.error.message}` : String(e);
       console.error(`Audio playback error: ${detail}`);
       this._cleanupPlayback(playback);
+      this._notifyRecording('This browser couldn’t play that clip. You can still download it.');
     });
 
-    // Wait for audio to be loadable before playing
-    on('canplay', () => {
-      if (this.currentPlayback !== playback) return;
-      audio.play().catch(e => {
-        if (this.currentPlayback !== playback) return;
-        console.error('Playback failed:', e);
-        this._cleanupPlayback(playback);
-      });
-    }, { once: true });
-
+    // Initiate play during the user gesture, including on mobile Safari.
     audio.src = url;
-    audio.load();
+    audio.play().catch(() => {
+      if (this.currentPlayback !== playback) return;
+      this._cleanupPlayback(playback);
+      this._notifyRecording('Couldn’t start playback. Try playing the clip again.');
+    });
   }
 
   stopPlayback() {
@@ -5317,52 +4642,49 @@ export class VoxBallGame {
     audio.load(); // releases the browser's decoded/media pipeline before URL revocation
     this._recordingUrls.release(playback.url);
     const currentIndex = this.recordings.findIndex((item) => item.id === playback.recordingId);
-    if (currentIndex >= 0) this.updateRecItemState(currentIndex, false);
-    const oldProgress = document.getElementById(`rec-progress-${playback.indexAtStart}`);
+    const oldProgress = document.getElementById(`rec-progress-${currentIndex}`);
     if (oldProgress) oldProgress.style.width = '0%';
     if (this.currentPlayback === playback) this.currentPlayback = null;
+    if (this.practiceView?.clip?.id === playback.recordingId) this.practiceView.playback(null);
+    this._syncReviewAudio();
     this._updateVoiceRecBtn();
   }
 
   // Speak a short summary of the practice results via the browser's built-in TTS.
   // Returns false (and does nothing) when speechSynthesis isn't available.
   speakPhraseSummary(text) {
-    if (!('speechSynthesis' in window)) return false;
+    const voice = localFeedbackVoice(window.speechSynthesis);
+    if (!voice || !window.SpeechSynthesisUtterance || this.isRecording || this.review?.active || !text) return false;
     this.stopPlayback(); // mutual exclusion with recorded-clip playback (also cancels prior speech)
     const utter = new SpeechSynthesisUtterance(text);
-    utter.onend = () => { this.currentSpeech = null; this._updatePracticeSpeakBtn(); };
-    utter.onerror = () => { this.currentSpeech = null; this._updatePracticeSpeakBtn(); };
+    utter.voice = voice;
+    utter.lang = voice.lang;
+    utter.onend = utter.onerror = () => {
+      if (this.currentSpeech !== utter) return;
+      this.currentSpeech = null;
+      this._syncReviewAudio();
+      this.practiceView?.updateSpeech();
+    };
     this.currentSpeech = utter;
-    window.speechSynthesis.speak(utter);
-    this._updatePracticeSpeakBtn();
+    this._syncReviewAudio();
+    try { window.speechSynthesis.speak(utter); }
+    catch { utter.onerror(); return false; }
+    this.practiceView?.updateSpeech();
     return true;
   }
 
   stopSpeech() {
     if (this.currentSpeech) {
-      window.speechSynthesis.cancel();
       this.currentSpeech = null;
-      this._updatePracticeSpeakBtn();
-    }
-  }
-
-  // Keep the "Hear feedback" button label in sync with in-flight speech.
-  _updatePracticeSpeakBtn() {
-    const btn = document.getElementById('practiceSpeakBtn');
-    if (!btn) return;
-    btn.textContent = this.currentSpeech ? '⏹ Stop speaking' : '🔊 Hear feedback';
-  }
-
-  updateRecItemState(index, isPlaying) {
-    const btn = document.getElementById(`rec-play-${index}`);
-    if (btn) {
-      btn.textContent = isPlaying ? '⏸' : '▶';
-      btn.classList.toggle('playing', isPlaying);
+      window.speechSynthesis.cancel();
+      this._syncReviewAudio();
+      this.practiceView?.updateSpeech();
     }
   }
 
   // Keep the always-visible top-bar Record/Play buttons in sync with recording + playback state.
   _updateVoiceRecBtn() {
+    this.clips?.update();
     const legacyRecBtn = document.getElementById('recBtn');
     if (legacyRecBtn) {
       legacyRecBtn.classList.toggle('recording', !!this.isRecording);
@@ -5375,7 +4697,9 @@ export class VoxBallGame {
       recBtn.classList.toggle('recording', !!this.isRecording);
       recBtn.setAttribute('aria-pressed', String(!!this.isRecording));
       const label = recBtn.querySelector('.voice-rec-label');
-      if (label) label.textContent = this.isRecording ? 'Stop' : 'Record';
+      if (label) label.textContent = this.isRecording ? 'Done' : 'Record';
+      recBtn.setAttribute('aria-label', this.isRecording ? 'Done recording' : 'Record your voice');
+      recBtn.title = this.isRecording ? 'Done recording (R)' : 'Record your voice (R)';
     }
     const playBtn = document.getElementById('voicePlayBtn');
     if (playBtn) {
@@ -5387,56 +4711,52 @@ export class VoxBallGame {
       // Keep the practice panel's Record/Done button in sync however recording was toggled.
       if (this.practice?.active) this._renderPractice();
       const plabel = playBtn.querySelector('.voice-play-label');
-      if (plabel) plabel.textContent = playingLast ? ' Stop' : ' Play';
+      if (plabel) plabel.textContent = playingLast ? 'Stop' : 'Play';
+      playBtn.title = playingLast ? 'Stop playback' : 'Play your last clip';
+      playBtn.setAttribute('aria-label', playBtn.title);
     }
   }
 
-  // ============================================
-  // GUIDED PHRASE PRACTICE
-  // Two-stage flow per phrase: 'prompt' (read & record the phrase) → 'results'
-  // (word-by-word + overall breakdown of the take, with Retry / Next). Takes are
-  // saved as labeled clips; finishing opens the Clips drawer so the per-clip
-  // metrics are reviewable side by side.
-  // ============================================
+  // Guided practice owns the prompt only until Done. The result always
+  // comes from the recorded bytes, including when live tracking was quiet.
   startPractice() {
-    this.practice.active = true;
-    this.practice.index = 0;
-    // Resonance tips and scores point one way or the other, so the first time someone opens
-    // Practice they choose the direction, instead of silently getting the default.
-    this.practice.stage = VoxBallGame.hasChosenGoal() ? 'prompt' : 'goal';
-    this.practice.notice = null;
-    this.practice.takeId = null;
+    if (this.isRecording || this._recordingFinalizePromise) {
+      this._notifyRecording('Finish this recording before opening guided practice.', 'info');
+      return;
+    }
+    if (this.analyzer.audioElement) {
+      this._notifyRecording('Start with a microphone to record a guided exercise.', 'info');
+      return;
+    }
+    this.stopPlayback();
+    if (this.metersExpanded) document.getElementById('metersExpandToggle').click();
+    this.practice = {
+      active: true, index: 0, stage: VoxBallGame.hasChosenGoal() ? 'prompt' : 'goal',
+      notice: null, takeId: null, custom: '', saving: false,
+    };
     this._renderPractice();
-    document.getElementById('practicePanel')?.classList.add('show');
-    document.getElementById('practiceBtn')?.setAttribute('aria-expanded', 'true');
   }
 
   async endPractice(openDrawer) {
-    this.practice.active = false;
-    this.practice.index = 0;
-    this.practice.stage = 'prompt';
-    this.practice.notice = null;
-    this.practice.takeId = null;
-    document.getElementById('practicePanel')?.classList.remove('show');
-    document.getElementById('practiceBtn')?.setAttribute('aria-expanded', 'false');
-    this.stopSpeech();
+    Object.assign(this.practice, { active: false, index: 0, stage: 'prompt', notice: null, takeId: null, custom: '' });
+    this.practiceView?.close();
+    this.stopPlayback();
+    this._syncReviewAudio();
     if (this.isRecording && this._recordingAttempt?.phraseDef) await this.stopRecording();
-    if (openDrawer && this.recordings.length > 0) {
-      // Deferred: the click that ends practice is still bubbling, and the global
-      // outside-click handler would immediately close the drawer we just opened.
+    if (openDrawer && this.recordings.length > 0 && this.isRunning) {
+      // Let the last practice click finish before the outside-click
+      // handler sees a newly opened drawer.
       this._pendingTimeouts.push(setTimeout(() => {
-        document.getElementById('recordingsDrawer')?.classList.add('show');
-        document.getElementById('recordingsBtn')?.setAttribute('aria-expanded', 'true');
+        if (this.isRunning && !this.practice.active) document.getElementById('recordingsBtn')?.click();
       }, 0));
     }
   }
 
-  // Which input a room measurement belongs to. A live input that reports no device ID (the
-  // phone mic over WebRTC) cannot show that the microphone changed, so it shares one key for
-  // the page: one room check per page, reused by later sessions, and a skip that sticks.
+  // A new pairing can be a different device, room or processing path.
+  // Anonymous local microphones share one calibration within the page.
   _roomCalibrationKey() {
     const a = this.analyzer;
-    if (a.audioElement || !a.audioCtx) return null;
+    if (a.audioElement || a.isPhoneMic || !a.audioCtx) return null;
     return a.roomCalibrationInputKey() ?? `unidentified-input|${a.audioCtx.sampleRate}`;
   }
 
@@ -5449,294 +4769,76 @@ export class VoxBallGame {
   }
 
   _practiceChooseGoal(goal) {
-    this.goalMode = goal === 'masculinization' ? 'masculinization' : 'feminization';
-    try { safeStorage.setItem('vox:goalMode', this.goalMode); } catch { /* private mode */ }
+    this.goalMode = practiceGoal(goal);
+    safeStorage.setItem('vox:goalMode', this.goalMode);
     const select = document.getElementById('goalModeSelect');
     if (select) select.value = this.goalMode;
-    if (this.practice.stage === 'goal') this.practice.stage = 'prompt';
+    if (this.practice.stage === 'goal') {
+      Object.assign(this.practice, { stage: 'prompt', index: 0, custom: '', notice: null });
+    }
     this._renderPractice();
   }
 
   async _practiceRecordToggle() {
-    if (!this.practice.active || this.practice.stage === 'goal') return;
+    const state = this.practice;
+    if (!state.active || state.stage !== 'prompt' || state.saving) return;
+    let saved = null;
     if (this.isRecording) {
+      state.saving = true;
+      this._renderPractice();
       const rec = await this.stopRecording();
-      if (!this.practice.active) return;
-      if (rec?.phraseAnalysis?.overall && rec.phrase === PRACTICE_PHRASES[this.practice.index].text) {
-        this.practice.stage = 'results';
-        this.practice.notice = null;
-        this.practice.takeId = rec.id;
+      state.saving = false;
+      saved = rec;
+      if (state !== this.practice || !state.active) return rec;
+      if (rec?.phrase === practicePrompt(state).text && this.recordings.includes(rec)) {
+        state.stage = 'results';
+        state.notice = null;
+        state.takeId = rec.id;
       } else {
-        this.practice.notice = !rec ? 'Take could not be saved — try again.'
-          : rec.phrase ? 'No speech detected — try again.' : 'Clip saved. Press Record to start this phrase.';
+        state.notice = !rec ? 'Take could not be saved. Please try again.'
+          : 'Clip saved. Press Record to start this exercise.';
       }
     } else {
-      this.practice.notice = null;
+      state.notice = null;
       this.startRecording();
       this._updateVoiceRecBtn();
     }
     this._renderPractice();
+    return saved;
   }
 
-  // From the results stage: re-record the same phrase.
   _practiceRetry() {
-    if (!this.practice.active) return;
-    this.practice.stage = 'prompt';
-    this.practice.takeId = null;
+    if (!this.practice.active || this.practice.stage !== 'results') return;
+    this.stopPlayback();
+    Object.assign(this.practice, { stage: 'prompt', takeId: null, notice: null });
     this._renderPractice();
   }
 
-  // From the results stage: advance to the next phrase, or finish after the last one.
   async _practiceNext() {
     if (!this.practice.active || this.practice.stage !== 'results') return;
-    if (this.practice.index + 1 >= PRACTICE_PHRASES.length) {
-      await this.endPractice(true); // done — open the drawer to review the takes
+    if (this.practice.custom || this.practice.index + 1 >= PRACTICE_PHRASES.length) {
+      await this.endPractice(true);
       return;
     }
     this.practice.index++;
-    this.practice.stage = 'prompt';
-    this.practice.takeId = null;
-    this._renderPractice();
+    this._practiceRetry();
   }
 
   _practiceSkip() {
-    if (!this.practice.active || this.isRecording || this.practice.stage === 'results') return;
-    this.practice.notice = null;
-    if (this.practice.index + 1 >= PRACTICE_PHRASES.length) {
-      this.endPractice(this.recordings.length > 0);
+    const state = this.practice;
+    if (!state.active || this.isRecording || state.saving || state.stage !== 'prompt') return;
+    state.notice = null;
+    if (state.index + 1 >= PRACTICE_PHRASES.length) {
+      this.endPractice(true);
       return;
     }
-    this.practice.index++;
+    state.index++;
     this._renderPractice();
   }
 
   _renderPractice() {
-    const idx = this.practice.index;
-    const def = PRACTICE_PHRASES[idx];
-    const results = this.practice.stage === 'results';
-    const choosingGoal = this.practice.stage === 'goal';
-    const goalChoice = document.getElementById('practiceGoalChoice');
-    if (goalChoice) goalChoice.hidden = !choosingGoal;
-    // Results stage grows the phone sheet to full height (see .has-results) so
-    // the word-by-word breakdown gets the screen instead of a sliver.
-    const panel = document.getElementById('practicePanel');
-    panel?.classList.toggle('has-results', results);
-    // The panel body scrolls (results can be taller than the screen); a new
-    // phrase or stage should start at the top rather than mid-scroll.
-    const body = document.getElementById('practiceBody');
-    const key = `${idx}:${this.practice.stage}`;
-    if (body && this._practiceViewKey !== key) {
-      this._practiceViewKey = key;
-      body.scrollTop = 0;
-    }
-    const progress = document.getElementById('practiceProgress');
-    if (progress) progress.textContent = choosingGoal ? 'Before you start' : `Phrase ${idx + 1} of ${PRACTICE_PHRASES.length}`;
-    const phrase = document.getElementById('practicePhrase');
-    if (phrase) phrase.textContent = choosingGoal ? 'Which way are you training your voice?' : def.text;
-    const hint = document.getElementById('practiceHint');
-    if (hint) {
-      hint.textContent = choosingGoal
-        ? 'This sets which direction resonance tips and scores point. You can change it anytime in Settings ⚙ → Voice Training Goal.'
-        : results
-        ? 'Word-by-word breakdown of your take.'
-        : this.isRecording
-          ? 'Recording — read the phrase, then press Done.'
-          : (this.practice.notice || practiceTipForGoal(def, this.goalMode) || 'Press Record, read the phrase aloud, then press Done.');
-    }
-    const recBtn = document.getElementById('practiceRecordBtn');
-    if (recBtn) {
-      recBtn.hidden = results || choosingGoal;
-      recBtn.classList.toggle('recording', !!this.isRecording);
-      recBtn.textContent = '';
-      recBtn.append(
-        Object.assign(document.createElement('span'), { className: 'rec-dot' }),
-        document.createTextNode(this.isRecording ? ' Done — see analysis' : ' Record')
-      );
-    }
-    const skipBtn = document.getElementById('practiceSkipBtn');
-    if (skipBtn) {
-      skipBtn.hidden = results || choosingGoal;
-      skipBtn.disabled = !!this.isRecording;
-    }
-    const retryBtn = document.getElementById('practiceRetryBtn');
-    if (retryBtn) retryBtn.hidden = !results;
-    const nextBtn = document.getElementById('practiceNextBtn');
-    if (nextBtn) {
-      nextBtn.hidden = !results;
-      nextBtn.textContent = idx + 1 >= PRACTICE_PHRASES.length ? 'Finish' : 'Next phrase';
-    }
-    const playBtn = document.getElementById('practicePlayBtn');
-    if (playBtn) playBtn.hidden = !results;
-    const speakBtn = document.getElementById('practiceSpeakBtn');
-    if (speakBtn) speakBtn.hidden = !results || !('speechSynthesis' in window);
-    if (!results) this.stopSpeech(); // don't keep talking about a take the user has left
-    const resultsEl = document.getElementById('practiceResults');
-    if (resultsEl) {
-      resultsEl.hidden = !results;
-      // Render after unhiding so the sparkline canvas measures a real width.
-      if (results) this._renderPracticeResults();
-    }
-  }
-
-  // Score → severity tier shared by the results word cards and the Clips drawer chips.
-  static scoreClass(score) {
-    return score >= 75 ? 'good' : score >= 50 ? 'ok' : 'low';
-  }
-
-  // Render the take shown in the results stage (practice.takeId) into
-  // #practiceResults: score + takeaway header, pitch-contour sparkline, word
-  // cards (with coaching scores when available), overall chips, and the
-  // segmentation caveat.
-  _renderPracticeResults() {
-    const box = document.getElementById('practiceResults');
-    const rec = this.recordings.find(clip => clip.id === this.practice.takeId);
-    const analysis = rec?.phraseAnalysis;
-    if (!box || !analysis) return;
-    const scored = rec.phraseScore;
-    box.textContent = '';
-
-    // Coaching header: take score + one-line takeaway.
-    if (scored) {
-      const header = Object.assign(document.createElement('div'), { className: 'practice-score-header' });
-      const scoreBox = Object.assign(document.createElement('div'), { className: 'practice-score-box' });
-      scoreBox.append(
-        Object.assign(document.createElement('span'), {
-          className: `practice-score ${VoxBallGame.scoreClass(scored.score)}`,
-          textContent: String(scored.score),
-        }),
-        Object.assign(document.createElement('span'), { className: 'practice-score-label', textContent: 'take score / 100' })
-      );
-      header.append(
-        scoreBox,
-        Object.assign(document.createElement('span'), { className: 'practice-takeaway', textContent: scored.takeaway })
-      );
-      box.appendChild(header);
-    }
-
-    // Pitch contour sparkline with word-boundary ticks.
-    if (rec.contourSeries && rec.contourSeries.length > 0) {
-      const canvas = Object.assign(document.createElement('canvas'), { className: 'practice-spark' });
-      canvas.setAttribute('role', 'img');
-      canvas.setAttribute('aria-label', 'Pitch contour of your take');
-      box.appendChild(canvas);
-      if (!this._drawPhraseSpark(canvas, rec.contourSeries, analysis.words)) canvas.remove();
-    }
-
-    const wordsRow = Object.assign(document.createElement('div'), { className: 'practice-words' });
-    (analysis.words || []).forEach((w, i) => {
-      const sw = scored?.words?.[i];
-      const tier = sw ? ` ${VoxBallGame.scoreClass(sw.score)}` : '';
-      const card = document.createElement('div');
-      card.className = `word-card${w.metrics ? '' : ' muted'}${w.matched ? '' : ' estimated'}${tier}`;
-      const titleBits = [];
-      if (!w.matched) titleBits.push('Estimated — this word boundary was inferred, not detected');
-      if (sw?.note) titleBits.push(sw.note);
-      if (titleBits.length) card.title = titleBits.join(' · ');
-      card.append(
-        Object.assign(document.createElement('div'), { className: 'word-card-text', textContent: w.word }),
-        Object.assign(document.createElement('div'), { className: 'word-card-metric', textContent: w.metrics ? `~${Math.round(w.metrics.pitchAvgHz)} Hz` : '—' }),
-        Object.assign(document.createElement('div'), { className: 'word-card-metric', textContent: `${w.durSec.toFixed(2)}s` })
-      );
-      if (sw) {
-        card.appendChild(Object.assign(document.createElement('div'), {
-          className: 'word-card-score', textContent: String(sw.score),
-        }));
-      }
-      const track = Object.assign(document.createElement('div'), { className: 'word-loud-bar' });
-      const fill = Object.assign(document.createElement('div'), { className: 'word-loud-fill' });
-      fill.style.width = `${Math.round(clamp01(w.relLoudness / 1.5) * 100)}%`;
-      track.appendChild(fill);
-      card.appendChild(track);
-      wordsRow.appendChild(card);
-    });
-    box.appendChild(wordsRow);
-
-    const overallRow = Object.assign(document.createElement('div'), { className: 'practice-overall' });
-    const chip = (text, extraClass = '', title = '') => Object.assign(
-      document.createElement('span'),
-      { className: `rec-chip${extraClass ? ' ' + extraClass : ''}`, textContent: text, title }
-    );
-    const o = analysis.overall;
-    if (o) {
-      // Spelled out: this is the screen people learn the numbers from.
-      overallRow.append(
-        chip(`avg pitch ${Math.round(o.pitchAvgHz)} Hz`),
-        chip(`pitch ${Math.round(o.pitchMinHz)}–${Math.round(o.pitchMaxHz)} Hz`, '', 'Lowest to highest pitch in the take'),
-        chip(o.resonanceAvg != null ? `resonance ${Math.round(o.resonanceAvg * 100)}%` : 'resonance —', '', 'Average resonance on the dark-to-bright scale'),
-        chip(`prosody ${Math.round(o.prosodyAvg * 100)}%`, '', 'How much your voice moved: pitch variation, stretched vowels, crisp consonants'),
-        chip(`range ${o.pitchRangeSemitones.toFixed(1)} semitones`, '', 'Spread of your pitch (10th to 90th percentile)'),
-        chip(`pace ${o.paceWps.toFixed(1)} words/s`),
-        chip(`pauses ${o.pauseCount} (${o.pauseTotalSec.toFixed(1)}s)`),
-        chip(`ending ${o.contour}`, '', 'Pitch over the last part of the phrase: rising, falling or flat')
-      );
-    } else {
-      overallRow.appendChild(chip('no voice data', 'muted'));
-    }
-    box.appendChild(overallRow);
-
-    const seg = analysis.segmentation;
-    if (seg && seg.status !== 'exact') {
-      const note = Object.assign(document.createElement('div'), { className: 'practice-seg-note' });
-      const chunks = `${seg.runCount} speech chunk${seg.runCount === 1 ? '' : 's'}`;
-      note.textContent = seg.lowConfidence
-        ? `Heard ${chunks} for ${seg.wordCount} words — word boundaries are rough estimates. A quieter room or clearer pauses will sharpen them.`
-        : `Heard ${chunks} for ${seg.wordCount} words — word stats are estimated.`;
-      box.appendChild(note);
-    }
-  }
-
-  // Draw the take's pitch contour (semitone-scaled) with word-boundary ticks.
-  // Returns false when there are too few voiced points to be worth drawing.
-  _drawPhraseSpark(canvas, series, words) {
-    const voiced = series.filter((p) => p.hz != null);
-    if (voiced.length < 4) return false;
-    const dpr = window.devicePixelRatio || 1;
-    const cssW = canvas.clientWidth || canvas.parentElement?.clientWidth || 300;
-    const cssH = 56;
-    canvas.width = Math.round(cssW * dpr);
-    canvas.height = Math.round(cssH * dpr);
-    const ctx = canvas.getContext('2d');
-    ctx.scale(dpr, dpr);
-    ctx.clearRect(0, 0, cssW, cssH);
-
-    const t0 = series[0].t;
-    const t1 = series[series.length - 1].t;
-    const spanT = Math.max(0.001, t1 - t0);
-    // Semitone scaling so equal musical moves get equal height anywhere in the range.
-    const sts = voiced.map((p) => 12 * Math.log2(p.hz / 100));
-    let stLo = Math.min(...sts), stHi = Math.max(...sts);
-    if (stHi - stLo < 2) { const mid = (stLo + stHi) / 2; stLo = mid - 1; stHi = mid + 1; }
-    const pad = 6;
-    const x = (t) => pad + ((t - t0) / spanT) * (cssW - 2 * pad);
-    const y = (hz) => {
-      const st = 12 * Math.log2(hz / 100);
-      return cssH - pad - ((st - stLo) / (stHi - stLo)) * (cssH - 2 * pad);
-    };
-
-    // Word-boundary ticks behind the contour (skip fallback slots with no span).
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
-    ctx.lineWidth = 1;
-    for (const w of words || []) {
-      if (!(w.durSec > 0)) continue;
-      ctx.beginPath();
-      ctx.moveTo(x(w.startSec), 2);
-      ctx.lineTo(x(w.startSec), cssH - 2);
-      ctx.stroke();
-    }
-
-    ctx.strokeStyle = 'rgba(127, 215, 255, 0.95)';
-    ctx.lineWidth = 2;
-    ctx.lineJoin = 'round';
-    ctx.lineCap = 'round';
-    let penDown = false;
-    ctx.beginPath();
-    for (const p of series) {
-      if (p.hz == null) { penDown = false; continue; }
-      if (!penDown) { ctx.moveTo(x(p.t), y(p.hz)); penDown = true; }
-      else ctx.lineTo(x(p.t), y(p.hz));
-    }
-    ctx.stroke();
-    return true;
+    this.practiceView?.render();
+    this._syncReviewAudio();
   }
 
   downloadRecording(index) {
@@ -5775,6 +4877,7 @@ export class VoxBallGame {
   deleteRecording(index) {
     const recording = this.recordings[index];
     if (!recording) return;
+    this.review?.remove(recording.id);
     if (this.currentPlayback && this.currentPlayback.recordingId === recording.id) {
       this.stopPlayback();
     }
@@ -5785,6 +4888,7 @@ export class VoxBallGame {
 
   clearAllRecordings() {
     this.stopPlayback();
+    this.review?.remove();
     this.recordings = [];
     if (this.practice?.takeId) this._practiceRetry();
     this.updateRecordingsUI();
@@ -5810,8 +4914,11 @@ export class VoxBallGame {
       activeObjectUrls: urlState.activeObjectUrls,
       liveStreams: liveTracks > 0 ? 1 : 0,
       liveTracks,
-      liveRecordingNodes: this.analyzer.analyserRec ? 1 : 0,
-      liveAudioElements: this.currentPlayback ? 1 : 0,
+      liveRecordingNodes: this._recordingAttempt?.fileOutput ? 1 : 0,
+      liveAudioElements: Number(!!this.currentPlayback) + Number(!!this.review?.url)
+        + Number(!!this.review?.referencePlayer?.active?.audio),
+      reviewReferenceBytes: (this.review?.retainedAudio?.size || 0)
+        + (this.review?.referencePlayer?.preview?.blob.size || 0),
       recordingTimers: Number(this._recInterval != null) + Number(this._recDurationTimer != null)
         + Number(this._recStopTimer != null) + urlState.objectUrlTimers,
       recordingListeners: this._recordingListenerCount,
@@ -5832,121 +4939,9 @@ export class VoxBallGame {
   }
 
   updateRecordingsUI() {
-    const list = document.getElementById('recordingsList');
-    const empty = document.getElementById('recsEmpty');
-    const badge = document.getElementById('recBadge');
-    const recBtn = document.getElementById('recordingsBtn');
-    const clearAllBtn = document.getElementById('clearAllRecs');
-
-    badge.textContent = this.recordings.length;
-    recBtn.classList.toggle('visible', this.recordings.length > 0);
-    if (clearAllBtn) {
-      clearAllBtn.disabled = this.recordings.length === 0;
-    }
+    this.clips?.render();
     this._updateVoiceRecBtn();
-
-    // Keep the singleton empty-state node attached. Removing it with `textContent = ''`
-    // made the final delete try to append `null` on the next render.
-    list.querySelectorAll('.rec-item').forEach((item) => item.remove());
-    if (this.recordings.length === 0) {
-      empty.style.display = '';
-      return;
-    }
-
-    empty.style.display = 'none';
-    for (let i = this.recordings.length - 1; i >= 0; i--) {
-      const rec = this.recordings[i];
-      const item = document.createElement('div');
-      item.className = 'rec-item';
-
-      const info = Object.assign(document.createElement('div'), { className: 'rec-item-info' });
-      info.append(
-        Object.assign(document.createElement('div'), { className: 'rec-item-name', textContent: rec.label || `Recording ${i + 1}`, title: rec.label || '' }),
-        Object.assign(document.createElement('div'), { className: 'rec-item-meta', textContent: `${rec.timestamp} · ${this.formatDuration(rec.duration)}` })
-      );
-
-      // Per-clip voice review chips (metrics captured live while recording)
-      const metricsRow = Object.assign(document.createElement('div'), { className: 'rec-item-metrics' });
-      const m = rec.metrics;
-      const chip = (text, extraClass = '') => Object.assign(
-        document.createElement('span'),
-        { className: `rec-chip${extraClass ? ' ' + extraClass : ''}`, textContent: text }
-      );
-      if (m) {
-        metricsRow.append(
-          chip(`avg ${Math.round(m.pitchAvgHz)} Hz`),
-          chip(`${Math.round(m.pitchMinHz)}–${Math.round(m.pitchMaxHz)} Hz`),
-          chip(m.resonanceAvg != null ? `res ${Math.round(m.resonanceAvg * 100)}%` : 'res —'),
-          chip(`pros ${Math.round(m.prosodyAvg * 100)}%`)
-        );
-        metricsRow.title = `Voiced ${Math.round(m.voicedRatio * 100)}% of ${this.formatDuration(rec.duration)}`;
-        const prev = this.recordings[i - 1];
-        if (prev && prev.metrics) {
-          const delta = Math.round(m.pitchAvgHz - prev.metrics.pitchAvgHz);
-          metricsRow.appendChild(chip(`Δ ${delta >= 0 ? '+' : '−'}${Math.abs(delta)} Hz vs prev`, 'delta'));
-        }
-      } else {
-        metricsRow.appendChild(chip('no voice data', 'muted'));
-      }
-      // Practice takes carry word-by-word analysis: summarize as a chip + tooltip.
-      const pw = rec.phraseAnalysis?.words;
-      if (pw && pw.length > 0) {
-        const okCount = pw.filter((w) => w.metrics).length;
-        const wordChip = chip(`words ${okCount}/${pw.length}`);
-        wordChip.title = pw.map((w) => `${w.word}: ${w.metrics ? `${Math.round(w.metrics.pitchAvgHz)} Hz` : '—'}`).join('\n');
-        metricsRow.appendChild(wordChip);
-      }
-      info.appendChild(metricsRow);
-
-      // Coached takes also get per-word score chips (tiered like the results cards).
-      if (rec.phraseScore?.words?.length) {
-        const scoreRow = Object.assign(document.createElement('div'), { className: 'rec-item-metrics' });
-        for (const w of rec.phraseScore.words) {
-          scoreRow.appendChild(chip(`${w.word} ${w.score}`, VoxBallGame.scoreClass(w.score)));
-        }
-        scoreRow.title = `Take score ${rec.phraseScore.score}/100 — ${rec.phraseScore.takeaway}`;
-        info.appendChild(scoreRow);
-      }
-
-      const progress = Object.assign(document.createElement('div'), { className: 'rec-progress' });
-      progress.appendChild(Object.assign(document.createElement('div'), { className: 'rec-progress-fill', id: `rec-progress-${i}` }));
-      info.appendChild(progress);
-
-      const actions = Object.assign(document.createElement('div'), { className: 'rec-item-actions' });
-      actions.append(
-        Object.assign(document.createElement('button'), { className: 'rec-btn', id: `rec-play-${i}`, title: 'Play', ariaLabel: 'Play Recording', textContent: '▶' }),
-        Object.assign(document.createElement('button'), { className: 'rec-btn', title: 'Download', ariaLabel: 'Download Recording', textContent: '⬇' }),
-        Object.assign(document.createElement('button'), { className: 'rec-btn delete', title: 'Delete', ariaLabel: 'Delete Recording', textContent: '✕' })
-      );
-
-      // Set data attributes
-      actions.children[0].dataset.action = 'play'; actions.children[0].dataset.index = i;
-      actions.children[1].dataset.action = 'download'; actions.children[1].dataset.index = i;
-      actions.children[2].dataset.action = 'delete'; actions.children[2].dataset.index = i;
-
-      item.append(info, actions);
-      list.appendChild(item);
-    }
-
-    list.onclick = (e) => {
-      const btn = e.target.closest('[data-action]');
-      if (!btn) return;
-      const action = btn.dataset.action;
-      const idx = parseInt(btn.dataset.index, 10);
-      if (action === 'play') {
-        if (this.currentPlayback && this.currentPlayback.recordingId === this.recordings[idx]?.id) {
-          this.stopPlayback();
-        } else {
-          this.playRecording(idx);
-        }
-      } else if (action === 'download') {
-        this.downloadRecording(idx);
-      } else if (action === 'delete') {
-        this.deleteRecording(idx);
-      }
-    };
   }
-
 
   // Wire the Smart Bulb section of the settings panel to the BulbController.
   // All transport/config state lives in the controller (persisted to localStorage);
@@ -6108,27 +5103,14 @@ export class VoxBallGame {
     const helpTabs = Array.from(helpTooltip?.querySelectorAll('.help-tab') || []);
     const helpPanels = Array.from(helpTooltip?.querySelectorAll('.help-panel') || []);
 
-    const teleprompterModeSelect = document.getElementById('teleprompterModeSelect');
-    const voiceProfileSelect = document.getElementById('voiceProfileSelect');
+    this.teleprompter = new Teleprompter();
     const micDeviceSelect = document.getElementById('micDeviceSelect');
     const colorModeSelect = document.getElementById('colorModeSelect');
     const goalModeSelect = document.getElementById('goalModeSelect');
-    const genderCueInputs = {
-      modalF0: document.getElementById('genderCueModalF0'),
-      dispersion: document.getElementById('genderCueDispersion'),
-      sibilant: document.getElementById('genderCueSibilant'),
-      cpp: document.getElementById('genderCueCpp'),
-      intonation: document.getElementById('genderCueIntonation'),
-    };
     const echoCancelToggle = document.getElementById('echoCancelToggle');
     const noiseSuppressToggle = document.getElementById('noiseSuppressToggle');
     const autoGainToggle = document.getElementById('autoGainToggle');
     const speechGateToggle = document.getElementById('speechGateToggle');
-    const pitchProfileLearned = document.getElementById('pitchProfileLearned');
-    const tiltProfileLearned = document.getElementById('tiltProfileLearned');
-    const resonanceProfileLearned = document.getElementById('resonanceProfileLearned');
-    const frameConfidenceLabel = document.getElementById('frameConfidenceLabel');
-    const motionToggle = document.getElementById('motionToggle');
     const cameraBtn = document.getElementById('cameraBtn');
     const cameraModal = document.getElementById('cameraModal');
     const cameraClose = document.getElementById('cameraClose');
@@ -6136,12 +5118,9 @@ export class VoxBallGame {
     const cameraZoom = document.getElementById('cameraZoom');
     const cameraHeader = document.getElementById('cameraHeader');
 
-    const teleprompterCustomBtn = document.getElementById('teleprompterCustomBtn');
     const recordingsBtn = document.getElementById('recordingsBtn');
     const recordingsDrawer = document.getElementById('recordingsDrawer');
-    const clearAllRecs = document.getElementById('clearAllRecs');
     const perfBtn = document.getElementById('perfBtn');
-    const teleprompterOverlay = document.getElementById('teleprompterOverlay');
     const diagPanel = document.getElementById('diagPanel');
 
     const errorBanner = document.getElementById('errorBanner');
@@ -6210,23 +5189,36 @@ export class VoxBallGame {
     // Recording limit/failure paths route through the shared accessible banner; the
     // lifecycle code owns resources, not a parallel notification element.
     this._showRecordingStatus = showError;
+    this.review = new RecordingReview({
+      urls: this._recordingUrls,
+      clipAudio: id => this.recordings.find(clip => clip.id === id)?.blob,
+      // An imported recording could be from a different speaker.
+      fileSettings: () => ({ span: RESONANCE_POPULATION_SPAN, ceilingHz: LPC_DEFAULT_CEILING_HZ }),
+      canOpen: () => {
+        if (!this.isRecording && !this._recordingFinalizePromise && !this._isStarting
+            && !this.calibrationWizard?.isWizardLoopActive) return true;
+        showError('Finish the recording or microphone check before reviewing audio.', { tone: 'info', autoHideMs: 4500 });
+        return false;
+      },
+      onResult: (id, result) => this.clips?.reviewed(id, result),
+      onActiveChange: active => {
+        if (active) {
+          clearError();
+          this.stopPlayback();
+        }
+        this._syncReviewAudio();
+        this.clips?.update();
+      },
+    });
+    this.clips = new ClipList(this);
+    document.getElementById('practiceReviewBtn').addEventListener('click', () =>
+      this._reviewClip(this.recordings.find(clip => clip.id === this.practice.takeId)));
+    document.getElementById('summaryReviewBtn').addEventListener('click', () =>
+      this._reviewClip(this.recordings.filter(clip => clip.sessionId === this.session.startTimeId).at(-1)));
 
     const updateAdaptiveProfileStatus = () => {
-      if (pitchProfileLearned) {
-        pitchProfileLearned.textContent = this._formatAdaptiveStatus(this.analyzer.pitchProfile,
-          (p) => `${Math.round(p.min)}–${Math.round(p.max)} Hz learned`);
-      }
-      if (tiltProfileLearned) {
-        tiltProfileLearned.textContent = this._formatAdaptiveStatus(this.analyzer.tiltProfile,
-          (t) => `${t.min.toFixed(1)} to ${t.max.toFixed(1)} dB learned`);
-      }
       this._renderResonanceSpanNotice();
-      if (resonanceProfileLearned) {
-        resonanceProfileLearned.textContent = this._resonanceSpanStatus();
-      }
-      if (frameConfidenceLabel) {
-        frameConfidenceLabel.textContent = `${Math.round(this.analyzer.frameConfidence * 100)}%`;
-      }
+      this._paintInputStatus();
     };
 
     const syncMicSettingsUi = () => {
@@ -6238,111 +5230,99 @@ export class VoxBallGame {
       const phoneMicPanel = document.getElementById('phoneMicPanel');
       if (phoneMicPanel) phoneMicPanel.style.display = this.micInputPreferences.deviceId === 'phone-mic' ? '' : 'none';
       if (colorModeSelect) colorModeSelect.value = this.colorMode || 'pitch';
-      if (goalModeSelect) goalModeSelect.value = this.goalMode || 'feminization';
-      for (const [cue, input] of Object.entries(genderCueInputs)) {
-        if (input) input.checked = !!this.genderCues[cue];
-      }
+      if (goalModeSelect) goalModeSelect.value = practiceGoal(this.goalMode);
+      document.getElementById('colorModeChange').hidden = safeStorage.getItem('vox:colorMode') !== 'gender';
     };
 
+    // Browsers can withhold labels and IDs until permission is granted.
+    // A missing enumeration is not proof that a saved device has gone away.
+    let enumeration = 0;
     const populateMicDevices = async () => {
-      if (!micDeviceSelect || !navigator.mediaDevices?.enumerateDevices) return;
-      try {
-        const devices = await navigator.mediaDevices.enumerateDevices();
-        const mics = devices.filter((d) => d.kind === 'audioinput');
-        micDeviceSelect.textContent = '';
-        const defaultOption = document.createElement('option');
-        defaultOption.value = 'default';
-        defaultOption.textContent = 'Microphone: System Default';
-        micDeviceSelect.appendChild(defaultOption);
-        const phoneOption = document.createElement('option');
-        phoneOption.value = 'phone-mic';
-        phoneOption.textContent = 'Phone Microphone (link via browser)';
-        micDeviceSelect.appendChild(phoneOption);
-        mics.forEach((mic, idx) => {
-          const option = document.createElement('option');
-          option.value = mic.deviceId;
-          option.textContent = `Mic: ${mic.label || `Microphone ${idx + 1}`}`;
-          micDeviceSelect.appendChild(option);
-        });
-        const hasStoredDevice = this.micInputPreferences.deviceId === 'default'
-          || this.micInputPreferences.deviceId === 'phone-mic'
-          || mics.some((mic) => mic.deviceId === this.micInputPreferences.deviceId);
-        if (!hasStoredDevice) {
-          this.micInputPreferences.deviceId = 'default';
-          safeStorage.setItem('vox:micDeviceId', 'default');
-        }
-        syncMicSettingsUi();
-      } catch (err) {
-        console.warn('Could not enumerate microphones:', err);
+      const request = ++enumeration;
+      let devices = [];
+      try { devices = await navigator.mediaDevices?.enumerateDevices?.() || []; }
+      catch { /* privacy settings may block device enumeration */ }
+      if (request !== enumeration || !micDeviceSelect) return;
+      const options = new Map([['default', 'System microphone'], ['phone-mic', 'Phone microphone']]);
+      for (const d of devices) {
+        if (d.kind !== 'audioinput' || !d.deviceId || options.has(d.deviceId)) continue;
+        options.set(d.deviceId, d.label || 'Microphone ' + (options.size - 1));
       }
+      const current = this.micInputPreferences.deviceId;
+      if (!options.has(current)) options.set(current, 'Saved microphone · check at start');
+      micDeviceSelect.replaceChildren(...[...options].map(([id, name]) => new Option(name, id)));
+      micDeviceSelect.value = current;
     };
+    navigator.mediaDevices?.addEventListener?.('devicechange', populateMicDevices);
+    this._disposables.push(() => navigator.mediaDevices?.removeEventListener?.('devicechange', populateMicDevices));
 
-    // None of these block the session, so they read as status notes and time
-    // out on their own. The ones carrying a "next action" hang around longer.
-    const showCalibrationOutcome = (calResult) => {
-      if (!calResult) return;
-      // Recalibrate lives in the Settings panel (the gear), not the top bar: say where it is.
-      const RECAL = 'Settings ⚙ → Recalibrate';
-      if (calResult.outcome === 'completed' && this.analyzer?.noiseCalibrationSpeechSuspected) {
-        showError(`⚠ Calibration done, but the room check heard talking. If the ball barely reacts to your voice, run ${RECAL} in a quiet moment.`, { autoHideMs: 10000 });
-      } else if (calResult.outcome === 'completed') {
-        showError(`✅ Calibration complete. You can run it again anytime from ${RECAL}.`, { autoHideMs: 5000, tone: 'info' });
-      } else if (calResult.outcome === 'incomplete') {
-        showError(`⚠ Calibration didn't finish. You can continue, but tracking may be less accurate — run ${RECAL} when your room is quieter.`, { autoHideMs: 9000 });
-      } else if (calResult.outcome === 'cancelled') {
-        showError(`ℹ Calibration cancelled. Run ${RECAL} when you are ready.`, { autoHideMs: 8000, tone: 'info' });
-      } else if (calResult.outcome === 'partial') {
-        showError('ℹ Room calibrated; the voice check didn\'t hear a steady vowel. If the ball doesn\'t react to your voice, check the microphone in Settings ⚙.', { autoHideMs: 9000, tone: 'info' });
-      } else if (calResult.outcome === 'skipped') {
-        showError(`ℹ Calibration skipped. For steadier tracking, run ${RECAL}.`, { autoHideMs: 8000, tone: 'info' });
-      }
+    const showCalibrationOutcome = result => {
+      this.liveGuidance.note(roomCheckMessage(result, this.analyzer));
     };
+    document.getElementById('resumeInput').addEventListener('click', async () => {
+      const ctx = this.analyzer.audioCtx;
+      const resumed = await ensureAudioContextRunning(ctx);
+      if (ctx !== this.analyzer.audioCtx || !this.isRunning) return;
+      if (!resumed.ok) showError('Could not resume the input. End this session and restart when ready.');
+      else document.getElementById('liveStatus').focus({ preventScroll: true });
+    });
 
-
-    // Camera Mirror Logic
+    // A permission prompt can outlive the session that requested the camera.
     let cameraStream = null;
-
+    let cameraRequest = 0;
     const stopCamera = () => {
-      if (cameraStream) {
-        cameraStream.getTracks().forEach(track => track.stop());
-        cameraStream = null;
-      }
-      if (cameraVideo) {
-        cameraVideo.srcObject = null;
-      }
+      ++cameraRequest;
+      cameraStream?.getTracks().forEach(track => track.stop());
+      cameraStream = null;
+      if (cameraVideo) cameraVideo.srcObject = null;
       cameraModal?.classList.remove('show');
       cameraBtn?.setAttribute('aria-expanded', 'false');
       cameraBtn?.classList.remove('active');
-      if (cameraBtn) cameraBtn.setAttribute('aria-expanded', 'false');
-      cameraBtn?.setAttribute('aria-expanded', 'false');
+      if (cameraBtn) cameraBtn.disabled = false;
     };
 
     const toggleCamera = async () => {
-      if (cameraModal?.classList.contains('show')) {
+      if (!this.isRunning || cameraStream) {
         stopCamera();
         return;
       }
-
+      const request = ++cameraRequest;
+      cameraBtn.disabled = true;
       try {
-        cameraStream = await navigator.mediaDevices.getUserMedia({
+        const stream = await navigator.mediaDevices.getUserMedia({
           video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }
         });
-        if (cameraVideo) {
-          cameraVideo.srcObject = cameraStream;
+        if (request !== cameraRequest || !this.isRunning) {
+          stream.getTracks().forEach(track => track.stop());
+          return;
         }
-        cameraModal?.classList.add('show');
-        cameraBtn?.setAttribute('aria-expanded', 'true');
-        cameraBtn?.classList.add('active');
-        if (cameraBtn) cameraBtn.setAttribute('aria-expanded', 'true');
-        cameraBtn?.setAttribute('aria-expanded', 'true');
-      } catch (e) {
-        showError('📷 Camera access denied or not available.');
-        console.error('Camera error:', e);
+        cameraStream = stream;
+        for (const track of stream.getTracks()) {
+          track.addEventListener('ended', () => {
+            if (stream === cameraStream) stopCamera();
+          }, { once: true });
+        }
+        cameraVideo.srcObject = stream;
+        cameraModal.classList.add('show');
+        cameraBtn.setAttribute('aria-expanded', 'true');
+        cameraBtn.classList.add('active');
+      } catch {
+        if (request === cameraRequest) {
+          stopCamera();
+          showError('Camera access is unavailable. Check your browser permissions.');
+        }
+      } finally {
+        if (request === cameraRequest) cameraBtn.disabled = false;
       }
     };
 
     cameraBtn?.addEventListener('click', toggleCamera);
     cameraClose?.addEventListener('click', stopCamera);
+    window.addEventListener('pagehide', stopCamera);
+    this._disposables.push(() => {
+      window.removeEventListener('pagehide', stopCamera);
+      stopCamera();
+    });
 
     // Zoom Logic
     cameraZoom?.addEventListener('input', (e) => {
@@ -6393,23 +5373,45 @@ export class VoxBallGame {
 
     // Audio file upload handling
     const audioUploadInput = document.getElementById('audioUploadInput');
-    document.getElementById('audioUploadBtn')?.addEventListener('click', () => audioUploadInput?.click());
-    let selectedAudioFile = null;
-
-    audioUploadInput?.addEventListener('change', (e) => {
-      if (e.target.files && e.target.files.length > 0) {
-        selectedAudioFile = e.target.files[0];
-
-        // if a game is running, stop it and start again with file
-        if (this.isRunning) {
-          stopGame().then(() => startGame());
-        } else {
-          startGame();
-        }
-      }
+    for (const buttonId of ['audioUploadBtn', 'playFileBtn']) {
+      document.getElementById(buttonId)?.addEventListener('click', () => audioUploadInput?.click());
+    }
+    audioUploadInput?.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file || this._isStarting || this._stopping) return;
+      if (this.isRunning) await stopGame(false);
+      await startGame(file);
     });
 
-    attachScrollCue(document.querySelector('.hud-secondary'));
+    const toolsBtn = document.getElementById('toolsBtn');
+    const sessionTools = document.getElementById('sessionTools');
+    const toggleTools = (open, returnFocus = false) => {
+      sessionTools.hidden = !open;
+      sessionTools.parentElement.classList.toggle('tools-open', open);
+      toolsBtn.setAttribute('aria-expanded', String(open));
+      if (open) sessionTools.scrollTop = 0;
+      if (returnFocus) toolsBtn.focus({ preventScroll: true });
+    };
+    toolsBtn.addEventListener('click', () => toggleTools(sessionTools.hidden));
+    const dismissTools = (event) => {
+      if (!sessionTools.hidden && !sessionTools.contains(event.target) && !toolsBtn.contains(event.target)) {
+        toggleTools(false);
+      }
+    };
+    document.addEventListener('pointerdown', dismissTools);
+    document.addEventListener('focusin', dismissTools);
+    sessionTools.addEventListener('click', (event) => {
+      const action = event.target.closest('button');
+      if (action && action.id !== 'cbToggle') toggleTools(false, true);
+    }, true);
+    sessionTools.addEventListener('change', event => {
+      toggleTools(false, event.target.id !== 'teleprompterModeSelect');
+    });
+    this._disposables.push(() => {
+      document.removeEventListener('pointerdown', dismissTools);
+      document.removeEventListener('focusin', dismissTools);
+    });
 
     // Show/hide HUD secondary controls (hidden on main menu, visible during play)
     const setHudSettingsVisible = (visible) => {
@@ -6424,67 +5426,43 @@ export class VoxBallGame {
       });
     };
 
-    const startPhoneMicSession = (onStatus) => new Promise((resolve, reject) => {
-      function initPeer() {
-        const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
-        const bytes = new Uint8Array(6);
-        crypto.getRandomValues(bytes);
-        const code = Array.from(bytes, (byte) => alphabet[byte % alphabet.length]).join('');
-        const peerId = 'vox-' + code.toLowerCase();
-        let settled = false;
-        let timeoutId;
-        let peer;
-        const fail = (err) => {
-          if (settled) return;
-          settled = true;
-          clearTimeout(timeoutId);
-          try { peer?.destroy(); } catch (_) {}
-          reject(err);
-        };
-        peer = new window.Peer(peerId);
-        timeoutId = setTimeout(() => fail(new Error('Phone mic pairing timed out. Try pressing Start again.')), 120_000);
-        peer.on('open', () => onStatus('waiting', code));
-        peer.on('call', (call) => {
-          if (settled) { call.close?.(); return; }
-          call.answer();
-          call.on('stream', (stream) => {
-            if (!settled) {
-              settled = true;
-              clearTimeout(timeoutId);
-              onStatus('connected', code);
-              resolve({ stream, cleanup: () => peer.destroy() });
-            }
-          });
-          call.on('error', fail);
-        });
-        peer.on('error', fail);
-      }
-      if (window.Peer) {
-        initPeer();
-      } else {
-        const s = document.createElement('script');
-        s.src = 'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';
-        s.integrity = 'sha384-nlUQ8ZqCbvStErob+biJNzSgltf6urV3VGqhfIfzhmg9RXmpeRm76ELw0pYnKlTR';
-        s.crossOrigin = 'anonymous';
-        s.onload = initPeer;
-        s.onerror = () => reject(new Error('Could not load PeerJS. Check your internet connection.'));
-        document.head.appendChild(s);
-      }
-    });
-
+    const pairing = new PhonePairing();
     const cleanupPhoneMic = () => {
       if (this._phoneMicCleanup) {
         try { this._phoneMicCleanup(); } catch (err) { console.warn('Phone mic cleanup failed:', err); }
         this._phoneMicCleanup = null;
       }
-      const phoneMicUrlEl = document.getElementById('phoneMicUrl');
-      const phoneMicCodeEl = document.getElementById('phoneMicCode');
-      const phoneMicStatusEl = document.getElementById('phoneMicStatus');
-      if (phoneMicUrlEl) phoneMicUrlEl.style.display = 'none';
-      if (phoneMicCodeEl) phoneMicCodeEl.style.display = 'none';
-      if (phoneMicStatusEl) phoneMicStatusEl.style.display = 'none';
+      pairing.clear();
     };
 
+    // During setup the analyzer keeps running. The user's practice timer,
+    // the scene, and delayed playback pause until the same input returns.
+    const duringSetup = async run => {
+      if (!this.isRunning) return run();
+      const source = this.analyzer.source;
+      const began = performance.now();
+      const delayed = this.dafEnabled;
+      if (delayed) this.stopDAF();
+      try {
+        return await run();
+      } finally {
+        if (this.isRunning && source === this.analyzer.source) {
+          this.lastTime = performance.now();
+          this.session.startTime += this.lastTime - began;
+          this.analysisClock.reset();
+          this.analyzer._invalidateInput('calibration');
+          this.analyzer.speechGate.reset();
+          this._resDisplayValue = null;
+          this._resPresence = 0;
+          for (const series of Object.values(this._avgBuffers)) series.length = 0;
+          this._avgCache = {};
+          this._avgLastRefresh = -Infinity;
+          this._syncSessionSpan();
+          settingsBtn?.focus({ preventScroll: true });
+          if (delayed && this.dafEnabled) this.startDAF();
+        }
+      }
+    };
     const runRoomCheck = async () => {
       try {
         return await runCalibrationWithTimeout(this.calibrationWizard, this.analyzer, CALIBRATION_HANG_GUARD_MS);
@@ -6494,48 +5472,58 @@ export class VoxBallGame {
       }
     };
 
-    const startGame = async () => {
-      if (this._isStarting) return; // prevent concurrent start/stop race
+    const inputDialog = document.getElementById('inputDialog');
+    const inputStatus = document.getElementById('inputStatus');
+    let opening = null;
+    let away = false;
+    const abortOpening = () => {
+      if (!opening) return;
+      opening.abort();
+      opening = null;
+      this.isRunning = false;
+      cancelAnimationFrame(this._gameFrame);
+      document.getElementById('app').classList.remove('playing');
+      setHudSettingsVisible(false);
+      this._isStarting = false;
+      this.calibrationWizard?.cancel();
+      inputDialog.close();
+      this.analyzer.stop();
+      cleanupPhoneMic();
+      welcomeOverlay.classList.remove('hidden');
+      clearError();
+    };
+    inputDialog.addEventListener('cancel', event => { event.preventDefault(); abortOpening(); });
+    document.getElementById('cancelInput').addEventListener('click', abortOpening);
+
+    const startGame = async (selectedAudioFile = null) => {
+      if (away || opening || this.isRunning || this._stopping || this.review?.active) return;
+      const request = opening = new AbortController();
+      const { signal } = request;
       this._isStarting = true;
+      const phone = !selectedAudioFile && this.micInputPreferences.deviceId === 'phone-mic';
+      inputStatus.textContent = selectedAudioFile ? 'Opening the audio file…' :
+        phone ? 'Connecting to phone audio…' : 'Allow microphone access in your browser to start live practice.';
+      const pending = setTimeout(() => {
+        if (opening === request && !this.calibrationWizard.isWizardLoopActive) inputDialog.showModal();
+      }, 400);
       try {
       // A new session owns a fresh analyzer graph. Finish any prior take and release
       // playback before creating that graph so late callbacks cannot cross sessions.
       if (this.isRecording) await this.stopRecording();
       else if (this._recordingFinalizePromise) await this._recordingFinalizePromise;
+      if (signal.aborted) return;
       this.stopPlayback();
-      this.teleprompterSentenceIndex = 0; // start each session at the first sentence
+      this.teleprompter.reset();
       clearError();
       if (diagPanel) diagPanel.textContent = 'Opening audio input…';
       this._lastCaptureSecond = -1;
-      if (this.idleAnimId) {
-        cancelAnimationFrame(this.idleAnimId);
-        this.idleAnimId = null;
-      }
-
-      // Check if we have an audio file OR microphone
-      if (!selectedAudioFile && (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia)) {
-        const errNode = document.createElement('div');
-        errNode.append(
-          '🎙 Microphone API not available and no audio file selected.',
-          document.createElement('br'),
-          'This requires HTTPS and a modern browser. '
-        );
-        errNode.textContent = '';
-        errNode.appendChild(document.createTextNode('🎙 Microphone API not available and no audio file selected.'));
-        errNode.appendChild(document.createElement('br'));
-        errNode.appendChild(document.createTextNode('This requires HTTPS and a modern browser. '));
-        if (isInIframe) {
-          const link = document.createElement('a');
-          link.href = window.location.href;
-          link.target = '_blank';
-          link.rel = 'noopener noreferrer';
-          link.textContent = 'Try opening in a new tab ↗';
-          errNode.appendChild(link);
-        } else {
-          errNode.appendChild(document.createTextNode('Please use Chrome, Firefox, Safari, or Edge.'));
-        }
-        showError(errNode);
-        this.drawIdleScene();
+      this._lastGuidancePaint = -Infinity;
+      this.liveGuidance = new LiveGuidance();
+      this._lowTrustSecs = 0;
+      this.trustVividness = 1;
+      this._colorMode = null;
+      if (!selectedAudioFile && !phone && !navigator.mediaDevices?.getUserMedia) {
+        showError('Microphone access needs a secure page and a supported browser. You can still review a recording here.');
         return;
       }
 
@@ -6549,63 +5537,57 @@ export class VoxBallGame {
       });
 
       let result;
-      if (!selectedAudioFile && this.micInputPreferences.deviceId === 'phone-mic') {
-        const phoneMicUrlEl = document.getElementById('phoneMicUrl');
-        const phoneMicCodeEl = document.getElementById('phoneMicCode');
-        const phoneMicStatusEl = document.getElementById('phoneMicStatus');
+      if (phone) {
         try {
-          const { stream, cleanup } = await startPhoneMicSession((status, code) => {
-            if (status === 'waiting') {
-              const url = new URL('phone.html', window.location.href);
-              url.searchParams.set('room', code);
-              url.searchParams.set('ec', this.micInputPreferences.echoCancellation ? '1' : '0');
-              url.searchParams.set('ns', this.micInputPreferences.noiseSuppression ? '1' : '0');
-              url.searchParams.set('ag', this.micInputPreferences.autoGainControl ? '1' : '0');
-              if (phoneMicUrlEl) { phoneMicUrlEl.href = url.href; phoneMicUrlEl.textContent = url.href; phoneMicUrlEl.style.display = ''; }
-              if (phoneMicCodeEl) { phoneMicCodeEl.style.display = ''; phoneMicCodeEl.querySelector('strong').textContent = code; }
-              if (phoneMicStatusEl) { phoneMicStatusEl.style.display = ''; phoneMicStatusEl.textContent = 'Waiting for phone to connect...'; }
-              showError(`📱 Open on your phone: ${url.href}`);
-            } else if (status === 'connected') {
-              if (phoneMicStatusEl) phoneMicStatusEl.textContent = '✅ Phone connected!';
-              clearError();
-            }
+          const { stream, cleanup } = await receivePhone({
+            signal,
+            ready: code => pairing.show(code, this.micInputPreferences),
+            lost: () => {
+              if (signal.aborted || this._stopping || away) return;
+              if (opening === request) abortOpening();
+              else if (this.isRunning && this.analyzer.isPhoneMic) void stopGame();
+              else return;
+              showError('Phone mic disconnected. Start again to get a new code.');
+            },
           });
+          if (signal.aborted) {
+            stream.getTracks().forEach(track => track.stop());
+            cleanup();
+            return;
+          }
+          pairing.clear();
+          inputStatus.textContent = 'Phone connected. Opening audio…';
           this._phoneMicCleanup = cleanup;
-          result = await this.analyzer.start(null, { stream, waitForRoomCheck: true });
-          if (!result.ok) { cleanupPhoneMic(); }
+          result = await this.analyzer.start(null, { stream, phoneMic: true, waitForRoomCheck: true });
+          if (signal.aborted) return;
+          if (!result.ok) cleanupPhoneMic();
         } catch (err) {
+          if (signal.aborted) return;
           cleanupPhoneMic();
-          showError('📱 Phone mic failed: ' + (err.message || 'Connection error'));
-          this.drawIdleScene();
+          showError(err.message || 'Phone mic connection failed. Try again.');
           return;
         }
       } else {
         result = await this.analyzer.start(selectedAudioFile, buildInputOptions());
-        // Recover automatically if a previously saved device is no longer available.
-        if (!selectedAudioFile && !result.ok && result.error === 'NotFoundError' && this.micInputPreferences.deviceId !== 'default') {
-          this.micInputPreferences.deviceId = 'default';
-          safeStorage.setItem('vox:micDeviceId', 'default');
-          syncMicSettingsUi();
-          result = await this.analyzer.start(selectedAudioFile, buildInputOptions());
+        if (signal.aborted) return;
+        // Fall back only after a real input error. Preserve the saved choice
+        // for the next session if an external microphone was unplugged.
+        if (!selectedAudioFile && !result.ok && ['NotFoundError', 'OverconstrainedError'].includes(result.error) && this.micInputPreferences.deviceId !== 'default') {
+          result = await this.analyzer.start(null, { ...buildInputOptions(), deviceId: undefined });
+          if (result.ok && !signal.aborted) showError('Saved microphone unavailable. Using the system microphone this session.');
         }
       }
 
-      // Clear the selected file after starting so it doesn't persistently start with the file
-      // if the user later clicks the normal Start button.
-      selectedAudioFile = null;
-      if (audioUploadInput) audioUploadInput.value = "";
-
+      if (signal.aborted) return;
       if (!result.ok) {
+        if (selectedAudioFile) {
+          showError('Could not play this audio file. Try a WAV file or use Review a recording.');
+          return;
+        }
         let msg = '';
         if (result.error === 'NotAllowedError') {
           if (isInIframe) {
             msg = document.createElement('div');
-            msg.append(
-              '🎙 Microphone blocked by browser — this usually happens inside iframes.',
-              document.createElement('br')
-            );
-            msg.append('🎙 Microphone blocked by browser — this usually happens inside iframes.', document.createElement('br'));
-            msg.textContent = '';
             msg.appendChild(document.createTextNode('🎙 Microphone blocked by browser — this usually happens inside iframes.'));
             msg.appendChild(document.createElement('br'));
             const link = document.createElement('a');
@@ -6631,22 +5613,32 @@ export class VoxBallGame {
           msg.textContent = '🎙 Could not access microphone: ' + (result.message || result.error);
         }
         showError(msg);
-        this.drawIdleScene();
         return;
       }
 
       const resumed = await ensureAudioContextRunning(this.analyzer.audioCtx);
+      if (signal.aborted) return;
       if (!resumed.ok) {
         showError('🔊 Audio context could not be resumed automatically. Tap Start again after interacting with the page.');
       }
 
       const activeSource = this.analyzer.source;
       const finishInput = () => {
-        if (this.analyzer.source === activeSource && this.isRunning) void stopGame();
+        if (this.analyzer.source !== activeSource) return;
+        if (this.isRunning) void stopGame();
+        else if (opening === request) abortOpening();
       };
-      if (result.audioElement) result.audioElement.onended = finishInput;
+      if (result.audioElement) {
+        result.audioElement.onended = finishInput;
+        result.audioElement.onerror = () => {
+          if (this.analyzer.source !== activeSource) return;
+          finishInput();
+          showError('Playback was interrupted. Try another file or use Review a recording.');
+        };
+      }
       const audioTracks = this.analyzer.stream?.getAudioTracks?.() || [];
       audioTracks.forEach((track) => {
+        if (phone) return; // receivePhone owns disconnection during setup and practice
         track.onended = () => {
           if (this.analyzer.source !== activeSource) return;
           finishInput();
@@ -6654,8 +5646,11 @@ export class VoxBallGame {
         };
       });
 
-      const activeDiag = await getMicDiagnostics(this.analyzer.audioCtx);
-      if (diagPanel) {
+      const activeDiag = result.audioElement || phone ? null : await getMicDiagnostics(this.analyzer.audioCtx);
+      if (signal.aborted) return;
+      clearTimeout(pending);
+      inputDialog.close();
+      if (diagPanel && activeDiag) {
         diagPanel.textContent = '';
         diagPanel.append(
           'Mic permission: ', Object.assign(document.createElement('b'), { textContent: activeDiag.permission }),
@@ -6666,6 +5661,7 @@ export class VoxBallGame {
       const stats = this.analyzer.captureStats;
       if (diagPanel && stats) {
         if (result.audioElement) diagPanel.textContent = 'Audio file';
+        if (phone) diagPanel.textContent = 'Phone mic · Network audio';
         diagPanel.append(' · ' + (stats.mode === 'sample-clock' ? 'Audio timing' : 'Display timing') + ' · ' + stats.sampleRate + ' Hz');
         if (stats.inputRate && stats.inputRate !== stats.sampleRate) diagPanel.append(' (input ' + stats.inputRate + ' Hz)');
         if (stats.channels) diagPanel.append(' · ' + stats.channels + ' input channel(s)');
@@ -6678,10 +5674,11 @@ export class VoxBallGame {
       const roomKey = this._roomCalibrationKey();
       const restored = roomKey && this._roomCalibration?.key === roomKey &&
         this.analyzer.restoreRoomCalibration(this._roomCalibration.snap);
+      let calResult;
       if (!result.audioElement && !restored && !(roomKey && roomKey === this._skippedRoomKey)) {
-        const calResult = await runRoomCheck();
+        calResult = await runRoomCheck();
+        if (signal.aborted) return;
         this._skippedRoomKey = calResult.reason === 'user-skip' ? roomKey : null;
-        showCalibrationOutcome(calResult);
       }
 
       // If the wizard was skipped/timed out, don't leave the analyzer in the
@@ -6693,14 +5690,12 @@ export class VoxBallGame {
         this.analyzer.finalizeNoiseCalibration();
       }
 
-      if (this.analyzer.roomContaminated) {
-        showError('Noise interrupted the room check. Using a basic noise floor. Recalibrate in a quiet room.');
-      }
+      showCalibrationOutcome(calResult);
       this._voiceMapPoints.length = 0;
       this._voiceMapStats = null;
       this._voiceMapStatsAt = this._voiceMapLastPush = 0;
       this._vowelPlotPoints.length = 0;
-      for (const history of Object.values(this._metricHistory)) history.length = 0;
+      this._metricHistory.length = 0;
       this._resPresence = 0;
       this._resDisplayValue = this._lastBulbResonance = null;
       this.syllableTimes = [];
@@ -6708,19 +5703,9 @@ export class VoxBallGame {
       this.scrollSpeed = 120;
       this.scrollX = 0;
       this.cameraY = 0;
-      this.targetCameraY = 0;
       this.cameraZoom = 1.4;
       this.targetZoom = 1.4;
       this.prosodyScore = 0;
-      this.guidedStartTs = performance.now();
-      this.guidedDismissed = false;
-      this.guidedCloseHitbox = null;
-      this.guidedPitchStable = 0;
-      this.guidedChecklist = {
-        roomReady: !!this.analyzer.noiseSpectralProfile,
-        voiceDetected: false,
-        pitchLocked: false,
-      };
       this.particles = [];
       this.trailPoints = [];
       this.sparkles = [];
@@ -6732,7 +5717,8 @@ export class VoxBallGame {
       this.ball.y = this.getGroundHeight(this.scrollX + this.ball.x) - this.ball.radius;
 
       // Clear vibration alert tripped highlights
-      for (const rule of this.vibration.rules) { rule.tripped = false; }
+      this.vibration.rules.forEach(resetAlert);
+      this.vibration.globalCooldown = 0;
       this.vibration.flashAlpha = 0;
       if (this._renderVibRules) this._renderVibRules();
 
@@ -6744,10 +5730,15 @@ export class VoxBallGame {
       this._avgLastFrameId = -1;
 
       // Initialize session stats
-      this.session.startTime = Date.now();
+      this.session.startTime = performance.now();
+      this.session.startTimeId = (this.session.startTimeId || 0) + 1;
       this.session.duration = 0;
       this.session.pitchSum = 0;
       this.session.pitchCount = 0;
+      this.session.pitches = new PitchDistribution();
+      this.session.spacingSum = this.session.spacingWeight = 0;
+      this.session.fromFile = !!result.audioElement;
+      this.session.spanChanged = false;
       this.session.pitchMin = Infinity;
       this.session.pitchMax = 0;
       this.session.resonanceSum = 0;
@@ -6763,8 +5754,8 @@ export class VoxBallGame {
       this.session.scrollAtStart = this.scrollX;
       // Phase 2 (§5): "Session statistics use speech mode; the ball keeps exercise mode."
       // The v2 aggregators are session-scoped, so a new session starts them over. They carry
-      // ABSOLUTE (§4) and are still not rendered; the summary card shows the plain mean of
-      // CONTROL above, which is the scale the ring showed.
+      // ABSOLUTE (§4). The card uses the confidence-weighted mean of CONTROL and
+      // physical spacing on the current range, matching the live resonance readout.
       this.analyzer.v2Aggregator.reset();
       this.analyzer.f2PositionAggregator.reset();
 
@@ -6783,10 +5774,11 @@ export class VoxBallGame {
       helpTooltip.classList.remove('show');
       vibPanel.classList.remove('show');
       recordingsDrawer.classList.remove('show');
-      startBtn.textContent = '⏹ Stop Ball';
-      startBtn.classList.add('active');
+      document.getElementById('liveStatus').focus({ preventScroll: true });
       recBtn.classList.add('visible');
       this.isRunning = true;
+      this.resize();
+      this._frameCamera(0);
       if (result.audioElement?.ended || audioTracks.some(track => track.readyState === 'ended')) {
         await stopGame();
         return;
@@ -6796,16 +5788,33 @@ export class VoxBallGame {
       this.analyzer.speechGateEnabled = this.speechGateEnabled;
       this.analyzer.speechGate.reset();
       this.wakeLock.request();
-      if (this.dafEnabled) this.startDAF();
       this.lastTime = performance.now();
       this.analysisClock.reset();
       this.loop();
+      } catch (err) {
+        if (!signal.aborted) {
+          console.error('Could not start voice feedback', err);
+          abortOpening();
+          showError('Unable to start audio. Try again or review a recording.');
+        }
       } finally {
-        this._isStarting = false;
+        clearTimeout(pending);
+        if (opening === request) {
+          opening = null;
+          this._isStarting = false;
+          inputDialog.close();
+        }
       }
     };
 
-    const stopGame = async (showSummary = true) => {
+    const finishGame = async (showSummary) => {
+      this.calibrationWizard?.cancel();
+      stopCamera();
+      if (this.metricPopupOpen) this._closeMetricPopup();
+      if (this.metersExpanded) document.getElementById('metersExpandToggle').click();
+      toggleTools(false);
+      this.delayPanel.end();
+      this.review?.close();
       // Clear any pending timeouts from the game session
       for (const id of this._pendingTimeouts) clearTimeout(id);
       this._pendingTimeouts = [];
@@ -6813,10 +5822,10 @@ export class VoxBallGame {
       if (this.isRecording || this._recordingFinalizePromise) await this.stopRecording();
       if (this.practice.active) await this.endPractice(false);
       this.stopPlayback();
-      this.stopDAF();
       document.getElementById('dafPanel')?.classList.remove('show');
       document.getElementById('dafBtn')?.setAttribute('aria-expanded', 'false');
       this.isRunning = false;
+      cancelAnimationFrame(this._gameFrame);
       this.wakeLock.release();
       // Keep this input's room calibration for the next session (stop() resets the analyzer).
       const roomSnap = this.analyzer.exportRoomCalibration();
@@ -6825,15 +5834,14 @@ export class VoxBallGame {
       this.session.roomSpeechSuspected = this.analyzer.noiseCalibrationSpeechSuspected;
       this.analyzer.stop();
       cleanupPhoneMic();
-      startBtn.textContent = '🎙 Start';
-      startBtn.classList.remove('active');
       recBtn.classList.remove('visible');
 
       // Hide session timer
       document.getElementById('sessionTimer').classList.remove('active');
 
       // Clear vibration alert tripped highlights on stop
-      for (const rule of this.vibration.rules) { rule.tripped = false; }
+      this.vibration.rules.forEach(resetAlert);
+      this.vibration.globalCooldown = 0;
       this.vibration.flashAlpha = 0;
       if (this._renderVibRules) this._renderVibRules();
       if (this._gameArea) this._gameArea.classList.remove('vib-shake');
@@ -6850,23 +5858,65 @@ export class VoxBallGame {
       document.getElementById('recordingsDrawer')?.classList.remove('show');
       document.getElementById('recordingsBtn')?.setAttribute('aria-expanded', 'false');
 
-      // Show session summary if session was meaningful (> 3 seconds)
-      if (showSummary && this.session.duration > 3) {
+      document.getElementById('app').classList.remove('playing', 'listening-back');
+      setHudSettingsVisible(false);
+      // Even a short recording should have a direct path to review.
+      const savedTake = this.recordings.some(clip => clip.sessionId === this.session.startTimeId);
+      if (showSummary && (this.session.duration > 3 || savedTake)) {
         this._showSessionSummary();
-        this.drawIdleScene(); // animate behind semi-transparent summary
       } else {
         welcomeOverlay.classList.remove('hidden');
-        document.getElementById('app').classList.remove('playing');
-        setHudSettingsVisible(false);
-        this.drawIdleScene();
+        playBtn.focus({ preventScroll: true });
       }
     };
+
+    const stopGame = (showSummary = true) => {
+      if (this._stopping) return this._stopping;
+      if (!this.isRunning) return Promise.resolve();
+      this._stopping = finishGame(showSummary).finally(() => { this._stopping = null; });
+      return this._stopping;
+    };
+
+    // Navigating away cannot wait for a recorder flush. Shut down the
+    // graph synchronously and discard late events, even in the page cache.
+    const onPageHide = () => {
+      if (this.clips.dialog.open) this.clips.dialog.close();
+      away = true;
+      abortOpening();
+      this.isRunning = false;
+      cancelAnimationFrame(this._gameFrame);
+      this.cancelRecording('pagehide');
+      this.review?.remove();
+      this.stopPlayback();
+      this.stopSpeech();
+      this.delayPanel.end();
+      this.calibrationWizard?.cancel();
+      this.analyzer.stop();
+      cleanupPhoneMic();
+      this.wakeLock.release();
+      this._recordingUrls.releaseAll();
+    };
+    const onPageShow = (event) => {
+      away = false;
+      if (!event.persisted) return;
+      if (isGuestSession) { window.location.reload(); return; }
+      if (this.metricPopupOpen) this._closeMetricPopup();
+      if (this.practice.active) void this.endPractice(false);
+      if (this.metersExpanded) document.getElementById('metersExpandToggle').click();
+      document.getElementById('summaryBackBtn').click();
+    };
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('pageshow', onPageShow);
+    this._disposables.push(() => {
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('pageshow', onPageShow);
+    });
 
     startBtn?.addEventListener('click', () => {
       if (this.isRunning) stopGame(); else startGame();
     });
 
-    playBtn?.addEventListener('click', startGame);
+    playBtn?.addEventListener('click', () => startGame());
 
     perfBtn?.addEventListener('click', () => {
       this.perfMonitor.toggle();
@@ -6893,29 +5943,69 @@ export class VoxBallGame {
       document.getElementById('recordingsBtn')?.setAttribute('aria-expanded', 'false');
       document.getElementById('dafPanel')?.classList.remove('show');
       document.getElementById('dafBtn')?.setAttribute('aria-expanded', 'false');
-      this.drawIdleScene();
+      playBtn.focus({ preventScroll: true });
     });
     document.getElementById('summaryAgainBtn')?.addEventListener('click', () => {
-      document.getElementById('summaryOverlay').classList.remove('show');
+      // A cancelled or denied request should return to a usable menu.
+      document.getElementById('summaryBackBtn').click();
       startGame();
     });
 
     // Keyboard shortcuts
     document.addEventListener('keydown', (e) => {
+      if (e.defaultPrevented || document.querySelector('dialog[open]') || this.review?.active || this.metricPopupOpen || e.altKey || e.ctrlKey || e.metaKey) return;
+      if (e.key === 'Escape' && helpTooltip.classList.contains('show')) {
+        e.preventDefault();
+        closeHelp();
+        return;
+      }
+      if (e.key === 'Escape' && dafPanel.classList.contains('show')) {
+        e.preventDefault();
+        closeDelay();
+        return;
+      }
+      if (e.key === 'Escape' && vibPanel.classList.contains('show')) {
+        e.preventDefault();
+        vibCloseBtn.click();
+        return;
+      }
+      if (e.key === 'Escape' && recordingsDrawer.classList.contains('show')) {
+        e.preventDefault();
+        this.clips.close();
+        return;
+      }
+      if (e.code === 'Escape' && !sessionTools.hidden) {
+        e.preventDefault();
+        toggleTools(false, true);
+        return;
+      }
+      if (e.key === 'Escape' && this.practice.active && !this.dialogManager.active) {
+        e.preventDefault();
+        if (this.practice.stage === 'choose') document.getElementById('practiceChooseBtn').click();
+        else void this.endPractice(false);
+        return;
+      }
       // Don't capture when typing in inputs
       const tag = (e.target.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'select' || tag === 'textarea') return;
+      if (e.code === 'Space' && (tag === 'button' || tag === 'summary' || e.target.isContentEditable)) return;
 
+      if (this.practice.active || this.dialogManager.active) {
+        if (this.practice.active && !this.dialogManager.active && e.code === 'KeyR' && !e.repeat) {
+          e.preventDefault();
+          void this._practiceRecordToggle();
+        }
+        return;
+      }
+      if (e.repeat) return;
       if (e.code === 'Space') {
         e.preventDefault();
-        if (this.isRunning && this.teleprompterMode !== 'off') {
-          this._advanceTeleprompterManual();
+        if (this.isRunning && this.teleprompter.mode !== 'off') {
+          this.teleprompter.advance();
           return;
         }
         if (document.getElementById('summaryOverlay').classList.contains('show')) {
-          // From summary → start again
-          document.getElementById('summaryOverlay').classList.remove('show');
-          startGame();
+          document.getElementById('summaryAgainBtn').click();
         } else {
           startBtn.click();
         }
@@ -6932,11 +6022,6 @@ export class VoxBallGame {
         document.getElementById('voiceRecBtn')?.click();
       }
       if (e.code === 'Escape') {
-        // Close metric popup first if open
-        if (this.metricPopupOpen) {
-          this._closeMetricPopup();
-          return;
-        }
         setSimplePanelVisibility(helpTooltip, helpBtn, false);
         setSimplePanelVisibility(vibPanel, vibBtn, false);
         setSimplePanelVisibility(recordingsDrawer, recordingsBtn, false);
@@ -6944,54 +6029,13 @@ export class VoxBallGame {
         if (settingsPanel?.classList.contains('show')) toggleSettings(false);
         // If summary is showing, go to menu
         if (document.getElementById('summaryOverlay').classList.contains('show')) {
-          document.getElementById('summaryOverlay').classList.remove('show');
-          welcomeOverlay.classList.remove('hidden');
-      document.getElementById('app').classList.remove('playing');
-      setHudSettingsVisible(false);
-          this.drawIdleScene();
+          document.getElementById('summaryBackBtn').click();
         }
       }
     });
 
     // Single-mode (Vox Ball) setup — runs once during init.
     document.querySelectorAll('.ball-only').forEach(el => el.classList.add('show'));
-    if (teleprompterOverlay) teleprompterOverlay.classList.toggle('show', this.teleprompterMode !== 'off');
-    document.querySelector('.hud-title').textContent = 'VOX BALL';
-    this._updateHelpContent();
-    if (this.idleAnimId) { cancelAnimationFrame(this.idleAnimId); this.idleAnimId = null; }
-    if (!this.isRunning) this.drawIdleScene();
-
-    const applyVoiceProfilePreset = (preset) => {
-      this.voiceProfilePreset = preset;
-      const profiles = {
-        auto: { min: 80, max: 380, sustainMul: 1, tiltShift: 0 },
-        deeper: { min: 60, max: 260, sustainMul: 0.95, tiltShift: -2 },
-        lighter: { min: 120, max: 520, sustainMul: 1.05, tiltShift: 2 },
-        expressive: { min: 70, max: 460, sustainMul: 1.15, tiltShift: 0 }
-      };
-      const cfg = profiles[preset] || profiles.auto;
-      this.analyzer.pitchProfile.min = cfg.min;
-      this.analyzer.pitchProfile.max = cfg.max;
-      this.analyzer.pitchProfile.isLearned = false;
-      this.analyzer.pitchProfile.samples = [];
-      this.analyzer.tiltProfile.isLearned = false;
-      this.analyzer.tiltProfile.samples = [];
-      this.analyzer.resonanceProfile.isLearned = false;   // v1's learner: still computed
-      this.analyzer.resonanceProfile.samples = [];
-      this.analyzer.resonanceProfile.voicedTime = 0;
-      // The DISPLAYED metric's span goes with it, and so does the stored profile — a "reset my
-      // voice profile" control that left a calibrated span in localStorage would put the app
-      // back on a span the user believes they cleared.
-      this.analyzer.clearResonanceProfile();
-      try { safeStorage.removeItem(RESONANCE_PROFILE_KEY); } catch { /* storage may be unavailable */ }
-      const baseSustain = this.analyzer.defaultSustainedThreshold || this.analyzer.sustainedThreshold || 0.02;
-      this.analyzer.sustainedThreshold = Math.max(0.01, baseSustain * cfg.sustainMul);
-      this.analyzer.spectralTiltSmoothedDb += cfg.tiltShift;
-    };
-
-    voiceProfileSelect?.addEventListener('change', (e) => {
-      applyVoiceProfilePreset(e.target.value);
-    });
 
     micDeviceSelect?.addEventListener('change', (e) => {
       this.micInputPreferences.deviceId = e.target.value || 'default';
@@ -7001,23 +6045,15 @@ export class VoxBallGame {
     });
 
     colorModeSelect?.addEventListener('change', (e) => {
-      this.colorMode = e.target.value === 'gender' ? 'gender' : 'pitch';
+      this.colorMode = colorMode(e.target.value);
+      document.getElementById('colorModeChange').hidden = true;
       safeStorage.setItem('vox:colorMode', this.colorMode);
-      if (!this.isRunning) this.drawIdleScene();
     });
 
     goalModeSelect?.addEventListener('change', (e) => {
-      this.goalMode = e.target.value === 'masculinization' ? 'masculinization' : 'feminization';
+      this.goalMode = practiceGoal(e.target.value);
       safeStorage.setItem('vox:goalMode', this.goalMode);
     });
-
-    for (const [cue, input] of Object.entries(genderCueInputs)) {
-      input?.addEventListener('change', (e) => {
-        this.genderCues[cue] = !!e.target.checked;
-        safeStorage.setItem(`vox:genderCue:${cue}`, String(this.genderCues[cue]));
-        if (!this.isRunning) this.drawIdleScene();
-      });
-    }
 
     echoCancelToggle?.addEventListener('change', (e) => {
       this.micInputPreferences.echoCancellation = !!e.target.checked;
@@ -7045,45 +6081,10 @@ export class VoxBallGame {
       }
     });
 
-    // Tap-to-advance for the teleprompter (mobile tap + desktop click)
-    if (teleprompterOverlay) {
-      teleprompterOverlay.addEventListener('click', () => {
-        if (this.isRunning && this.teleprompterMode !== 'off') {
-          this._advanceTeleprompterManual();
-        }
-      });
-    }
-
-    teleprompterModeSelect?.addEventListener('change', (e) => {
-      this.teleprompterMode = e.target.value;
-      this.teleprompterIndex = 0;
-      this.teleprompterSentenceIndex = 0;
-      if (teleprompterOverlay) teleprompterOverlay.classList.toggle('show', this.teleprompterMode !== 'off');
-      teleprompterCustomBtn?.classList.toggle('active', this.teleprompterMode === 'custom');
-    });
-
-    teleprompterCustomBtn?.addEventListener('click', () => {
-      const existing = this.teleprompterCustomText || '';
-      const input = window.prompt('Paste or type your teleprompter text:', existing);
-      if (input === null) return;
-      this.teleprompterCustomText = input.trim();
-      if (!this.teleprompterCustomText) {
-        this.teleprompterMode = 'rainbow';
-      } else {
-        this.teleprompterMode = 'custom';
-      }
-      if (teleprompterModeSelect) teleprompterModeSelect.value = this.teleprompterMode;
-      this.teleprompterIndex = 0;
-      this.teleprompterSentenceIndex = 0;
-      if (teleprompterOverlay) teleprompterOverlay.classList.toggle('show', this.teleprompterMode !== 'off');
-      teleprompterCustomBtn.classList.toggle('active', this.teleprompterMode === 'custom');
-    });
-
-    // Resonance method is selectable from two places — the compact meters bar (desktop) and the
-    // expanded metrics panel's Resonance card (reachable on mobile). Route both through one apply
-    // that resets the smoothed formants for a clean comparison and keeps the two <select>s in sync.
-    const resMethodSelectIds = ['resMethodSelect', 'resMethodSelectExpanded'];
-    const applyResonanceMethod = (value) => {
+    // This selector controls the vowel plot. The spacing estimate is independent.
+    document.getElementById('resMethodSelect')?.addEventListener('change', (event) => {
+      const value = event.target.value;
+      this._vowelPlotPoints.length = 0;
       this.analyzer.resonanceMethod = value;
       // Reset smoothed values when switching methods for clean comparison
       this.analyzer.smoothF1 = 500;
@@ -7098,41 +6099,20 @@ export class VoxBallGame {
       this.analyzer.formantSteadiness = 1;
       this.analyzer._prevResF1 = 0;
       this.analyzer._prevResF2 = 0;
-      for (const id of resMethodSelectIds) {
-        const el = document.getElementById(id);
-        if (el && el.value !== value) el.value = value;
-      }
-    };
-    for (const id of resMethodSelectIds) {
-      const el = document.getElementById(id);
-      if (!el) continue;
-      el.addEventListener('change', (e) => applyResonanceMethod(e.target.value));
-      // The expanded selector sits inside a metric card whose click opens the focus popup —
-      // stop the tap on the dropdown from also triggering that.
-      el.addEventListener('click', (e) => e.stopPropagation());
-    }
+    });
 
-    // Readout-display mode selectors (mirror the resonance method selector). These are
-    // display/selection only — they never change analyzer.metrics.* — and force an immediate
-    // cache recompute so the readout updates on the next frame instead of after the throttle.
-    const bindReadoutSelect = (id, apply) => {
-      const el = document.getElementById(id);
-      if (el) el.addEventListener('change', (e) => { apply(e.target.value); this._avgLastRefresh = -Infinity; this._avgLastFrameId = -1; });
-    };
-    bindReadoutSelect('pitchDisplaySelect', (v) => { this.pitchDisplayMode = v; });
-    bindReadoutSelect('weightModeSelect', (v) => { this.weightMode = v; });
-    bindReadoutSelect('attackModeSelect', (v) => { this.attackMode = v; });
-    bindReadoutSelect('avgWindowSelect', (v) => { this._avgWindowSecs = parseFloat(v) || 0; });
+    bindDisplaySettings(this, safeStorage);
 
     // ---- Voice recorder: always-available Record + Play-last controls in the top bar ----
-    // Reuses the analyser-based recorder (startRecording/stopRecording) and the recordings
-    // drawer (Clips) for the full list; the Play button plays back the most recent clip.
+    // Record and Clips use the same take. Play replays the most recent one.
     const voiceRecBtn = document.getElementById('voiceRecBtn');
     if (voiceRecBtn) {
       voiceRecBtn.addEventListener('click', async () => {
+        if (this.practice.active) return this._practiceRecordToggle();
         if (this.isRecording) {
-          await this.stopRecording();   // pushes the clip + calls updateRecordingsUI → syncs buttons
-          this._updateVoiceRecBtn();    // also reset if no clip was saved (silent recording)
+          const clip = await this.stopRecording();
+          if (!clip && this.isRunning) this._notifyRecording('Couldn’t save this take. Try recording a longer phrase.');
+          this._updateVoiceRecBtn();
         } else if (!this.isRunning) {
           showError('🎙 Press Start to begin a session, then Record.');
         } else {
@@ -7142,6 +6122,7 @@ export class VoxBallGame {
       });
     }
     // ---- Guided phrase practice: read short phrases, save labeled takes for review ----
+    this.practiceView = new GuidedPracticeView(this);
     const practiceBtn = document.getElementById('practiceBtn');
     if (practiceBtn) {
       practiceBtn.addEventListener('click', () => {
@@ -7170,15 +6151,6 @@ export class VoxBallGame {
       if (this.currentPlayback && this.currentPlayback.recordingId === this.recordings[idx]?.id) this.stopPlayback();
       else this.playRecording(idx);
     });
-    document.getElementById('practiceSpeakBtn')?.addEventListener('click', () => {
-      if (this.currentSpeech) { this.stopSpeech(); return; }
-      const rec = this.recordings.find(clip => clip.id === this.practice.takeId);
-      if (!rec) return;
-      const phraseDef = PRACTICE_PHRASES[this.practice.index];
-      const text = buildPhraseSpeechSummary({ scored: rec.phraseScore, phraseDef, goalMode: rec.goalMode });
-      this.speakPhraseSummary(text);
-    });
-
     const voicePlayBtn = document.getElementById('voicePlayBtn');
     if (voicePlayBtn) {
       voicePlayBtn.addEventListener('click', () => {
@@ -7192,17 +6164,6 @@ export class VoxBallGame {
       });
     }
 
-    // Colorblind mode toggle
-    const cbBtn = document.getElementById('cbToggle');
-    if (cbBtn) {
-      cbBtn.addEventListener('click', () => {
-        this.colorblindMode = !this.colorblindMode;
-        document.documentElement.classList.toggle('colorblind', this.colorblindMode);
-        cbBtn.classList.toggle('active', this.colorblindMode);
-      });
-    }
-
-
     // ====== EXPANDABLE METRICS PANEL ======
     const metersPanel = document.getElementById('metersPanel');
     const metersExpandToggle = document.getElementById('metersExpandToggle');
@@ -7213,15 +6174,12 @@ export class VoxBallGame {
       metersPanel.classList.toggle('expanded', this.metersExpanded);
       appEl.classList.toggle('meters-open', this.metersExpanded);
       metersExpandToggle.setAttribute('aria-expanded', this.metersExpanded ? 'true' : 'false');
-      metersExpandToggle.setAttribute('aria-label', this.metersExpanded ? 'Collapse metrics' : 'Expand metrics');
-      // Reflow the game canvas after panel height changes so the ball/ground stay in view.
-      requestAnimationFrame(() => this.resize());
-      // Expansion animation shifts layout over ~300ms; run one more resize after it settles.
-      setTimeout(() => this.resize(), 320);
-      // Size canvases after layout settles
-      if (this.metersExpanded) {
-        requestAnimationFrame(() => this._sizeExpandedCanvases());
-      }
+      document.getElementById('meterToggleTitle').textContent = this.metersExpanded ? 'Hide' : 'Charts';
+      if (this.metersExpanded) metersExpanded.scrollTop = 0;
+      requestAnimationFrame(() => {
+        this.resize();
+        if (this.metersExpanded) this._sizeExpandedCanvases();
+      });
     });
 
     // ====== BALL CAMERA ZOOM CONTROLS ======
@@ -7230,15 +6188,16 @@ export class VoxBallGame {
     const ZOOM_STEP = 0.15;
     const ZOOM_MIN = 0.55;
     const ZOOM_MAX = 2.2;
-    zoomInBtn?.addEventListener('click', () => {
-      this.userZoomMultiplier = Math.min(ZOOM_MAX, this.userZoomMultiplier + ZOOM_STEP);
-    });
-    zoomOutBtn?.addEventListener('click', () => {
-      this.userZoomMultiplier = Math.max(ZOOM_MIN, this.userZoomMultiplier - ZOOM_STEP);
-    });
+    const adjustZoom = step => {
+      this.userZoomMultiplier = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, this.userZoomMultiplier + step));
+      zoomInBtn.disabled = this.userZoomMultiplier >= ZOOM_MAX;
+      zoomOutBtn.disabled = this.userZoomMultiplier <= ZOOM_MIN;
+    };
+    zoomInBtn.addEventListener('click', () => adjustZoom(ZOOM_STEP));
+    zoomOutBtn.addEventListener('click', () => adjustZoom(-ZOOM_STEP));
 
     // Metric card click → open popup
-    metersExpanded?.querySelectorAll('.metric-card').forEach(card => {
+    metersPanel?.querySelectorAll('button[data-metric]').forEach(card => {
       card.addEventListener('click', () => {
         const metric = card.dataset.metric;
         this._openMetricPopup(metric);
@@ -7253,26 +6212,11 @@ export class VoxBallGame {
       if (e.target === popupBackdrop) this._closeMetricPopup();
     });
     const voiceMapResetBtn = document.getElementById('voiceMapResetBtn');
-    voiceMapResetBtn?.addEventListener('click', () => this._resetVoiceMapForNewSpeaker(voiceMapResetBtn));
+    voiceMapResetBtn?.addEventListener('click', () => this._clearVoiceMap(voiceMapResetBtn));
 
-    const syncMotionToggleLabel = () => {
-      if (!motionToggle) return;
-      const next = this.userMotionPreference === 'auto' ? 'Auto' : this.userMotionPreference === 'low' ? 'Low' : 'Full';
-      motionToggle.textContent = `Motion: ${next}`;
-      motionToggle.classList.toggle('active', this.userMotionPreference === 'low');
-    };
-    syncMotionToggleLabel();
     syncMicSettingsUi();
     updateAdaptiveProfileStatus();
     populateMicDevices();
-    motionToggle?.addEventListener('click', () => {
-      const order = ['auto', 'low', 'full'];
-      const idx = order.indexOf(this.userMotionPreference);
-      this.userMotionPreference = order[(idx + 1) % order.length];
-      safeStorage.setItem('vox:motionPreference', this.userMotionPreference);
-      this._applyMotionPreferences();
-      syncMotionToggleLabel();
-    });
 
     // ---- Smart Bulb UI ----
     this._setupBulbUI();
@@ -7282,9 +6226,6 @@ export class VoxBallGame {
     // ---- Vibration alert UI ----
     const vibBtn = document.getElementById('vibToggle');
     const vibPanel = document.getElementById('vibPanel');
-    const vibMaster = document.getElementById('vibMasterToggle');
-    const vibRulesList = document.getElementById('vibRulesList');
-    const vibAddBtn = document.getElementById('vibAddRule');
     const vibCloseBtn = document.getElementById('vibCloseBtn');
     const gameArea = document.querySelector('.game-area');
     const dafBtn = document.getElementById('dafBtn');
@@ -7294,7 +6235,6 @@ export class VoxBallGame {
     const settingsBtn = document.getElementById('settingsBtn');
     const settingsPanel = document.getElementById('settingsPanel');
     const modalBackdrop = document.getElementById('modalBackdrop');
-    const closeSettingsBtn = document.getElementById('closeSettingsBtn');
     const settingsCloseTopBtn = document.getElementById('settingsCloseTopBtn');
     const calibrationReadiness = document.getElementById('calibrationReadiness');
     const guidedResonanceBtn = document.getElementById('guidedResonanceBtn');
@@ -7304,66 +6244,38 @@ export class VoxBallGame {
       button?.setAttribute('aria-expanded', visible ? 'true' : 'false');
     };
 
+    const calibrationIssue = () => {
+      if (!this.analyzer.isActive || !this.isRunning) return 'Start a session first so calibration can hear your voice.';
+      if (this.analyzer.audioElement) return 'File playback uses the default range. Start live practice to calibrate your microphone.';
+      if (this.isRecording || this._recordingFinalizePromise) return 'Finish recording before calibration.';
+      if (this.analyzer.feedbackPaused) return 'Stop playback before calibration.';
+      if (this.analyzer.audioCtx?.state !== 'running') return 'Resume audio before calibration.';
+      return '';
+    };
     const updateCalibrationReadiness = () => {
-      const ready = this.analyzer.isActive;
+      const issue = calibrationIssue();
       if (calibrationReadiness) {
-        calibrationReadiness.textContent = ready
-          ? 'Microphone active — calibration is ready.'
-          : 'Start a session first so calibration can hear your voice.';
-        calibrationReadiness.classList.toggle('ready', ready);
+        calibrationReadiness.textContent = issue || 'Microphone active. Calibration is ready.';
+        calibrationReadiness.classList.toggle('ready', !issue);
       }
       if (recalibrateBtn) {
-        // The visible text is the accessible name (a different aria-label failed WCAG 2.5.3).
-        recalibrateBtn.textContent = ready ? 'Recalibrate microphone' : 'Start session to recalibrate';
+        recalibrateBtn.textContent = 'Check room sound';
         recalibrateBtn.removeAttribute('aria-label');
       }
       if (guidedResonanceBtn) {
-        guidedResonanceBtn.textContent = ready
-          ? '🎚 Guided resonance setup'
-          : '🎚 Start session to calibrate resonance';
+        guidedResonanceBtn.textContent = 'Guided resonance setup';
         guidedResonanceBtn.removeAttribute('aria-label');
       }
-    };
-
-    // On phones, turn the long settings list into accessible collapsible sections.
-    const mobileSettingsQuery = window.matchMedia('(max-width: 600px)');
-    const settingsSections = Array.from(settingsPanel?.querySelectorAll('.settings-group') || []).map((group, index) => {
-      const label = group.querySelector(':scope > .settings-label');
-      if (!label) return null;
-      const toggle = document.createElement('button');
-      toggle.type = 'button';
-      toggle.className = 'settings-section-toggle';
-      toggle.textContent = label.textContent.trim();
-      const content = document.createElement('div');
-      content.className = 'settings-section-content';
-      content.id = `settingsSection${index + 1}`;
-      toggle.setAttribute('aria-controls', content.id);
-      while (group.firstChild) content.appendChild(group.firstChild);
-      group.append(toggle, content);
-      const startsOpen = toggle.textContent === 'Calibration';
-      toggle.dataset.mobileExpanded = startsOpen ? 'true' : 'false';
-      toggle.setAttribute('aria-expanded', startsOpen ? 'true' : 'false');
-      toggle.addEventListener('click', () => {
-        const expanded = toggle.getAttribute('aria-expanded') !== 'true';
-        toggle.dataset.mobileExpanded = expanded ? 'true' : 'false';
-        toggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
-        content.hidden = !expanded;
-      });
-      return { toggle, content };
-    }).filter(Boolean);
-
-    const syncSettingsSections = () => {
-      const mobile = mobileSettingsQuery.matches;
-      for (const { toggle, content } of settingsSections) {
-        toggle.hidden = !mobile;
-        const expanded = toggle.dataset.mobileExpanded === 'true';
-        toggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
-        content.hidden = mobile && !expanded;
+      for (const button of [recalibrateBtn, guidedResonanceBtn]) {
+        if (button) {
+          button.setAttribute('aria-describedby', 'calibrationReadiness');
+          button.setAttribute('aria-disabled', String(!!issue));
+        }
       }
     };
-    syncSettingsSections();
-    mobileSettingsQuery.addEventListener('change', syncSettingsSections);
-    this._disposables.push(() => mobileSettingsQuery.removeEventListener('change', syncSettingsSections));
+
+    const settingsView = new SettingsView();
+    this._disposables.push(() => settingsView.dispose());
 
     const toggleSettings = (show) => {
       const isVisible = show !== undefined ? show : !settingsPanel.classList.contains('show');
@@ -7371,13 +6283,9 @@ export class VoxBallGame {
       settingsBtn?.setAttribute('aria-expanded', isVisible ? 'true' : 'false');
       modalBackdrop.classList.toggle('show', isVisible);
 
-      // Force DOM visibility (bypass any CSS specificity issues)
+      settingsPanel.hidden = !isVisible;
       if (isVisible) {
-        settingsPanel.removeAttribute('hidden');
-        settingsPanel.style.display = 'flex';
-        settingsPanel.style.opacity = '1';
-        settingsPanel.style.pointerEvents = 'auto';
-        settingsPanel.scrollTop = 0;
+        settingsView.open(safeStorage, isGuestSession);
         syncMicSettingsUi();
         updateAdaptiveProfileStatus();
         updateCalibrationReadiness();
@@ -7393,10 +6301,6 @@ export class VoxBallGame {
         });
       } else {
         this.dialogManager.deactivate(settingsPanel);
-        settingsPanel.style.display = 'none';
-        settingsPanel.style.opacity = '0';
-        settingsPanel.style.pointerEvents = 'none';
-        settingsPanel.setAttribute('hidden', '');
       }
     };
 
@@ -7405,48 +6309,30 @@ export class VoxBallGame {
       toggleSettings();
     });
 
-    closeSettingsBtn?.addEventListener('click', () => toggleSettings(false));
     settingsCloseTopBtn?.addEventListener('click', () => {
       toggleSettings(false);
       settingsBtn?.focus({ preventScroll: true });
     });
     modalBackdrop?.addEventListener('click', () => toggleSettings(false));
 
-    const settingsDataStatus = document.getElementById('settingsDataStatus');
-    const setSettingsDataStatus = (message) => {
-      if (settingsDataStatus) settingsDataStatus.textContent = message;
-    };
-    document.getElementById('exportSettingsBtn')?.addEventListener('click', () => {
-      const bundle = exportPortableSettings(safeStorage);
-      const blobUrl = URL.createObjectURL(new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' }));
-      const link = Object.assign(document.createElement('a'), {
-        href: blobUrl,
-        download: `prosodyball-settings-${new Date().toISOString().slice(0, 10)}.json`,
-      });
-      link.click();
-      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 0);
-      setSettingsDataStatus(`Exported ${Object.keys(bundle.settings).length} portable preferences.`);
-    });
-    const importSettingsInput = document.getElementById('importSettingsInput');
-    document.getElementById('importSettingsBtn')?.addEventListener('click', () => importSettingsInput?.click());
-    importSettingsInput?.addEventListener('change', async () => {
-      try {
-        const file = importSettingsInput.files?.[0];
-        if (!file) return;
-        const imported = importPortableSettings(safeStorage, JSON.parse(await file.text()));
-        setSettingsDataStatus(`Imported ${imported} preferences. Reloading…`);
-        window.setTimeout(() => window.location.reload(), 500);
-      } catch (error) {
-        setSettingsDataStatus(error.message || 'Could not import this settings file.');
-      } finally {
-        importSettingsInput.value = '';
+    bindSettingsTransfer(this, safeStorage);
+    const clearRange = document.getElementById('clearRangeBtn');
+    clearRange.addEventListener('click', () => {
+      const feedback = document.getElementById('clearRangeStatus');
+      if (this.isRecording || this._recordingFinalizePromise) {
+        feedback.textContent = 'Finish recording before removing a calibration.';
+        return;
       }
-    });
-    document.getElementById('resetSettingsBtn')?.addEventListener('click', () => {
-      if (!window.confirm('Reset all ProsodyBall preferences and calibrations on this device?')) return;
-      const removed = resetPortableSettings(safeStorage);
-      setSettingsDataStatus(`Reset ${removed} saved values. Reloading…`);
-      window.setTimeout(() => window.location.reload(), 500);
+      if (!window.confirm('Remove your saved resonance calibration? The default range will apply. Resonance limits will pause until you review them.')) return;
+      const removed = safeStorage.removeItem(RESONANCE_PROFILE_KEY);
+      this.analyzer.clearResonanceProfile();
+      this.resonanceProfileStatus = 'absent';
+      this._acknowledgeResonanceSpanNotice();
+      this._suspendResonanceRulesForNewSpan({ spanId: this.analyzer.resonanceSpanId });
+      updateAdaptiveProfileStatus();
+      feedback.textContent = removed ? 'Using the default range.' :
+        'Using the default range for this tab. Browser storage blocked removal of your saved calibration.';
+      guidedResonanceBtn.focus();
     });
 
     // One outside-click path keeps every auxiliary panel and aria state in sync.
@@ -7461,7 +6347,7 @@ export class VoxBallGame {
         [recordingsDrawer, recordingsBtn],
       ];
       for (const [panel, button] of dismissiblePanels) {
-        if (panel && !panel.contains(e.target) && !button?.contains(e.target)) {
+        if (panel && !e.composedPath().includes(panel) && !button?.contains(e.target)) {
           setSimplePanelVisibility(panel, button, false);
         }
       }
@@ -7476,7 +6362,8 @@ export class VoxBallGame {
           vibBtn.setAttribute('aria-expanded', isVisible ? 'true' : 'false');
           if (isVisible) {
             vibPanel.scrollTop = 0;
-            vibPanel.focus({ preventScroll: true });
+            this.targets.update();
+            vibCloseBtn.focus({ preventScroll: true });
           }
         }
         setSimplePanelVisibility(helpTooltip, helpBtn, false);
@@ -7488,7 +6375,7 @@ export class VoxBallGame {
 
     vibCloseBtn?.addEventListener('click', () => {
       setSimplePanelVisibility(vibPanel, vibBtn, false);
-      vibBtn?.focus({ preventScroll: true });
+      toolsBtn.focus({ preventScroll: true });
     });
 
     const persistVibrationPreferences = () => {
@@ -7499,402 +6386,74 @@ export class VoxBallGame {
       }
     };
 
-    if (vibMaster) {
-      vibMaster.addEventListener('change', () => {
-        this.vibration.enabled = vibMaster.checked;
-        if (vibBtn) vibBtn.classList.toggle('active', vibMaster.checked);
-        persistVibrationPreferences();
-      });
-    }
-
-    const vibMetrics = VIBRATION_METRIC_SPECS;
-
-    const getMetricInfo = (val) => vibMetrics.find(m => m.value === val) || vibMetrics[0];
-
-    const renderVibRules = () => {
-      vibRulesList.textContent = '';
-      const hintEl = document.getElementById('vibEmptyHint');
-      if (hintEl) hintEl.style.display = this.vibration.rules.length === 0 ? 'block' : 'none';
-      for (const rule of this.vibration.rules) {
-        const info = getMetricInfo(rule.metric);
-        const el = document.createElement('div');
-        el.className = 'vib-rule' + (rule.tripped ? ' tripped' : '');
-        el.dataset.ruleId = rule.id;
-
-        const frag = document.createDocumentFragment();
-
-        const configDiv = document.createElement('div');
-        configDiv.className = 'vib-rule-config';
-
-        const topDiv1 = document.createElement('div');
-        topDiv1.className = 'vib-rule-top';
-
-        const metricSelect = document.createElement('select');
-        metricSelect.className = 'vib-metric';
-        metricSelect.setAttribute('aria-label', 'Metric');
-        for (const m of vibMetrics) {
-          const opt = document.createElement('option');
-          opt.value = m.value;
-          opt.textContent = m.label;
-          if (m.value === rule.metric) opt.selected = true;
-          metricSelect.append(opt);
-        }
-
-        const dirSelect = document.createElement('select');
-        dirSelect.className = 'vib-dir';
-        dirSelect.setAttribute('aria-label', 'Direction');
-        const optBelow = document.createElement('option');
-        optBelow.value = 'below';
-        optBelow.textContent = 'drops below';
-        if (rule.direction === 'below') optBelow.selected = true;
-        const optAbove = document.createElement('option');
-        optAbove.value = 'above';
-        optAbove.textContent = 'goes above';
-        if (rule.direction === 'above') optAbove.selected = true;
-        dirSelect.append(optBelow, optAbove);
-
-        topDiv1.append(metricSelect, dirSelect);
-
-        const topDiv2 = document.createElement('div');
-        topDiv2.className = 'vib-rule-top';
-
-        const thresholdInput = document.createElement('input');
-        thresholdInput.type = 'number';
-        thresholdInput.className = 'vib-threshold';
-        thresholdInput.value = rule.threshold;
-        thresholdInput.min = info.min;
-        thresholdInput.max = info.max;
-        thresholdInput.step = info.step;
-        thresholdInput.setAttribute('aria-label', 'Threshold');
-
-        const unitSpan = document.createElement('span');
-        unitSpan.className = 'vib-rule-unit';
-        unitSpan.textContent = info.unit;
-
-        const liveValSpan = document.createElement('span');
-        liveValSpan.className = 'vib-live-val';
-        liveValSpan.dataset.ruleId = rule.id;
-        liveValSpan.style.cssText = 'font-size:0.62rem;color:rgba(255,255,255,0.35);margin-left:4px;min-width:32px;text-align:right';
-        liveValSpan.textContent = '—';
-
-        const toggleLabel = document.createElement('label');
-        toggleLabel.className = 'toggle-switch';
-        toggleLabel.style.marginLeft = '4px';
-
-        const toggleInput = document.createElement('input');
-        toggleInput.type = 'checkbox';
-        toggleInput.className = 'vib-rule-toggle';
-        toggleInput.setAttribute('aria-label', 'Enable alert rule');
-        if (rule.enabled) toggleInput.checked = true;
-
-        const toggleSlider = document.createElement('span');
-        toggleSlider.className = 'toggle-slider';
-
-        toggleLabel.append(toggleInput, toggleSlider);
-        topDiv2.append(thresholdInput, unitSpan, liveValSpan, toggleLabel);
-
-        configDiv.append(topDiv1, topDiv2);
-
-        // §3.5's "re-prompted, never silently reinterpreted", made visible. A resonance rule
-        // set against v1 is shown with its threshold intact, marked as not firing, and given
-        // one button. Nothing here rescales the number: the user reads the live value on the
-        // new scale (the readout beside the threshold is already live) and decides.
-        if (rule.suspended === true) {
-          const notice = document.createElement('div');
-          notice.className = 'vib-rule-notice';
-          notice.style.cssText = 'font-size:0.62rem;line-height:1.35;color:#ffb86b;margin-top:4px';
-          notice.textContent = 'Resonance is measured differently now — this alert is paused so it '
-            + 'can\u2019t buzz at the wrong moment. Watch the live number, then keep or change it.';
-          const confirmBtn = document.createElement('button');
-          confirmBtn.type = 'button';
-          confirmBtn.className = 'vib-confirm-btn';
-          confirmBtn.textContent = 'Use this threshold';
-          confirmBtn.style.cssText = 'margin-top:4px;font-size:0.62rem;padding:3px 8px';
-          confirmBtn.addEventListener('click', () => {
-            const confirmed = confirmResonanceRule(rule, { threshold: Number(thresholdInput.value) });
-            Object.assign(rule, confirmed);
-            // The user confirmed this threshold while looking at the CURRENT span, so that is
-            // the span it now belongs to.
-            rule.spanId = this.analyzer.resonanceSpanId;
-            this.resonanceRulesNeedingReprompt =
-              (this.resonanceRulesNeedingReprompt || []).filter((r) => r.id !== rule.id);
-            persistVibrationPreferences();
-            renderVibRules();
-          });
-          configDiv.append(notice, confirmBtn);
-        }
-
-        const delBtn = document.createElement('button');
-        delBtn.className = 'vib-rule-del';
-        delBtn.title = 'Delete rule';
-        delBtn.setAttribute('aria-label', 'Delete rule');
-        delBtn.textContent = '✕';
-
-        frag.append(configDiv, delBtn);
-        el.append(frag);
-
-        // Wire events
-        el.querySelector('.vib-metric').addEventListener('change', (e) => {
-          rule.metric = e.target.value;
-          const newInfo = getMetricInfo(rule.metric);
-          rule.threshold = rule.direction === 'below' ? newInfo.defaultBelow : newInfo.defaultAbove;
-          // The user is choosing this metric and this threshold NOW, looking at the current
-          // scale, so the rule is current and any inherited suspension is spent.
-          stampCurrentMetricVersion(rule, this.analyzer.resonanceSpanId);
-          persistVibrationPreferences();
-          renderVibRules();
-        });
-        el.querySelector('.vib-dir').addEventListener('change', (e) => {
-          rule.direction = e.target.value;
-          persistVibrationPreferences();
-        });
-        el.querySelector('.vib-threshold').addEventListener('input', (e) => {
-          rule.threshold = parseFloat(e.target.value) || 0;
-          persistVibrationPreferences();
-        });
-        el.querySelector('.vib-rule-toggle').addEventListener('change', (e) => {
-          rule.enabled = e.target.checked;
-          persistVibrationPreferences();
-        });
-        el.querySelector('.vib-rule-del').addEventListener('click', () => {
-          this.vibration.rules = this.vibration.rules.filter(r => r.id !== rule.id);
-          persistVibrationPreferences();
-          renderVibRules();
-        });
-
-        vibRulesList.appendChild(el);
-      }
-    };
-
-    vibAddBtn.addEventListener('click', () => {
-      this.vibration.rules.push(stampCurrentMetricVersion({
-        id: this.vibration.nextId++,
-        metric: 'pitch',
-        direction: 'below',
-        threshold: 150,
-        enabled: true,
-        cooldownTimer: 0,
-        tripped: false,
-      }, this.analyzer.resonanceSpanId));
-      persistVibrationPreferences();
-      renderVibRules();
-    });
-
-    // Store render function for external updates
-    this._renderVibRules = renderVibRules;
     this._gameArea = gameArea;
-    this._vibRulesList = vibRulesList;
-    vibMaster.checked = this.vibration.enabled;
-    vibBtn?.classList.toggle('active', this.vibration.enabled);
-    renderVibRules();
+    this.targets = new PracticeTargets(this, persistVibrationPreferences);
+    this._renderVibRules = () => this.targets.render();
+    this._updateVibLiveUI = () => this.targets.update();
 
-    // Lightweight live-value updater (called from game loop, no DOM rebuild)
-    this._updateVibLiveUI = () => {
-      const m = this.analyzer.metrics;
-      const hz = this.analyzer.smoothPitchHz;
-      for (const rule of this.vibration.rules) {
-        // Update live value readout
-        const valEl = vibRulesList.querySelector(`.vib-live-val[data-rule-id="${rule.id}"]`);
-        if (valEl) {
-          let val;
-          switch (rule.metric) {
-            case 'pitch': val = Math.round(hz); break;
-            case 'resonance': val = this.analyzer.resonanceControl != null
-              ? Math.round(this.analyzer.resonanceControl * 100) : null; break;
-            case 'energy': val = Math.round(m.energy * 100); break;
-            case 'bounce': val = Math.round(m.bounce * 100); break;
-            case 'tempo': val = 0; break;
-            case 'vowel': val = Math.round(m.vowel * 100); break;
-            case 'articulation': val = Math.round(m.articulation * 100); break;
-            default: val = 0;
-          }
-          const isActive = m.energy > 0.05 && val != null;
-          valEl.textContent = isActive ? `${val}` : '—';
-          valEl.style.color = rule.tripped
-            ? 'rgba(255,160,60,0.8)'
-            : 'rgba(255,255,255,0.35)';
-        }
-        // Update tripped highlight on row (lightweight class toggle)
-        const rowEl = vibRulesList.querySelector(`[data-rule-id="${rule.id}"]`);
-        if (rowEl && rowEl.classList.contains('vib-rule')) {
-          rowEl.classList.toggle('tripped', rule.tripped);
-        }
-      }
+    this.delayPanel = new DelayPanel(this, safeStorage);
+    const closeDelay = () => {
+      setSimplePanelVisibility(dafPanel, dafBtn, false);
+      this.delayPanel.close();
+      toolsBtn.focus({ preventScroll: true });
     };
-
-    document.getElementById('vibTestBtn').addEventListener('click', () => {
-      this._triggerVibration('Test');
-    });
-
-    // Preset configurations
-    const addPresetRules = (rules) => {
-      // Clear existing rules
-      this.vibration.rules = [];
-      for (const r of rules) {
-        this.vibration.rules.push(stampCurrentMetricVersion({
-          id: this.vibration.nextId++,
-          metric: r.metric,
-          direction: r.direction,
-          threshold: r.threshold,
-          enabled: true,
-          cooldownTimer: 0,
-          tripped: false,
-        }, this.analyzer.resonanceSpanId));
-      }
-      // Enable master toggle
-      this.vibration.enabled = true;
-      vibMaster.checked = true;
-      vibBtn.classList.add('active');
-      persistVibrationPreferences();
-      renderVibRules();
-    };
-
-    document.getElementById('vibPresetFem').addEventListener('click', () => {
-      addPresetRules([
-        { metric: 'pitch', direction: 'below', threshold: 155 },
-        { metric: 'pitch', direction: 'above', threshold: 280 },
-        { metric: 'resonance', direction: 'below', threshold: 40 },
-      ]);
-    });
-
-    // ── DAF (Delayed Auditory Feedback) panel handlers ──
-    dafBtn?.addEventListener('click', (e) => {
+    document.getElementById('dafCloseBtn').addEventListener('click', closeDelay);
+    dafBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      const isVisible = dafPanel.classList.toggle('show');
-      dafBtn.setAttribute('aria-expanded', isVisible ? 'true' : 'false');
-      if (isVisible) {
-        document.getElementById('dafEnableToggle').checked = this.dafEnabled;
-        document.getElementById('dafDelaySlider').value = this.dafDelayMs;
-        document.getElementById('dafDelayLabel').textContent = `${this.dafDelayMs}ms`;
-        document.getElementById('dafBassFilterToggle').checked = this.dafBassFilter;
-        setSimplePanelVisibility(vibPanel, vibBtn, false);
-        setSimplePanelVisibility(helpTooltip, helpBtn, false);
-        setSimplePanelVisibility(recordingsDrawer, recordingsBtn, false);
-        if (settingsPanel?.classList.contains('show')) toggleSettings(false);
-        this._startDafLatencyWatch();
-        this._refreshDafOutputs();
-      } else {
-        this._stopDafLatencyWatch();
-      }
-    });
-
-    document.getElementById('dafOutputSelect')?.addEventListener('change', async (e) => {
-      this.dafOutputDeviceId = e.target.value || '';
-      safeStorage.setItem('vox:daf:outputDeviceId', this.dafOutputDeviceId);
-      const hint = document.getElementById('dafOutputHint');
-      const ok = await this.daf.setOutputDevice(this.dafOutputDeviceId);
-      if (hint && !ok) {
-        hint.textContent = 'Could not switch to that output. It may have disconnected.';
-      } else if (hint && ok) {
-        hint.textContent = 'Output switched. Press Test sound to check it.';
-      }
-    });
-
-    document.getElementById('dafTestToneBtn')?.addEventListener('click', () => {
-      const hint = document.getElementById('dafOutputHint');
-      if (!hint) return;
-      if (!this.isRunning) {
-        hint.textContent = 'Start the ball first — the test tone uses the live DAF output.';
-        return;
-      }
-      if (!this.dafEnabled) {
-        hint.textContent = 'Turn DAF on first — the test tone plays through its output.';
-        return;
-      }
-      if (this.daf.playTestTone()) {
-        hint.textContent = 'Playing a beep through the DAF output. Hear it in your headphones? '
-          + 'Then the output is fine and the problem is the mic. Nothing at all? '
-          + 'The audio is not reaching them — see above.';
-      } else {
-        hint.textContent = 'DAF is not running, so there is no output path to test.';
-      }
-    });
-
-    document.getElementById('dafEnableToggle')?.addEventListener('change', (e) => {
-      this.dafEnabled = e.target.checked;
-      safeStorage.setItem('vox:daf:enabled', String(this.dafEnabled));
-      dafBtn?.classList.toggle('active', this.dafEnabled);
-      if (this.isRunning) {
-        if (this.dafEnabled) this.startDAF();
-        else this.stopDAF();
-      }
-      this._updateDafLatencyReadout();
-    });
-
-    document.getElementById('dafDelaySlider')?.addEventListener('input', (e) => {
-      this.dafDelayMs = parseInt(e.target.value);
-      safeStorage.setItem('vox:daf:delayMs', String(this.dafDelayMs));
-      document.getElementById('dafDelayLabel').textContent = `${this.dafDelayMs}ms`;
-      this.daf.setDelayMs(this.dafDelayMs);
-      this._updateDafLatencyReadout();
-    });
-
-    document.getElementById('dafBassFilterToggle')?.addEventListener('change', (e) => {
-      this.dafBassFilter = e.target.checked;
-      safeStorage.setItem('vox:daf:bassFilter', String(this.dafBassFilter));
-      this.daf.setBassFilter(this.dafBassFilter);
-    });
-
-    if (this.dafEnabled) dafBtn?.classList.add('active');
-    // ── end DAF handlers ──
-
-    document.getElementById('vibPresetMasc').addEventListener('click', () => {
-      addPresetRules([
-        { metric: 'pitch', direction: 'above', threshold: 140 },
-        { metric: 'pitch', direction: 'below', threshold: 80 },
-        { metric: 'resonance', direction: 'above', threshold: 60 },
-      ]);
+      if (dafPanel.classList.contains('show')) return closeDelay();
+      setSimplePanelVisibility(dafPanel, dafBtn, true);
+      setSimplePanelVisibility(vibPanel, vibBtn, false);
+      setSimplePanelVisibility(helpTooltip, helpBtn, false);
+      setSimplePanelVisibility(recordingsDrawer, recordingsBtn, false);
+      if (settingsPanel?.classList.contains('show')) toggleSettings(false);
+      this.delayPanel.open();
     });
 
     recalibrateBtn?.addEventListener('click', async () => {
-      toggleSettings(false);
-      if (!this.analyzer.isActive) {
-        showError('ℹ Start a session first, then open Settings and tap Recalibrate.', { autoHideMs: 6000, tone: 'info' });
+      if (calibrationIssue()) {
+        updateCalibrationReadiness();
+        calibrationReadiness?.scrollIntoView({ block: 'nearest' });
         return;
       }
+      toggleSettings(false);
       // Clear stale calibration data so fresh samples are collected
       const source = this.analyzer.source;
-      const previous = this.analyzer.exportRoomCalibration();
+      const previous = this.analyzer.exportRoomCalibration({ includeFallback: true });
       this.analyzer.waitingForRoomCheck = true;
       this.analyzer.resetCalibration();
-      const calResult = await runRoomCheck();
+      const calResult = await duringSetup(runRoomCheck);
       if (!this.isRunning || this.analyzer.source !== source) return;
-      if (calResult.outcome === 'cancelled' || calResult.reason === 'user-skip') {
-        this.analyzer.restoreRoomCalibration(previous);
+      if (calResult.outcome === 'cancelled' || calResult.outcome === 'incomplete' || calResult.reason === 'user-skip') {
+        // Escape can come after the noise floor was computed, including
+        // during the warning about talking. Discard that attempt first.
+        this.analyzer.resetCalibration();
+        this.analyzer.restoreRoomCalibration(previous, { includeFallback: true });
       }
       if (!this.analyzer.isCalibrated) this.analyzer.finalizeNoiseCalibration();
       if (this.analyzer.noiseSpectralProfile) this._skippedRoomKey = null;
-      this.guidedStartTs = performance.now();
-      this.guidedDismissed = false;
-      this.guidedCloseHitbox = null;
-      this.guidedPitchStable = 0;
-      this.guidedChecklist.roomReady = !!this.analyzer.noiseSpectralProfile;
-      this.guidedChecklist.voiceDetected = false;
-      this.guidedChecklist.pitchLocked = false;
       showCalibrationOutcome(calResult);
-      if (this.analyzer.roomContaminated) {
-        showError('Noise interrupted the room check. Using a basic noise floor. Recalibrate in a quiet room.');
-      }
       updateCalibrationReadiness();
     });
 
     guidedResonanceBtn?.addEventListener('click', async () => {
       // Close the sheet before reporting prerequisites or opening calibration.
       // Otherwise the feedback/overlay is visually hidden behind Settings on phones.
-      toggleSettings(false);
-      if (!this.analyzer.isActive) {
-        showError('ℹ Start a session first, then open Settings and run Guided resonance setup.', { autoHideMs: 6000, tone: 'info' });
+      if (calibrationIssue()) {
+        updateCalibrationReadiness();
+        calibrationReadiness?.scrollIntoView({ block: 'nearest' });
         return;
       }
+      toggleSettings(false);
       // Phase 4's flow: a vowel set (which sizes the ANALYSIS, via calibrateLpcCeiling) then
       // three postures on the standard phrase (which size the DISPLAY, via the personal span).
       // The wizard never touches storage itself — it hands back a versioned profile and this
       // callback writes it, so there is one place that knows the storage key and the schema.
-      const result = await this.calibrationWizard.runVowelSetCalibration(this.analyzer, {
+      const result = await duringSetup(() => this.calibrationWizard.runVowelSetCalibration(this.analyzer, {
         onProfile: (profile) => {
           try {
             safeStorage.setItem(RESONANCE_PROFILE_KEY, serializeResonanceProfile(profile));
-            this.resonanceProfileStatus = 'ok';
+            this.resonanceProfileStatus = safeStorage.isStored(RESONANCE_PROFILE_KEY) ? 'ok' : 'unwritable';
+            document.getElementById('clearRangeStatus').textContent = '';
             // They are on their own range now, so the notice has nothing left to say.
             this.resonanceSpanNotice = null;
             this._acknowledgeResonanceSpanNotice();
@@ -7904,7 +6463,7 @@ export class VoxBallGame {
             this.resonanceProfileStatus = 'unwritable';
           }
         },
-      });
+      }));
       if (result?.outcome === 'completed') {
         updateAdaptiveProfileStatus();
         updateCalibrationReadiness();
@@ -7915,37 +6474,30 @@ export class VoxBallGame {
       }
     });
 
-    this.canvas.addEventListener('click', (e) => {
-      if (!this.isRunning || this.guidedDismissed || !this.guidedCloseHitbox) return;
-      const rect = this.canvas.getBoundingClientRect();
-      const x = e.clientX - rect.left;
-      const y = e.clientY - rect.top;
-      const hit = this.guidedCloseHitbox;
-      if (x >= hit.x && x <= hit.x + hit.w && y >= hit.y && y <= hit.y + hit.h) {
-        this.guidedDismissed = true;
-        this.guidedCloseHitbox = null;
-      }
-    });
-
+    const closeHelp = () => {
+      setSimplePanelVisibility(helpTooltip, helpBtn, false);
+      helpBtn.focus({ preventScroll: true });
+    };
+    document.getElementById('helpCloseBtn').addEventListener('click', closeHelp);
     helpBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      this._updateHelpContent();
-      const isVisible = helpTooltip.classList.toggle('show');
-      helpBtn.setAttribute('aria-expanded', isVisible ? 'true' : 'false');
+      if (helpTooltip.classList.contains('show')) return closeHelp();
+      setSimplePanelVisibility(helpTooltip, helpBtn, true);
       setSimplePanelVisibility(recordingsDrawer, recordingsBtn, false);
       setSimplePanelVisibility(vibPanel, vibBtn, false);
       setSimplePanelVisibility(dafPanel, dafBtn, false);
       if (settingsPanel?.classList.contains('show')) toggleSettings(false);
+      helpTooltip.scrollTop = 0;
+      document.getElementById('helpCloseBtn').focus({ preventScroll: true });
     });
-
-    helpTabs.forEach((tab) => {
-      tab.addEventListener('click', () => {
-        const selected = tab.dataset.tab;
-        helpTabs.forEach((btn) => btn.classList.toggle('active', btn === tab));
-        helpPanels.forEach((panel) => {
-          panel.classList.toggle('active', panel.dataset.panel === selected);
-        });
-      });
+    helpTabs.forEach(tab => tab.addEventListener('click', () => {
+      helpTabs.forEach(btn => btn.setAttribute('aria-pressed', String(btn === tab)));
+      helpPanels.forEach(panel => { panel.hidden = panel.dataset.panel !== tab.dataset.tab; });
+      helpTooltip.scrollTop = 0;
+    }));
+    document.getElementById('showRainbow').addEventListener('click', () => {
+      closeHelp();
+      this.teleprompter.setMode('rainbow', true);
     });
 
     // Recording controls
@@ -7971,7 +6523,7 @@ export class VoxBallGame {
         }
       } catch (_) { /* non-blocking */ }
       try {
-        if (navigator.permissions?.query) {
+        if (!this.analyzer.isPhoneMic && !this.analyzer.audioElement && navigator.permissions?.query) {
           const mic = await navigator.permissions.query({ name: 'microphone' });
           if (mic.state === 'denied') {
             showError('🎙 Microphone permission changed to denied. Re-enable browser mic permission, then press Start.');
@@ -7984,51 +6536,18 @@ export class VoxBallGame {
 
     recordingsBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      const isVisible = recordingsDrawer.classList.toggle('show');
-      recordingsBtn.setAttribute('aria-expanded', isVisible ? 'true' : 'false');
+      if (recordingsDrawer.classList.contains('show')) {
+        this.clips.close();
+        return;
+      }
+      toggleTools(false);
       setSimplePanelVisibility(helpTooltip, helpBtn, false);
       setSimplePanelVisibility(vibPanel, vibBtn, false);
       setSimplePanelVisibility(dafPanel, dafBtn, false);
       if (settingsPanel?.classList.contains('show')) toggleSettings(false);
+      this.clips.open();
     });
 
-    clearAllRecs.addEventListener('click', () => {
-      if (this.recordings.length === 0) return;
-      if (window.confirm('Are you sure you want to delete all recordings? This cannot be undone.')) {
-        this.clearAllRecordings();
-      }
-    });
-
-
-  }
-
-  // FIX: Idle scene animation behind the overlay
-  drawIdleScene() {
-    // Cancel any existing idle loop first so repeated calls (e.g. toggling color
-    // mode while idle) don't stack independent rAF loops.
-    if (this.idleAnimId) { cancelAnimationFrame(this.idleAnimId); this.idleAnimId = null; }
-    const idleScroll = { x: this.scrollX || 0 };
-    let idleTime = 0;
-    const animate = () => {
-      if (this.isRunning) return;
-      idleTime += 0.016;
-      idleScroll.x += 0.5;
-      this.scrollX = idleScroll.x;
-      this.ball.x = this.width * 0.45;
-      const ground = this.getGroundHeight(this.scrollX + this.ball.x);
-      this.ball.y = ground - this.ball.radius;
-      this.ball.rotation += 0.01;
-      this.ballHue = 275;
-      this.ballSat = 70;
-      this.ballLit = 55;
-      this.cameraY = 0;
-      this.targetCameraY = 0;
-      this.cameraZoom = 1.4;
-      this.targetZoom = 1.4;
-      this.drawSceneInternal(0);
-      this.idleAnimId = requestAnimationFrame(animate);
-    };
-    animate();
   }
 
   // A recalibration moves the span, and every `resonanceControl` threshold is a position inside
@@ -8041,6 +6560,8 @@ export class VoxBallGame {
   _suspendResonanceRulesForNewSpan(profile) {
     const newSpanId = profile && profile.spanId;
     if (!newSpanId) return;
+    if (this.isRunning) this._syncSessionSpan();
+    this.targets?.refreshTargets();
     const affected = [];
     for (const rule of this.vibration.rules) {
       if (rule.metric !== 'resonance') continue;
@@ -8062,7 +6583,7 @@ export class VoxBallGame {
   // a resonance value, it only decides how much of the ring is a reading.
   _updateResonanceDisplay(dt) {
     const a = this.analyzer;
-    const present = !!(a && a.resonancePresent && a.resonanceControl != null);
+    const present = measuredResonance(a) != null && !this.calibrationWizard?.isWizardLoopActive;
     const step = Math.max(0, Math.min(0.25, dt));   // a long stall must not jump the ramp
     if (present) {
       this._resDisplayValue = a.resonanceControl;
@@ -8076,19 +6597,42 @@ export class VoxBallGame {
     }
   }
 
-  // Called once per completed analysis window, independently of paint frequency.
-  _accumulateMeasurement(dt) {
-    const a = this.analyzer;
-    if (!this.isRunning || this.calibrationWizard?.isWizardLoopActive || !a.isSpeechFrame) return;
+  _syncSessionSpan() {
     const sess = this.session;
+    const a = this.analyzer;
     if (sess.resonanceSpanId !== a.resonanceSpanId) {
       // Control values on either side of recalibration use different scales.
       sess.resonanceSum = sess.resonanceWeight = sess.resonanceCount = 0;
+      sess.spanChanged = true;
+      sess.spacingSum = sess.spacingWeight = sess.resonanceSuppressedCount = 0;
       sess.resonanceSpanId = a.resonanceSpanId;
       this._avgBuffers.resonance.length = 0;
       this._voiceMapPoints.length = 0;
+      this._voiceMapStats = null;
+      if (this._metricHistory) for (const point of this._metricHistory) point.resonance = null;
       this._avgLastRefresh = -Infinity;
     }
+  }
+
+  // Called once per completed analysis window, independently of paint frequency.
+  _accumulateMeasurement(dt, end) {
+    const a = this.analyzer;
+    if (a.feedbackPaused) return;
+    if (this._avgBuffers && this._readoutEpoch !== a.resonanceEpoch) {
+      this._readoutEpoch = a.resonanceEpoch;
+      this._avgBuffers.resonance.length = 0;
+      this._avgLastRefresh = -Infinity;
+    }
+    if (!this.isRunning || this.calibrationWizard?.isWizardLoopActive) return;
+    // Anchor sample-clock timestamps to the same clock used for drawing.
+    // Multiple callbacks after a short stall keep their relative times.
+    const now = performance.now() / 1000;
+    const lag = a.capture && Number.isFinite(end) ? Math.max(0, a.audioCtx.currentTime - end) : 0;
+    const t = Math.max(this._metricHistory?.at(-1)?.t ?? 0, now - lag);
+    if (this._metricHistory) sampleHistory(this._metricHistory, a, t);
+    if (!a.isSpeechFrame || a.inputClipped) return;
+    const sess = this.session;
+    this._syncSessionSpan();
     const alpha = 1 - Math.pow(1 - 0.12 * a.frameConfidence, dt * 60);
     this.prosodyScore = computeProsodyScore(this.prosodyScore, a.metrics, alpha);
     let resonanceWeight = 0;
@@ -8101,6 +6645,7 @@ export class VoxBallGame {
       sess.prosodySeconds += dt;
       sess.pitchSum += sessHz;
       sess.pitchCount++;
+      (sess.pitches ??= new PitchDistribution()).add(sessHz);
       if (sessHz < sess.pitchMin) sess.pitchMin = sessHz;
       if (sessHz > sess.pitchMax) sess.pitchMax = sessHz;
       // TWO ACCUMULATORS, AND THE SPLIT BETWEEN THEM IS §4 AND §6 PULLING IN DIFFERENT
@@ -8121,13 +6666,17 @@ export class VoxBallGame {
       // Frames with no reading are counted as neither. They are not zeroes.
       const sessControl = this.analyzer.currentResonanceReading(RESONANCE_SCALE_CONTROL);
       const sessAbsolute = this.analyzer.currentResonanceReading(RESONANCE_SCALE_ABSOLUTE);
-      if (a.resonancePresent && sessControl && sessAbsolute) {
+      if (a.resonancePresent && !a.resonanceHeld && sessControl && sessAbsolute) {
         // The window and the session share admission and confidence weighting.
         resonanceWeight = Math.max(1e-6, clamp01(a.resonanceConfidenceV2) *
           (0.4 + 0.6 * clamp01(a.formantScaleFitQuality)));
         sess.resonanceSum += sessControl.value * resonanceWeight;
         sess.resonanceWeight += resonanceWeight;
         sess.resonanceCount++;
+        if (Number.isFinite(a.formantScaleHz) && a.formantScaleHz > 0) {
+          sess.spacingSum = (sess.spacingSum ?? 0) + a.formantScaleHz * resonanceWeight;
+          sess.spacingWeight = (sess.spacingWeight ?? 0) + resonanceWeight;
+        }
         sess.resonanceScale = sessControl.scale;
         sess.resonanceSpanId = sessControl.spanId;
         sess.absoluteSum += sessAbsolute.value;
@@ -8138,7 +6687,7 @@ export class VoxBallGame {
       }
     }
 
-    this._pushAvgSamples(resonanceWeight);
+    this._pushAvgSamples(resonanceWeight, t);
 
     // Sample prosody score every 0.5s for sparkline
     sess.prosodySampleTimer += dt;
@@ -8171,12 +6720,16 @@ export class VoxBallGame {
     const elapsed = (now - this.lastTime) / 1000;
     const dt = Math.min(0.05, elapsed);
     this.lastTime = now;
+    if (this.analyzer.feedbackPaused || this.calibrationWizard?.isWizardLoopActive) {
+      this._gameFrame = requestAnimationFrame(() => this.loop());
+      return;
+    }
 
     this._stepFallbackAnalysis(elapsed);
 
     // The worklet owns capture independently of the visibility of the canvas.
     if (document.hidden) {
-      requestAnimationFrame(() => this.loop());
+      this._gameFrame = requestAnimationFrame(() => this.loop());
       return;
     }
 
@@ -8202,14 +6755,14 @@ export class VoxBallGame {
     const currentWeight = 0.5;
     this.bulbController?.update(this.ballHue, this.ballSat, this.ballLit, currentResonance, dt, currentWeight);
     this.updateMeters();
+    this._updateLiveGuidance(now);
     this._updateExpandedMetrics();
-    this.renderTeleprompter(dt);
-    if (!this.calibrationWizard?.isWizardLoopActive && !this.analyzer.inputClipped) this.checkVibrationAlerts(dt);
+    this.checkVibrationAlerts(dt);
     this.perfMonitor.render(`Particles: ${this.particles.length} · Trail: ${this.trailPoints.length}`);
 
     // ---- Session stats accumulation ----
     const sess = this.session;
-    sess.duration = (Date.now() - sess.startTime) / 1000;
+    sess.duration = Math.max(0, (now - sess.startTime) / 1000);
 
     // Update HUD timer
     const mins = Math.floor(sess.duration / 60);
@@ -8222,123 +6775,6 @@ export class VoxBallGame {
       const stats = this.analyzer.captureStats;
       if (health && stats) health.textContent =
         `Windows measured ${stats.frames} · Dropped ${stats.dropped} · Clipped ${stats.clipped} · Interruptions ${stats.interruptions}`;
-    }
-
-    // Show calibration notice during noise floor measurement
-    if (!this.analyzer.isCalibrated && this.analyzer.isActive) {
-      const ctx = this.ctx;
-      const progress = Math.min(1, this.analyzer.noiseCalibrationTimer / this.analyzer.noiseCalibrationDuration);
-      ctx.save();
-      ctx.fillStyle = 'rgba(10,10,18,0.6)';
-      ctx.fillRect(0, 0, this.width, this.height);
-      ctx.fillStyle = '#e8e6f0';
-      ctx.font = '600 16px "Outfit", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('🎙 Calibrating to room noise...', this.width / 2, this.height / 2 - 12);
-      ctx.font = '400 13px "Outfit", sans-serif';
-      ctx.fillStyle = 'rgba(255,255,255,0.5)';
-      ctx.fillText('Stay quiet for a moment', this.width / 2, this.height / 2 + 14);
-      // Progress bar
-      const barW = 160, barH = 4;
-      const barX = (this.width - barW) / 2;
-      const barY = this.height / 2 + 34;
-      ctx.fillStyle = 'rgba(255,255,255,0.1)';
-      ctx.fillRect(barX, barY, barW, barH);
-      ctx.fillStyle = this.colorblindMode ? '#56B4E9' : '#4d96ff';
-      ctx.fillRect(barX, barY, barW * progress, barH);
-      ctx.restore();
-    }
-
-    // Guided onboarding overlay for first 30 seconds
-    const guidedElapsed = (performance.now() - this.guidedStartTs) / 1000;
-    if (this.isRunning && this.guidedStartTs > 0 && !this.guidedDismissed && guidedElapsed < this.guidedDurationSec) {
-      const hasVoice = this.analyzer.metrics.energy > 0.05 || this.analyzer.currentPitch > 0;
-      this.guidedChecklist.voiceDetected = this.guidedChecklist.voiceDetected || hasVoice;
-      if (this.analyzer.pitchConfidence > 0.65 && this.analyzer.currentPitch > 0) {
-        this.guidedPitchStable += dt;
-      } else {
-        this.guidedPitchStable = Math.max(0, this.guidedPitchStable - dt * 0.5);
-      }
-      if (this.guidedPitchStable > 0.8) this.guidedChecklist.pitchLocked = true;
-      this.guidedChecklist.roomReady = this.analyzer.isCalibrated && !!this.analyzer.noiseSpectralProfile;
-
-      const ctx = this.ctx;
-      const secsLeft = Math.max(0, Math.ceil(this.guidedDurationSec - guidedElapsed));
-      const rows = [
-        ['Room calibrated', 'Room', this.guidedChecklist.roomReady],
-        ['Voice detected', 'Voice', this.guidedChecklist.voiceDetected],
-        ['Pitch lock stable', 'Pitch lock', this.guidedChecklist.pitchLocked],
-      ];
-      const allDone = rows.every((row) => row[2]);
-      // A short canvas (a phone held sideways: ~240 px of game area) gets a one-line strip
-      // at the top instead of the 120 px card, which covered half the view and the ball.
-      const compact = this.height < 320;
-      const x = 16;
-      const y = compact ? 8 : 68;
-      const w = Math.min(compact ? 420 : 360, this.width - 32);
-      const h = compact ? 32 : 120;
-      const left = Math.max(8, Math.min(x, this.width - w - 8));
-      ctx.save();
-      ctx.fillStyle = 'rgba(9, 12, 22, 0.72)';
-      ctx.strokeStyle = 'rgba(255,255,255,0.14)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.roundRect(left, y, w, h, 10);
-      ctx.fill();
-      ctx.stroke();
-
-      const closeSize = 18;
-      const closeX = left + w - closeSize - 8;
-      const closeY = y + (compact ? (h - closeSize) / 2 : 8);
-      // The drawn box stays 18 px; the tap target around it is 34 px (WCAG 2.5.8 asks 24).
-      const pad = 8;
-      this.guidedCloseHitbox = { x: closeX - pad, y: closeY - pad, w: closeSize + pad * 2, h: closeSize + pad * 2 };
-
-      ctx.fillStyle = 'rgba(255,255,255,0.14)';
-      ctx.beginPath();
-      ctx.roundRect(closeX, closeY, closeSize, closeSize, 6);
-      ctx.fill();
-      ctx.fillStyle = 'rgba(255,255,255,0.9)';
-      ctx.font = '600 12px "Outfit", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('✕', closeX + closeSize * 0.5, closeY + 13);
-
-      ctx.textAlign = 'left';
-      if (compact) {
-        ctx.font = '600 12px "Outfit", sans-serif';
-        ctx.fillStyle = '#e8e6f0';
-        const head = `Setup · ${secsLeft}s`;
-        ctx.fillText(head, left + 12, y + 20);
-        let cx = left + 12 + ctx.measureText(head).width + 12;
-        ctx.font = '500 12px "Outfit", sans-serif';
-        if (allDone) {
-          ctx.fillStyle = this.colorblindMode ? '#56B4E9' : '#4d96ff';
-          ctx.fillText('Great! You are fully tracked.', cx, y + 20);
-        } else {
-          for (const [, short, done] of rows) {
-            const label = `${done ? '✅' : '⬜'} ${short}`;
-            ctx.fillStyle = done ? '#6bcb77' : 'rgba(255,255,255,0.55)';
-            ctx.fillText(label, cx, y + 20);
-            cx += ctx.measureText(label).width + 10;
-          }
-        }
-      } else {
-        ctx.fillStyle = '#e8e6f0';
-        ctx.font = '600 14px "Outfit", sans-serif';
-        ctx.fillText(`Quick setup guide · ${secsLeft}s`, left + 12, y + 22);
-        ctx.font = '500 12px "Outfit", sans-serif';
-        rows.forEach(([label, , done], i) => {
-          ctx.fillStyle = done ? '#6bcb77' : 'rgba(255,255,255,0.55)';
-          ctx.fillText(`${done ? '✅' : '⬜'} ${label}`, left + 14, y + 48 + i * 22);
-        });
-        if (allDone) {
-          ctx.fillStyle = this.colorblindMode ? '#56B4E9' : '#4d96ff';
-          ctx.fillText('Great! You are fully tracked.', left + 14, y + 112);
-        }
-      }
-      ctx.restore();
-    } else {
-      this.guidedCloseHitbox = null;
     }
 
     // Vibration alert flash overlay
@@ -8393,26 +6829,29 @@ export class VoxBallGame {
       ctx.restore();
     }
 
-    requestAnimationFrame(() => this.loop());
+    this._gameFrame = requestAnimationFrame(() => this.loop());
   }
 
   update(dt) {
     const m = this.analyzer.metrics;
-    const gravity = 800;
-
-    const ps = this.prosodyScore;
+    const gravity = Math.max(440, 2.7 * this.height);
+    const now = performance.now();
+    const voiced = measuredPitch(this.analyzer, now) != null;
+    const active = voiced || now - this.analyzer.lastVoicedAt < 180;
+    const ps = active ? this.prosodyScore : 0;
 
     // ==========================================================
     // SCROLL SPEED — prosody + rolling syllable frequency drives movement
     // Monotone: sluggish crawl (20 px/s). High rate: >300 px/s.
     // ==========================================================
-    const nowSec = performance.now() / 1000;
+    const nowSec = now / 1000;
     this.syllableTimes = this.syllableTimes || [];
-    const currentImpulse = this.analyzer.syllableImpulse;
-    if (currentImpulse > 0.9 && !this._hadSyllableTrigger) {
+    const currentImpulse = active ? this.analyzer.syllableImpulse : 0;
+    const newSyllable = currentImpulse > 0.5 && !this._hadSyllableTrigger;
+    if (newSyllable) {
       this.syllableTimes.push(nowSec);
       this._hadSyllableTrigger = true;
-    } else if (currentImpulse <= 0.8) {
+    } else if (currentImpulse <= 0.35) {
       this._hadSyllableTrigger = false;
     }
     this.syllableTimes = this.syllableTimes.filter(t => nowSec - t <= 3.0);
@@ -8420,23 +6859,21 @@ export class VoxBallGame {
     const speedFactor = Math.min(1.0, syllableFreq / 3.0);
     this.syllableSpeedFactor = speedFactor;
 
-    this.targetScrollSpeed = 20 + ps * 150 + speedFactor * 250;
-    this.scrollSpeed += (this.targetScrollSpeed - this.scrollSpeed) * 0.06;
-    this.scrollX += this.scrollSpeed * dt;
+    this.targetScrollSpeed = (active ? 45 : 0) + ps * 145 + speedFactor * 180;
+    this.scrollSpeed = approach(this.scrollSpeed, this.targetScrollSpeed, 4, dt);
+    if (!this.lowMotion) this.scrollX += this.scrollSpeed * dt;
 
     this.ball.x = this.width * 0.45;
     const localGround = this.getGroundHeight(this.scrollX + this.ball.x);
 
     // ==========================================================
-    // SYLLABLE BOUNCE — gated by prosody
-    // Monotone syllables = tiny nudge. Prosodic = BIG bounce.
-    // At ps=0.4 → ~120px height. At ps=0.8 → ~400px height.
-    // ==========================================================
-    const sylImpulse = this.analyzer.syllableImpulse;
-    if (sylImpulse > 0.5) {
-      const bouncePower = 120 + ps * 1800;
+    // One impulse per syllable. Scale the ballistic arc to the stage so
+    // landscape phones need less travel than a large desktop canvas.
+    if (!this.lowMotion && newSyllable) {
+      const rise = this.height * (0.08 + 0.61 * ps);
+      const bouncePower = Math.sqrt(2 * gravity * rise);
       if (this.ball.vy > -bouncePower * 0.5) {
-        this.ball.vy = -bouncePower * sylImpulse;
+        this.ball.vy = -bouncePower * currentImpulse;
         this.ball.onGround = false;
         this.ball.squash = 0.7 - ps * 0.15;
         if (ps > 0.15) {
@@ -8461,18 +6898,29 @@ export class VoxBallGame {
     }
 
     // ==========================================================
-    // CONTINUOUS PITCH LIFT — requires real pitch variation
-    // Stronger force so expressive speech sustains altitude
-    // ==========================================================
-    if (m.bounce > 0.2) {
-      this.ball.vy -= m.bounce * ps * 1200 * dt;
+    // Pitch changes can give a held sound a smaller bounce on their own.
+    if (voiced && m.bounce > 0.2 && !this.lowMotion) {
+      if (this.ball.onGround && m.bounce > 0.38) {
+        this.ball.vy = -Math.sqrt(2 * gravity * this.height * 0.17 * m.bounce);
+        this.ball.onGround = false;
+      }
+      this.ball.vy -= m.bounce * ps * 0.58 * gravity * dt;
     }
-
+    if (this.lowMotion) {
+      this.ball.onGround = true;
+      this.ball.y = localGround - this.ball.radius;
+      this.ball.vy = 0;
+      this.ball.squash = 1;
+    }
     if (!this.ball.onGround) {
+      this.ball.y += this.ball.vy * dt + 0.5 * gravity * dt * dt;
       this.ball.vy += gravity * dt;
     }
-
-    this.ball.y += this.ball.vy * dt;
+    // A flurry of syllables must not send the ball out of reach.
+    if (this.ball.y < -this.height * 0.35) {
+      this.ball.y = -this.height * 0.35;
+      this.ball.vy = Math.max(0, this.ball.vy);
+    }
 
     // Ground collision
     const groundContact = localGround - this.ball.radius;
@@ -8499,49 +6947,24 @@ export class VoxBallGame {
       this.ball.onGround = false;
     }
 
-    this.ball.rotation += (this.scrollSpeed / (this.ball.radius * 2)) * dt;
-    this.ball.squash += (1 - this.ball.squash) * 5 * dt;
+    this.ball.squash = approach(this.ball.squash, 1, 7, dt);
 
-    // Camera Y tracking
-    const upperLimit = this.height * 0.3;
-    const ballScreenY = this.ball.y;
-    if (ballScreenY < upperLimit) {
-      this.targetCameraY = ballScreenY - upperLimit;
-    } else {
-      this.targetCameraY = 0;
-    }
-    const camSpeed = this.targetCameraY < this.cameraY ? 0.18 : 0.06;
-    this.cameraY += (this.targetCameraY - this.cameraY) * camSpeed;
-    this.cameraY = Math.min(0, this.cameraY);
-    const ballScreenY2 = this.ball.y - this.cameraY;
-    if (ballScreenY2 < this.ball.radius * 2) {
-      this.cameraY = this.ball.y - this.ball.radius * 2;
-    }
+    const altitude = Math.max(0, localGround - this.ball.radius - this.ball.y);
+    const heightRatio = Math.min(1, altitude / Math.max(1, this.height * 0.5));
+    const vowel = voiced ? m.vowel : 0;
+    const base = this.ball.baseRadius;
+    this.ball.targetRadius = base * (this.lowMotion ? 1 : 0.88 + 0.25 * ps + 0.44 * vowel);
+    this.ball.radius = approach(this.ball.radius, this.ball.targetRadius, 7, dt);
+    this.targetZoom = (this.lowMotion ? 1.45 : 1.42 - heightRatio * 0.2) * this.userZoomMultiplier;
+    this.cameraZoom = approach(this.cameraZoom, this.targetZoom, 6, dt);
+    this._frameCamera(dt);
 
-    // Dynamic zoom — zoom in when grounded, zoom out when high
-    // Also zoom out slightly at high speed for dramatic effect
-    const heightAboveGround = Math.max(0, localGround - this.ball.radius - this.ball.y);
-    const heightRatio = Math.min(1, heightAboveGround / (this.height * 0.5));
-    const scrollSpeedFactor = Math.min(1, this.scrollSpeed / 300);
-    this.targetZoom = (1.48 - heightRatio * 0.3 - scrollSpeedFactor * 0.08) * this.userZoomMultiplier; // 1.48 → 1.10, scaled by manual zoom
-    this.cameraZoom += (this.targetZoom - this.cameraZoom) * 0.04;
-
-    // ==========================================================
-    // BALL SIZE — monotone: small (16). Prosodic: 22-40.
-    // ==========================================================
-    const prosodyRadius = 16 + ps * 10;
-    const vowelBonus = m.vowel * 14;
-    this.ball.targetRadius = prosodyRadius + vowelBonus;
-    this.ball.radius += (this.ball.targetRadius - this.ball.radius) * 0.1;
-
-    // ==========================================================
-    // VOWEL TRAIL — only with real prosody
-    // ==========================================================
-    if (m.vowel > 0.2 && ps > 0.1) {
+    // The vowel trail is independent of the session's prosody score.
+    if (!this.lowMotion && vowel > 0.2) {
       this.trailPoints.push({
         wx: this.ball.x + this.scrollX,
-        sy: this.ball.y + this.ball.radius,
-        size: this.ball.radius * 0.5 * m.vowel * Math.min(1, ps * 3),
+        sy: this.ball.y,
+        size: this.ball.radius * 0.6 * vowel,
         life: 1.0,
         hue: this.ballHue
       });
@@ -8556,7 +6979,7 @@ export class VoxBallGame {
     // ==========================================================
     // SPARKLES — gated by prosody
     // ==========================================================
-    if (m.articulation > 0.3 && ps > 0.1) {
+    if (!this.lowMotion && active && m.articulation > 0.3 && ps > 0.1) {
       const sparkleCount = Math.floor(m.articulation * ps * 6 * this.particleScale);
       for (let i = 0; i < sparkleCount; i++) {
         const angle = Math.random() * Math.PI * 2;
@@ -8584,15 +7007,9 @@ export class VoxBallGame {
     if (this.particles.length > 80) this.particles.splice(0, this.particles.length - 80);
 
     // ==========================================================
-    // BALL COLOR — hue from pitch or perceived gender (see _computeBallHue),
-    // prosody drives saturation and brightness
+    // BALL COLOR — use the same readings as the meter markers.
     // ==========================================================
-    const pitchHue = this._computeBallHue(dt);
-    this.ballHue = pitchHue;
-    this.ballSat = 25 + ps * 75;   // 25% (muted) → 100% (vivid)
-    this.ballLit = this.colorblindMode
-      ? (40 + ps * 30) + (pitchHue < 100 ? 10 : 0) // extra luminance boost at yellow end
-      : 40 + ps * 30;
+    updateBallColor(this, dt, now);
 
     // --- Reliability vividness ---
     // In noise (low SNR trust) desaturate + gently dim the ball, so it visibly reads as
@@ -8612,115 +7029,9 @@ export class VoxBallGame {
     const trust = this.trustVividness;
     this.ballSat *= 0.70 + 0.30 * trust;
     this.ballLit *= 0.70 + 0.30 * trust;
-    this._lowTrustSecs = this.analyzer.metrics.snrTier === 'red'
+    this._lowTrustSecs = active && this.analyzer.metrics.snrTier === 'red'
       ? Math.min(6, this._lowTrustSecs + dt)
       : Math.max(0, this._lowTrustSecs - dt * 2);
-  }
-
-  // ==========================================================
-  // BALL HUE — single source of truth for ball color.
-  //
-  // colorMode 'pitch' (default): hue follows F0
-  //   ≤100 Hz → 210 (deep blue), 145 → 250, 160 → 275 (androgynous center),
-  //   175 → 310, ≥250 → 340 (hot pink)
-  //
-  // colorMode 'gender': hue follows perceived vocal gender (pitch + resonance)
-  //   blue (masculine) → purple ~275 (androgynous/nonbinary) → pink (feminine)
-  //
-  // Each mode has a colorblind sub-ramp (luminance-mapped blue→yellow).
-  // ==========================================================
-  _computeBallHue(dt) {
-    if (this.colorMode === 'gender') {
-      return this._updateGenderHue();
-    }
-    const hz = this.analyzer.smoothPitchHz;
-    let pitchHue;
-    if (this.colorblindMode) {
-      // Colorblind: blue(220)→cyan(190)→yellow(55) — luminance-mapped
-      // Works for protanopia, deuteranopia, tritanopia, and grayscale
-      if (hz <= 100) {
-        pitchHue = 220;
-      } else if (hz <= 160) {
-        pitchHue = 220 - ((hz - 100) / 60) * 30;  // 220 → 190
-      } else if (hz <= 220) {
-        pitchHue = 190 - ((hz - 160) / 60) * 135; // 190 → 55
-      } else {
-        pitchHue = 55;
-      }
-    } else {
-      if (hz <= 100) {
-        pitchHue = 210;
-      } else if (hz <= 145) {
-        pitchHue = 210 + ((hz - 100) / 45) * 40;  // 210 → 250
-      } else if (hz <= 175) {
-        pitchHue = 250 + ((hz - 145) / 30) * 60;  // 250 → 310
-      } else if (hz <= 250) {
-        pitchHue = 310 + ((hz - 175) / 75) * 30;  // 310 → 340
-      } else {
-        pitchHue = 340;
-      }
-    }
-    return pitchHue;
-  }
-
-  // Perceived-gender hue: combine all enabled acoustic cues into a 0..1 score, smooth it,
-  // then map to a hue. Smoothing rate rises with confidence so the hue settles quickly on
-  // confident voiced frames and coasts gently when the signal is weak. Every cue feeds only
-  // this score, so the smart bulb and colorblind ramp inherit it automatically.
-  _updateGenderHue() {
-    const a = this.analyzer;
-    const g = this.genderCues;
-
-    // Build per-cue {value (0..1 femininity), confidence}.
-    // pitchZone: absolute F0 position (110–230 Hz → 0–1) from modal F0 — no longer relative
-    //   to the user's own range, so it carries real gender-perceptual information.
-    // resonance: aVTL-primary score. Not vowel-robust — vowel identity moves it about 3x more
-    //   than speaker sex does (see the resonance-score comment in VoiceAnalyzer.update).
-    // weight: lower = lighter/breathier (more feminine); higher = heavier/pressed (more masculine).
-    // dispersion and cpp are now absorbed into resonance and weight respectively.
-    const cues = {
-      pitchZone: { value: clamp01(a.metrics.pitchZone), confidence: a.modalF0Confidence },
-      // §4: THE PERCEPTION MODEL CONSUMES ABSOLUTE ONLY. This is §2.7's accepted point — a
-      // personally-normalised resonance feeding a gender score means two speakers with
-      // completely different vocal tracts both score 1.0 at their own brightest, which is not a
-      // statement about how either of them sounds. A frame with no reading contributes the cue
-      // at zero confidence rather than a substituted value.
-      resonance: {
-        value: a.resonanceAbsolute != null ? clamp01(a.resonanceAbsolute) : 0,
-        confidence: a.resonanceAbsolute != null ? a.formantConfidence : 0,
-      },
-      weight: { value: 1 - clamp01(a.metrics.weight), confidence: a.spectralTiltConfidence }, // invert: low weight = light/feminine
-      sibilant: { value: computeSibilantFemininity(a.sibilantCentroidHz), confidence: a.sibilantConfidence },
-      intonation: { value: clamp01(a.metrics.bounce), confidence: a.pitchConfidence },
-    };
-
-    const enabledMap = {
-      pitchZone: true,
-      resonance: true,
-      // Weight stays out of the colour. Its tilt and H1-H2 inputs track pitch and vowel more
-      // than phonation: on synthetic /a/ it reads 0.36 -> 0.71 (heavier) as F0 goes 110 -> 340 Hz
-      // with the source unchanged, so raising pitch pushed the ball toward masculine. Open
-      // quotient 0.4 vs 0.8 moves it by 0.12 against a 0.19 spread across pitch and vowel.
-      weight: false,
-      sibilant: g.sibilant,
-      intonation: g.intonation,
-    };
-
-    const gMode = this.goalMode || 'feminization';
-    const gWeights = gMode === 'masculinization' ? MASCULINIZATION_CUE_WEIGHTS : FEMINIZATION_CUE_WEIGHTS;
-    const { score, uncertainty } = computeGenderScoreMulti({
-      cues,
-      weights: gWeights,
-      enabledMap,
-      goalMode: gMode,
-      modalF0Hz: a.modalF0Hz,
-    });
-
-    const conf = clamp01(1 - uncertainty);
-    const lerp = 0.05 + conf * 0.08;
-    this.smoothGenderScore += (score - this.smoothGenderScore) * lerp;
-    this.genderUncertainty = uncertainty;
-    return genderScoreToHue(this.smoothGenderScore, this.colorblindMode);
   }
 
   drawSceneInternal(prosodyGlow) {
@@ -8729,67 +7040,7 @@ export class VoxBallGame {
     const h = this.height;
     if (!w || !h) return;
 
-    // Background — theme-aware
-    const themePresets = {
-      highcontrast: ['#030305', '#080814', '#0c0c1f', '#12122a']
-    };
-    const colors = themePresets[this.themeMode] || themePresets.highcontrast;
-    const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
-    bgGrad.addColorStop(0, colors[0]);
-    bgGrad.addColorStop(0.4, colors[1]);
-    bgGrad.addColorStop(0.7, colors[2]);
-    bgGrad.addColorStop(1, colors[3]);
-    ctx.fillStyle = bgGrad;
-    ctx.fillRect(0, 0, w, h);
-
-    // Stars
-    const time = performance.now() / 1000;
-    for (const star of this.stars) {
-      const sx = ((star.x - this.scrollX * 0.05) % (w + 100) + w + 100) % (w + 100);
-      const twinkle = 0.4 + 0.6 * Math.sin(time * 2.2 + star.twinkle + prosodyGlow * 2);
-      ctx.globalAlpha = twinkle * 0.6;
-      ctx.fillStyle = '#e8e6f0';
-      ctx.beginPath();
-      ctx.arc(sx, star.y, star.size, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-
-    // Mountain ranges — parallax layers for speed perception
-    if (this.mountainLayers) {
-      for (const mtn of this.mountainLayers) {
-        const baseY = h * mtn.baseY;
-        const scrollOffset = this.scrollX * mtn.parallax;
-        ctx.beginPath();
-        ctx.moveTo(-20, h);
-        for (let x = -20; x <= w + 20; x += 3) {
-          const worldX = x + scrollOffset;
-          let my = 0;
-          for (const l of mtn.layers) {
-            my += l.amp * Math.sin(worldX * l.freq + l.phase);
-          }
-          ctx.lineTo(x, baseY - Math.abs(my));
-        }
-        ctx.lineTo(w + 20, h);
-        ctx.closePath();
-        ctx.fillStyle = mtn.color;
-        ctx.fill();
-        // Subtle top edge highlight
-        ctx.beginPath();
-        for (let x = -20; x <= w + 20; x += 3) {
-          const worldX = x + scrollOffset;
-          let my = 0;
-          for (const l of mtn.layers) {
-            my += l.amp * Math.sin(worldX * l.freq + l.phase);
-          }
-          const gy = baseY - Math.abs(my);
-          if (x === -20) ctx.moveTo(x, gy); else ctx.lineTo(x, gy);
-        }
-        ctx.strokeStyle = 'rgba(255,255,255,0.03)';
-        ctx.lineWidth = 1;
-        ctx.stroke();
-      }
-    }
+    drawSky(ctx, this, performance.now() / 1000);
 
     // === Camera transform — zoom + vertical follow ===
     ctx.save();
@@ -8800,34 +7051,7 @@ export class VoxBallGame {
     ctx.translate(-zoomPivotX, -zoomPivotY);
     ctx.translate(0, -this.cameraY);
 
-    // Ground fill — extend bottom well past viewport for camera shifts + zoom
-    const groundFillBottom = h / this.cameraZoom + Math.abs(this.cameraY) + 200;
-    // Ground fill with extended range for zoom
-    const margin = w * 0.3; // extra margin for zoom edges
-    ctx.beginPath();
-    ctx.moveTo(-margin, groundFillBottom);
-    for (let x = -margin; x <= w + margin; x += 4) {
-      ctx.lineTo(x, this.getGroundHeight(this.scrollX + x));
-    }
-    ctx.lineTo(w + margin, groundFillBottom);
-    ctx.closePath();
-    const groundGrad = ctx.createLinearGradient(0, this.groundY - 40, 0, groundFillBottom);
-    const gc = this._groundColors || ['#1e1e3a', '#191932', '#121228'];
-    groundGrad.addColorStop(0, gc[0]);
-    groundGrad.addColorStop(0.2, gc[1]);
-    groundGrad.addColorStop(1, gc[2]);
-    ctx.fillStyle = groundGrad;
-    ctx.fill();
-
-    // Ground line — brighter for visibility
-    ctx.beginPath();
-    for (let x = -margin; x <= w + margin; x += 4) {
-      const gy = this.getGroundHeight(this.scrollX + x);
-      if (x === -margin) ctx.moveTo(x, gy); else ctx.lineTo(x, gy);
-    }
-    ctx.strokeStyle = 'rgba(255,255,255,0.28)';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
+    if (!this.lowMotion) drawGround(ctx, this);
 
     // Trail
     for (const tp of this.trailPoints) {
@@ -8842,7 +7066,7 @@ export class VoxBallGame {
     ctx.globalAlpha = 1;
 
     // Speed lines — horizontal streaks when moving fast
-    if (this.scrollSpeed > 150) {
+    if (!this.lowMotion && this.scrollSpeed > 150) {
       const speedIntensity = Math.min(1, (this.scrollSpeed - 150) / 200); // 0→1 from 150→350 px/s
       const lineCount = Math.floor(3 + speedIntensity * 8);
       ctx.strokeStyle = `rgba(255, 255, 255, ${0.04 + speedIntensity * 0.12})`;
@@ -8873,7 +7097,7 @@ export class VoxBallGame {
     const shadowDist = groundAtBall - (this.ball.y + this.ball.radius);
     const shadowAlpha = Math.max(0, 0.3 - shadowDist * 0.002);
     const shadowScale = Math.max(0.3, 1 - shadowDist * 0.003);
-    if (shadowAlpha > 0.01) {
+    if (!this.lowMotion && shadowAlpha > 0.01) {
       ctx.globalAlpha = shadowAlpha;
       ctx.fillStyle = '#000';
       ctx.beginPath();
@@ -8882,157 +7106,7 @@ export class VoxBallGame {
       ctx.globalAlpha = 1;
     }
 
-    // Ball
-    ctx.save();
-    ctx.translate(this.ball.x, this.ball.y + this.ball.radius * (1 - this.ball.squash) * 0.5);
-    ctx.scale(1 + (1 - this.ball.squash) * 0.3, this.ball.squash);
-
-    // Ball glow — boosted for visibility against dark scene. When SNR trust is low the
-    // glow shrinks and breathes with a calm slow pulse (never a strobe), so an unreliable
-    // reading looks unsettled rather than confidently bright.
-    const trust = this.trustVividness;
-    const glowPulse = trust > 0.85 ? 1 : 0.82 + 0.18 * Math.sin(time * 2.2);
-    const glowSize = this.ball.radius * (2.2 + prosodyGlow * 1.5) * (0.7 + 0.3 * trust);
-    const glowGrad = ctx.createRadialGradient(0, 0, this.ball.radius * 0.2, 0, 0, glowSize);
-    glowGrad.addColorStop(0, this.getBallColor(0.35 * glowPulse));
-    glowGrad.addColorStop(0.4, this.getBallColor(0.12 * glowPulse));
-    glowGrad.addColorStop(0.7, this.getBallColor(0.04 * glowPulse));
-    glowGrad.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = glowGrad;
-    ctx.beginPath();
-    ctx.arc(0, 0, glowSize, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Ball body — bright with rim light
-    const ballGrad = ctx.createRadialGradient(
-      -this.ball.radius * 0.25, -this.ball.radius * 0.25, 0,
-      0, 0, this.ball.radius
-    );
-    ballGrad.addColorStop(0, '#fff');
-    ballGrad.addColorStop(0.12, this.getBallColor());
-    ballGrad.addColorStop(0.85, this.getBallColor());
-    ballGrad.addColorStop(1, '#222');
-    ctx.fillStyle = ballGrad;
-    ctx.beginPath();
-    ctx.arc(0, 0, this.ball.radius, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Rim light — subtle bright edge
-    ctx.strokeStyle = this.getBallColor(0.4);
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(0, 0, this.ball.radius - 0.5, 0, Math.PI * 2);
-    ctx.stroke();
-
-    // Resonance ring — the ONE ring §6 requires. It shows `resonanceControl` and nothing else.
-    // Five internal variables (formantScale, apparentVTL, formantPattern, f2Position,
-    // resonanceConfidence) exist behind it and none of them is drawn: a two-scale metric is not
-    // permission for two meters.
-    //
-    // Cool blue-violet = darker/longer → warm gold = brighter/shorter, on the user's own span
-    // once they have calibrated and on the published population span until then.
-    //
-    // NO READING: the ring relaxes into a neutral listening ring — fixed radius, no hue travel,
-    // no width travel — over RESONANCE_FADE_OUT_SEC. `presence` is the only thing that ramps;
-    // it is not a resonance value and it is never used as one. See the constructor.
-    const presence = this._resPresence;
-    const resValue = this._resDisplayValue;
-    // The CANONICAL confidence, not v1's `formantConfidence`. The ring's vividness is a claim
-    // about how much to trust the number it is drawing, and that number now comes from the
-    // canonical path — reading v1's estimator confidence here would put "which estimator the
-    // room's noise selected" back into the display through the alpha channel, which is exactly
-    // what Phase 3 took out of the value (§5 Phase 3).
-    const resConf = this.analyzer.resonanceConfidenceV2;
-    // The neutral ring is a constant. It encodes nothing, which is the point: a person can tell
-    // "the app is not reading you" from "the app is reading you as very dark" because the two
-    // do not look alike.
-    const NEUTRAL_HUE = 250, NEUTRAL_SAT = 6, NEUTRAL_LIT = 42;
-    const mix = (neutral, value) => neutral + (value - neutral) * presence;
-    // Before the first reading of a session there is no value to relax FROM, so the ring is
-    // simply the neutral one at its resting alpha.
-    const res = resValue != null ? resValue : 0.5;
-    const readingAlpha = (0.10 + res * 0.35 + prosodyGlow * 0.1) * (0.3 + resConf * 0.7);
-    const resAlpha = mix(0.07, readingAlpha);
-    if (resAlpha > 0.04) {
-      // F2 ring (primary): colorblind = blue(220)→yellow(55), normal = blue(240)→gold(45)
-      let resHue, resSat, resLit;
-      if (this.colorblindMode) {
-        resHue = mix(NEUTRAL_HUE, 220 - res * 165); // 220 (blue) → 55 (yellow)
-        resSat = mix(NEUTRAL_SAT, 70 + res * 30);
-        resLit = mix(NEUTRAL_LIT, 45 + res * 35);   // darker blue → brighter yellow
-      } else {
-        resHue = mix(NEUTRAL_HUE, 240 - res * 195);
-        resSat = mix(NEUTRAL_SAT, 60 + res * 40);
-        resLit = mix(NEUTRAL_LIT, 50 + res * 30);
-      }
-      const ringRadius = this.ball.radius + mix(6, 4 + res * 6 + prosodyGlow * 3);
-      ctx.strokeStyle = `hsla(${resHue}, ${resSat}%, ${resLit}%, ${resAlpha})`;
-      ctx.lineWidth = mix(1, 1.5 + res * 2);
-      ctx.beginPath();
-      ctx.arc(0, 0, ringRadius, 0, Math.PI * 2);
-      ctx.stroke();
-      // F2 glow
-      const ringGlow = ctx.createRadialGradient(0, 0, ringRadius - 2, 0, 0, ringRadius + 8 + res * 6);
-      ringGlow.addColorStop(0, `hsla(${resHue}, ${resSat}%, ${resLit}%, ${resAlpha * 0.4})`);
-      ringGlow.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = ringGlow;
-      ctx.beginPath();
-      ctx.arc(0, 0, ringRadius + 8 + res * 6, 0, Math.PI * 2);
-      ctx.fill();
-
-      // F3 outer ring — appears when F3 is high (> 2500 Hz) and confident
-      // Separate visual from F2 ring: thinner, more cyan/white toned
-      const f3Norm = Math.max(0, Math.min(1, (this.analyzer.smoothF3 - 2200) / 1200));
-      // Scaled by presence for the same reason as the main ring: it is a value-bearing mark and
-      // must not keep asserting an F3 on a frame the app declined to read.
-      const f3Alpha = f3Norm * resConf * 0.45 * presence;
-      if (f3Alpha > 0.03) {
-        const f3Radius = ringRadius + 6 + res * 6 + f3Norm * 4;
-        const f3Hue = 200 - f3Norm * 30; // cyan → bright blue-white
-        ctx.strokeStyle = `hsla(${f3Hue}, ${40 + f3Norm * 30}%, ${65 + f3Norm * 25}%, ${f3Alpha})`;
-        ctx.lineWidth = 0.8 + f3Norm * 1.2;
-        ctx.beginPath();
-        ctx.arc(0, 0, f3Radius, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-    }
-
-    // Rotation stripe
-    ctx.save();
-    ctx.rotate(this.ball.rotation);
-    ctx.strokeStyle = 'rgba(255,255,255,0.25)';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(0, 0, this.ball.radius * 0.7, -0.5, 0.5);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(0, 0, this.ball.radius * 0.7, Math.PI - 0.5, Math.PI + 0.5);
-    ctx.stroke();
-    ctx.restore();
-    ctx.restore();
-
-    // --- Calm reliability nudge (the non-color channel) ---
-    // After SNR has sat in the red tier for a moment, say it plainly so a noisy room isn't
-    // mistaken for a voice change. Calm amber (never alarm red), fades in, auto-hides as
-    // trust recovers. Pairs with the ball's desaturation so the cue isn't colour-only.
-    if (this._lowTrustSecs > 1.5) {
-      ctx.save();
-      ctx.globalAlpha = Math.min(1, (this._lowTrustSecs - 1.5) / 0.8) * 0.92;
-      ctx.font = '600 13px "Outfit", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.shadowColor = 'rgba(0,0,0,0.85)';
-      ctx.shadowBlur = 6;
-      ctx.fillStyle = this.colorblindMode ? '#ffd166' : '#ffb86b';
-      // With DAF on, the most likely "noise" is the app's own playback leaking
-      // out of the speakers and back into the mic — that loop also drags the
-      // adaptive noise floor up. Name that cause first; it's the fixable one.
-      ctx.fillText(
-        this.dafActive
-          ? 'Room’s a bit noisy — if DAF is on speakers, headphones will fix this'
-          : 'Room’s a bit noisy — readings may drift (try a closer mic)',
-        w / 2, 34);
-      ctx.restore();
-    }
+    drawOrb(ctx, this, this.lowMotion ? 0 : prosodyGlow);
 
     // Sparkles
     for (const s of this.sparkles) {
@@ -9075,42 +7149,19 @@ export class VoxBallGame {
   // ============================================================
   // VIBRATION ALERT ENGINE
   // ============================================================
-  // ===== §7 QUESTION 3, DECIDED: the haptic threshold lives on CONTROL =====
-  //
-  // "Absolute is cross-device consistent; control is what the user is training against." Both
-  // halves are true, and the tie is broken by what a haptic IS: an instruction to move, fired
-  // while the user is speaking and cannot look at a screen. Three reasons, in order of weight:
-  //
-  //   1. On absolute, the shipped defaults are unreachable for most speakers. `resonanceAbsolute`
-  //      puts a whole adult population inside about 22 points (P&B's two pooled means are 46.1
-  //      and 54.8), and one speaker's entire across-vowel excursion is 14.5 of them. A rule that
-  //      says "buzz below 30" would never fire for a great many people and would fire
-  //      permanently for the rest. A threshold that cannot be crossed is not a coaching signal.
-  //   2. D1's cross-surface argument is satisfied by the SPAN, not by the axis. D1 objects to
-  //      "resonance 50%" meaning VTL on the desktop and brightness on the watch — a different
-  //      QUANTITY per device. Control is the same quantity everywhere; what it needs to travel
-  //      is the same span everywhere, which is why the calibrated profile is persisted and
-  //      whitelisted for export alongside the rules that depend on it. A rule and the span it
-  //      was set against travel together or neither does.
-  //   3. Control is defined on frame one. Until the user calibrates it is the PUBLISHED
-  //      POPULATION SPAN, so a fresh install has working haptics with defensible ends rather
-  //      than an inert feature and a nag screen.
-  //
-  // The cost is stated rather than hidden: a control threshold means something different after
-  // a recalibration than before it. That is exactly what §3.5's machinery is for — the span has
-  // an id, a stored reading records which span it was taken on, and a rule set against one span
-  // is re-prompted rather than silently reinterpreted when the span moves.
-  //
-  // `resonanceAbsolute` remains what the perception model, the session summary and any
-  // cross-device or cross-session comparison read. Nothing here changes that.
+  // Targets follow the meter's personal scale. When a span changes,
+  // old resonance limits stay paused until explicitly confirmed.
+  _ruleOnCurrentScale(rule) {
+    return onCurrentScale(rule, this.analyzer.resonanceSpanId) && !this._targetConflicts?.has(rule.metric);
+  }
+
   checkVibrationAlerts(dt) {
     const vib = this.vibration;
 
     // Decay flash alpha always (even when disabled, to fade out)
     vib.flashAlpha = Math.max(0, vib.flashAlpha - dt * 3);
 
-    if (!vib.enabled || vib.rules.length === 0) return;
-
+    if (this.targets && this.targets.lastSpanId !== this.analyzer.resonanceSpanId) this.targets.render();
     vib.globalCooldown = Math.max(0, vib.globalCooldown - dt);
 
     if (vib.shakeTimer > 0) {
@@ -9120,66 +7171,26 @@ export class VoxBallGame {
       }
     }
 
-    const m = this.analyzer.metrics;
-    const hz = this.analyzer.smoothPitchHz;
-    const isSpeaking = m.energy > 0.05;
-    let anyTrippedNow = false;
-    let needsRender = false;
-    let trippedLabel = '';
-
+    const now = performance.now();
     for (const rule of vib.rules) {
-      // §3.5: "no hardware threshold fires against a value from a different version." One
-      // question, one definition, asked here and on the watch overlay both (ruleMayFire). A
-      // resonance rule stored before the split carries no metric version, is read as v1, and
-      // CANNOT FIRE until the user has looked at the number on the new scale and confirmed it.
-      // Its threshold is preserved exactly as they typed it; nothing is rescaled or guessed.
-      if (!ruleMayFire(rule)) {
-        if (rule.tripped) { rule.tripped = false; needsRender = true; }
+      if (!vib.enabled || !this._ruleOnCurrentScale(rule)) {
+        resetAlert(rule);
         continue;
       }
 
-      rule.cooldownTimer = Math.max(0, rule.cooldownTimer - dt);
-
-      let currentVal;
-      switch (rule.metric) {
-        case 'pitch': currentVal = hz; break;
-        // §7 question 3, answered: THE HAPTIC THRESHOLD IS ON CONTROL. See the note above
-        // checkVibrationAlerts. A suppressed frame has no value, so no rule can trip on it —
-        // `currentVal` stays null and the comparison below is skipped rather than being fed a 0
-        // that would fire every "below" rule the moment the room got noisy.
-        case 'resonance': currentVal = this.analyzer.resonanceControl != null
-          ? this.analyzer.resonanceControl * 100 : null; break;
-        case 'energy': currentVal = m.energy * 100; break;
-        case 'bounce': currentVal = m.bounce * 100; break;
-        case 'tempo': currentVal = 0; break;
-        case 'vowel': currentVal = m.vowel * 100; break;
-        case 'articulation': currentVal = m.articulation * 100; break;
-        default: currentVal = 0;
-      }
-
-      let conditionMet = false;
-      if (isSpeaking && currentVal != null) {
-        conditionMet = rule.direction === 'below'
-          ? currentVal < rule.threshold
-          : currentVal > rule.threshold;
-      }
-
-      const wasTripped = rule.tripped;
-      rule.tripped = conditionMet;
-      if (wasTripped !== conditionMet) needsRender = true;
-
-      if (conditionMet) {
-        anyTrippedNow = true;
+      const value = this.calibrationWizard?.isWizardLoopActive
+        ? null : alertValue(this.analyzer, rule.metric, now);
+      if (sustainedAlert(rule, value, dt)) {
         const metricLabels = {
           pitch: 'Pitch', resonance: 'Resonance', energy: 'Energy',
           bounce: 'Pitch Var.', tempo: 'Tempo', vowel: 'Vowels', articulation: 'Articulation'
         };
-        trippedLabel = metricLabels[rule.metric] || rule.metric;
+        const trippedLabel = metricLabels[rule.metric] || rule.metric;
 
         if (rule.cooldownTimer <= 0 && vib.globalCooldown <= 0) {
           this._triggerVibration(trippedLabel);
-          rule.cooldownTimer = 0.5;
-          vib.globalCooldown = 0.25;
+          rule.cooldownTimer = 1.5;
+          vib.globalCooldown = 0.75;
         }
       }
     }
@@ -9189,13 +7200,7 @@ export class VoxBallGame {
       vib._liveUpdateTimer = (vib._liveUpdateTimer || 0) + dt;
       if (vib._liveUpdateTimer > 0.1) {
         vib._liveUpdateTimer = 0;
-        const vibPanelEl = document.getElementById('vibPanel');
-        if (vibPanelEl && vibPanelEl.classList.contains('show')) {
-          this._updateVibLiveUI();
-        } else if (needsRender) {
-          // Even if panel closed, update tripped state for next open
-          this._updateVibLiveUI();
-        }
+        this._updateVibLiveUI();
       }
     }
   }
@@ -9203,12 +7208,13 @@ export class VoxBallGame {
   _triggerVibration(metricLabel) {
     const vib = this.vibration;
 
+    let vibrated = false;
     if (vib.hasHaptic) {
-      try { navigator.vibrate([40, 30, 40]); } catch (e) { }
+      try { vibrated = navigator.vibrate([40, 30, 40]); } catch (e) { }
     }
 
     // Screen shake (skip if reduced motion)
-    if (this._gameArea && !this.reducedMotion) {
+    if (this._gameArea && !this.lowMotion) {
       this._gameArea.classList.remove('vib-shake');
       void this._gameArea.offsetWidth;
       this._gameArea.classList.add('vib-shake');
@@ -9218,270 +7224,107 @@ export class VoxBallGame {
     // On-canvas flash (always show — it's a brief opacity change, not motion)
     vib.flashAlpha = 1;
     vib.flashMetric = metricLabel || '';
+    return vibrated;
   }
 
   // ============================================================
   // SESSION SUMMARY
   // ============================================================
   _showSessionSummary() {
-    const sess = this.session;
-    const overlay = document.getElementById('summaryOverlay');
-    const grid = document.getElementById('summaryGrid');
-    const bar = document.getElementById('summaryProsodyBar');
-
-    // Format duration
-    const mins = Math.floor(sess.duration / 60);
-    const secs = Math.floor(sess.duration % 60);
-    document.getElementById('summaryDuration').textContent =
-      mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
-
-    // Build stats grid based on mode
-    const stats = [];
-
-    // Pitch stats (all modes)
-    if (sess.pitchCount > 0) {
-      const avgPitch = Math.round(sess.pitchSum / sess.pitchCount);
-      const minP = sess.pitchMin === Infinity ? 0 : Math.round(sess.pitchMin);
-      const maxP = Math.round(sess.pitchMax);
-      stats.push({ value: `${avgPitch} Hz`, label: 'Avg Pitch' });
-      stats.push({ value: `${minP}–${maxP}`, label: 'Pitch Range (Hz)' });
-    } else {
-      stats.push({ value: '—', label: 'Avg Pitch' });
-      stats.push({ value: '—', label: 'Pitch Range' });
-    }
-
-    // Resonance (all modes)
-    if (sess.resonanceWeight > 0) {
-      const avgRes = Math.round((sess.resonanceSum / sess.resonanceWeight) * 100);
-      stats.push({ value: `${avgRes}%`, label: 'Avg Resonance' });
-    } else {
-      stats.push({ value: '—', label: 'Avg Resonance' });
-    }
-
-    // Keep the full voiced duration independent of the bounded sparkline.
-    if (sess.prosodySeconds > 0) {
-      const avgProsody = Math.round((sess.prosodyIntegral / sess.prosodySeconds) * 100);
-      stats.push({ value: `${avgProsody}%`, label: 'Avg Prosody' });
-    } else {
-      stats.push({ value: '—', label: 'Avg Prosody' });
-    }
-
-    // Render stats grid (Security enhancement: safe DOM construction)
-    grid.textContent = '';
-    const gridFrag = document.createDocumentFragment();
-    for (const s of stats) {
-      const statDiv = document.createElement('div');
-      statDiv.className = 'summary-stat' + (s.wide ? ' wide' : '');
-      const valDiv = document.createElement('div');
-      valDiv.className = 'summary-stat-value';
-      valDiv.textContent = s.value;
-      const labelDiv = document.createElement('div');
-      labelDiv.className = 'summary-stat-label';
-      labelDiv.textContent = s.label;
-      statDiv.append(valDiv, labelDiv);
-      gridFrag.append(statDiv);
-    }
-    grid.append(gridFrag);
-
-    // A session in which no voice was heard gets a reason and a next step, not a card of dashes.
-    const note = document.getElementById('summaryNote');
-    if (note) {
-      const heardVoice = sess.pitchCount > 0;
-      note.hidden = heardVoice;
-      note.textContent = heardVoice ? '' : (sess.roomSpeechSuspected
-        ? 'No voice was picked up this session. The room check heard talking, so the noise floor may be set above your voice — run Settings ⚙ → Recalibrate in a quiet moment.'
-        : 'No voice was picked up this session. Check that the right microphone is selected in Settings ⚙, then try Settings ⚙ → Recalibrate in a quiet moment.');
-    }
-
-    // Render prosody sparkline
-    const history = sess.prosodyHistory;
-    if (history.length > 2) {
-      document.getElementById('summaryProsodyWrap').style.display = '';
-      const barFrag = document.createDocumentFragment();
-      const bar = document.getElementById('summaryProsodyBar');
-      bar.textContent = '';
-
-      // Downsample to ~60 bars max
-      const maxBars = 60;
-      const step = Math.max(1, Math.floor(history.length / maxBars));
-      const bars = [];
-      for (let i = 0; i < history.length; i += step) {
-        const slice = history.slice(i, i + step);
-        let sliceSum = 0;
-        for (let j = 0; j < slice.length; j++) {
-          sliceSum += slice[j];
-        }
-        const v = sliceSum / slice.length;
-        bars.push(v);
-      }
-      // ...
-      for (const v of bars) {
-        const h = Math.max(2, v * 30);
-        const hue = 220 + v * 80; // blue → purple as prosody increases
-        const seg = document.createElement('div');
-        seg.className = 'bar-seg';
-        seg.style.height = `${h}px`;
-        seg.style.backgroundColor = `hsl(${Math.round(hue)}, 60%, ${Math.round(45 + v * 20)}%)`;
-        barFrag.append(seg);
-      }
-      bar.append(barFrag);
-    } else {
-      document.getElementById('summaryProsodyWrap').style.display = 'none';
-    }
-
-    overlay.classList.add('show');
+    const hasClip = this.recordings?.some(clip => clip.sessionId === this.session.startTimeId);
+    document.getElementById('summaryAgainBtn').textContent = this.session.fromFile ? 'Start live practice' : 'Practice again';
+    renderSummary(this.session, hasClip);
   }
 
-  // Split a passage into sentences, keeping terminal punctuation with each
-  // sentence and capturing any trailing fragment that lacks final punctuation.
-  _splitSentences(text) {
-    if (!text) return [];
-    const parts = text.match(/[^.!?]+[.!?]+(?:["')\]]+)?|\S[^.!?]*$/g);
-    return (parts || [text]).map((s) => s.trim()).filter(Boolean);
-  }
-
-  _teleprompterSourceText() {
-    return this.teleprompterMode === 'custom' ? this.teleprompterCustomText : this.teleprompterRainbowText;
-  }
-
-  // Manual advance: speaker presses Space (desktop) or taps (mobile) to reveal
-  // the next sentence. Wraps back to the start at the end of the passage.
-  _advanceTeleprompterManual() {
-    const enabled = this.teleprompterMode !== 'off';
-    if (!enabled) return;
-    const sentences = this._splitSentences(this._teleprompterSourceText());
-    if (!sentences.length) return;
-    this.teleprompterSentenceIndex = (this.teleprompterSentenceIndex + 1) % sentences.length;
-  }
-
-  renderTeleprompter(dt) {
-    const overlay = document.getElementById('teleprompterOverlay');
-    if (!overlay) return;
-    const hint = document.getElementById('teleprompterHint');
-    const enabled = this.teleprompterMode !== 'off';
-    overlay.classList.toggle('show', enabled);
-    if (hint) hint.classList.toggle('show', enabled && this.isRunning);
-    if (!enabled) { this._tpLastIdx = -1; return; }
-
-    // This runs every frame — only re-split and rebuild the overlay DOM when the
-    // passage text or sentence index actually changed.
-    const sourceText = this._teleprompterSourceText();
-    if (this.teleprompterSentenceIndex === this._tpLastIdx && sourceText === this._tpLastText) return;
-
-    const sentences = this._splitSentences(sourceText);
-    if (!sentences.length) return;
-    if (this.teleprompterSentenceIndex >= sentences.length) {
-      this.teleprompterSentenceIndex = sentences.length - 1;
+  _updateLiveGuidance(now, force = false) {
+    if (!force && now - this._lastGuidancePaint < 90) return;
+    this._lastGuidancePaint = now;
+    const status = this._statusEls ??= {
+      strip: document.getElementById('liveStatus'),
+      source: document.getElementById('liveSource'),
+      message: document.getElementById('liveMessage'),
+      resume: document.getElementById('resumeInput'),
+      alert: document.getElementById('liveAlert'),
+    };
+    const { source, state, text, resume } = this.liveGuidance.read(this.analyzer, {
+      now, lowTrust: this._lowTrustSecs > 1.5, delay: this.dafActive,
+    });
+    if (status.strip.dataset.state !== state) status.strip.dataset.state = state;
+    const sourceLabel = isGuestSession ? 'Guest · ' + source : source;
+    if (status.source.textContent !== sourceLabel) status.source.textContent = sourceLabel;
+    if (status.resume.hidden === !!resume) status.resume.hidden = !resume;
+    if (status.message.textContent !== text) {
+      status.message.textContent = text;
+      // Keep the ordinary voice/silence cycle out of screen reader speech.
+      status.alert.textContent = ['warning', 'paused', 'note'].includes(state) ? text : '';
     }
-    const idx = this.teleprompterSentenceIndex;
-    this._tpLastIdx = idx;
-    this._tpLastText = sourceText;
-
-    overlay.textContent = '';
-    const frag = document.createDocumentFragment();
-    const cur = document.createElement('span');
-    cur.className = 'active-sentence';
-    cur.textContent = sentences[idx];
-    frag.append(cur);
-    if (idx + 1 < sentences.length) {
-      frag.append(document.createTextNode(' '));
-      const nxt = document.createElement('span');
-      nxt.className = 'next-sentence';
-      nxt.textContent = sentences[idx + 1];
-      frag.append(nxt);
-    }
-    overlay.append(frag);
   }
 
   updateMeters() {
     this._triggerMetricHighlight('articulation', 0.72);
 
-    // Cache the DOM lookups — this runs every frame, and getElementById/querySelector
-    // ten times per frame is pure waste. The static 3px indicator width is set once here too.
     if (!this._meterEls) {
       this._meterEls = {
         pitch: document.getElementById('meterPitch'),
         valPitch: document.getElementById('valPitch'),
         resonance: document.getElementById('meterResonance'),
         valResonance: document.getElementById('valResonance'),
-        highlight: {
-          tempo: document.querySelector('.meter-tempo .meter-label'),
-          articulation: document.querySelector('.meter-artic .meter-label'),
-        },
-        mapSplatter: document.getElementById('mapSplatter'),
-        pitchStatus: document.getElementById('pitchProfileLearned'),
-        tiltStatus: document.getElementById('tiltProfileLearned'),
-        resonanceStatus: document.getElementById('resonanceProfileLearned'),
-        confidenceStatus: document.getElementById('frameConfidenceLabel'),
+        scale: document.getElementById('liveScaleLabel'),
       };
-      this._meterEls.pitch.style.width = '3px';
-      this._meterEls.resonance.style.width = '3px';
     }
     const els = this._meterEls;
+    const hz = this.calibrationWizard?.isWizardLoopActive ? null : measuredPitch(this.analyzer);
+    const resonance = hz != null ? measuredResonance(this.analyzer) : null;
+    els.pitch.style.opacity = hz == null ? '0' : '1';
+    if (hz != null) els.pitch.style.left = pitchAxis(hz) * 100 + '%';
+    els.resonance.style.opacity = resonance == null ? '0' : '1';
+    if (resonance != null) els.resonance.style.left = clamp01(resonance) * 100 + '%';
+    const pitchText = this._pitchReadout();
+    const resText = this._resonanceReadout();
+    if (els.valPitch.textContent !== pitchText) els.valPitch.textContent = pitchText;
+    if (els.valResonance.textContent !== resText) els.valResonance.textContent = resText;
 
-    // Pitch meter — position-based indicator (not fill width). The bar tracks the live pitch;
-    // the numeric readout shows a windowed average (formatted per the Pitch display mode).
-    // Map 80-300 Hz to 0-100% position on the gradient bar
-    const hz = this.analyzer.smoothPitchHz;
-    const pitchPos = pitchHzToPosition(hz, 80, 300);
-    els.pitch.style.left = (pitchPos * 100) + '%';
-    els.valPitch.textContent = this._pitchReadout();
+    const now = performance.now();
+    if (now - this._lastProfilePaint < 250) return;
+    this._lastProfilePaint = now;
+    if (els.scale) els.scale.textContent = this.analyzer.resonanceProfileV2
+      ? 'Resonance uses your calibrated range.' : 'Resonance uses the default range.';
 
-    // Resonance meter — position-based indicator like pitch; numeric readout = windowed average.
-    //
-    // NO READING: the indicator FADES OUT rather than parking somewhere. A greyed-out marker
-    // still sitting at 62% is a position claim, and there is no position to claim.
-    const resPos = this._resDisplayValue != null ? this._resDisplayValue : 0.5;
-    els.resonance.style.left = (resPos * 100) + '%';
-    els.resonance.style.opacity = String(this._resPresence);
-    els.valResonance.textContent = this._resonanceReadout();
-
-    for (const [k, el] of Object.entries(els.highlight)) {
-      this.metricHighlightTimers[k] = Math.max(0, this.metricHighlightTimers[k] - 1 / 60);
-      if (el) el.classList.toggle('active-ping', this.metricHighlightTimers[k] > 0);
-    }
-    if (els.mapSplatter) els.mapSplatter.classList.toggle('active-ping', this.metricHighlightTimers.articulation > 0);
-
-    const pitchStatus = els.pitchStatus;
-    const tiltStatus = els.tiltStatus;
-    const resonanceStatus = els.resonanceStatus;
-    const confidenceStatus = els.confidenceStatus;
-    if (pitchStatus || tiltStatus || resonanceStatus || confidenceStatus) {
-      if (pitchStatus) {
-        pitchStatus.textContent = this._formatAdaptiveStatus(this.analyzer.pitchProfile,
-          (p) => `${Math.round(p.min)}–${Math.round(p.max)} Hz learned`);
-      }
-      if (tiltStatus) {
-        tiltStatus.textContent = this._formatAdaptiveStatus(this.analyzer.tiltProfile,
-          (t) => `${t.min.toFixed(1)} to ${t.max.toFixed(1)} dB learned`);
-      }
-      if (resonanceStatus) {
-        resonanceStatus.textContent = this._resonanceSpanStatus();
-      }
-      if (confidenceStatus) confidenceStatus.textContent = this.analyzer.inputClipped
-        ? 'Clipping — lower input level' : `${Math.round(this.analyzer.frameConfidence * 100)}%`;
-    }
+    if (!document.getElementById('settingsPanel').hidden) this._paintInputStatus();
   }
 
-  // Shared formatter for an adaptive-profile status readout (pitch / tilt / resonance). Returns
-  // the learned label once the profile is trained, otherwise a capped "Learning… X%" from its
-  // voiced-time progress. Single source for the string so the settings panel and the meters
-  // panel can't drift apart.
-  // What the resonance status line says now that the displayed number is normalised against a
-  // SPAN rather than learned passively from ambient speech. Deliberately never shows the
-  // absolute value, the tract length, the vowel or f2Position: §6's risk is that the
-  // decomposition leaks into the interface, and "five internal variables is an implementation
-  // detail" applies to a status string as much as to a second meter.
+  _paintInputStatus() {
+    const a = this.analyzer;
+    const put = (id, text) => {
+      const el = document.getElementById(id);
+      if (el && el.textContent !== text) el.textContent = text;
+    };
+    put('pitchProfileLearned', !this.isRunning ? '—' : this._formatAdaptiveStatus(a.pitchProfile,
+      p => Math.round(p.min) + '–' + Math.round(p.max) + ' Hz'));
+    put('tiltProfileLearned', !this.isRunning ? '—' : this._formatAdaptiveStatus(a.tiltProfile,
+      t => t.min.toFixed(1) + ' to ' + t.max.toFixed(1) + ' dB'));
+    put('resonanceProfileLearned', this._resonanceSpanStatus());
+    put('frameConfidenceLabel', !this.isRunning ? 'Start live practice to check your signal.' :
+      a.feedbackPaused ? 'Feedback paused during playback.' :
+      a.inputClipped ? 'Clipping. Lower the input level or move back.' :
+      measuredResonance(a) != null ? 'Pitch and resonance detected.' :
+      measuredPitch(a) != null ? 'Pitch detected. Try a steady vowel for resonance.' : 'Waiting for a clear voice signal.');
+    document.getElementById('clearRangeBtn').hidden = !a.resonanceProfileV2;
+  }
+
   _resonanceSpanStatus() {
     const p = this.analyzer.resonanceProfileV2;
+    if (this.analyzer.audioElement) return 'File playback uses the default range.';
+    if (p && this.resonanceProfileStatus === 'unwritable') return 'Your range · this tab only';
     if (!p) {
       // A refused profile used to read exactly like never having calibrated. They are different
       // facts and only one of them is the user's fault, so say which happened (§3.5: refusals
       // are re-prompted, not silently absorbed).
       switch (this.resonanceProfileStatus) {
         case 'metric-version-older':
-        case 'metric-version-newer':
           return 'Typical adult range — your saved range was calibrated on an older measurement';
+        case 'metric-version-newer':
+          return 'Typical adult range — your saved range needs a newer version of the app';
         case 'span-unusable':
         case 'unparseable':
         case 'not-an-object':
@@ -9500,8 +7343,8 @@ export class VoxBallGame {
       ? Math.round(p.observedSpread * 100)
       : Math.round((p.span.max - p.span.min) * 100);
     return p.spreadFloored
-      ? `Your range (narrow — ${demonstrated} pts; try wider postures)`
-      : `Your range (${demonstrated} pts wide)`;
+      ? `Your range · ${demonstrated} points between samples, displayed with extra room`
+      : `Your range · ${demonstrated} points between samples`;
   }
 
   // Render (or clear) the one-time span notice. Mirrors the suspended-rule notice in the
@@ -9525,21 +7368,22 @@ export class VoxBallGame {
     act.type = 'button';
     act.className = 'btn btn-help';
     act.textContent = notice.action;
-    act.style.cssText = 'font-size:0.66rem;padding:4px 10px;margin-right:6px';
     act.addEventListener('click', () => {
       this._acknowledgeResonanceSpanNotice();
-      // Hand straight to the guided flow rather than telling them where to find it.
-      document.getElementById('guidedResonanceBtn')?.click();
+      this._renderResonanceSpanNotice();
+      const setup = document.getElementById('guidedResonanceBtn');
+      setup.focus();
+      setup.click();
     });
 
     const later = document.createElement('button');
     later.type = 'button';
     later.className = 'btn btn-help';
     later.textContent = 'Not now';
-    later.style.cssText = 'font-size:0.66rem;padding:4px 10px';
     later.addEventListener('click', () => {
       this._acknowledgeResonanceSpanNotice();
       this._renderResonanceSpanNotice();
+      document.getElementById('guidedResonanceBtn').focus();
     });
 
     host.append(title, body, act, later);
@@ -9574,9 +7418,8 @@ export class VoxBallGame {
   // averages reflect actual phonation, not silence). Called unconditionally from the render
   // loop — independent of whether the expanded panel is open — so the always-visible HUD
   // readouts have history to average.
-  _pushAvgSamples(resonanceWeight) {
-    const a = this.analyzer, m = a.metrics;
-    const t = performance.now() / 1000;
+  _pushAvgSamples(resonanceWeight, t = performance.now() / 1000) {
+    const a = this.analyzer;
     const B = this._avgBuffers;
     const frame = ++this._avgFrame;
 
@@ -9585,41 +7428,27 @@ export class VoxBallGame {
     }
     if (resonanceWeight > 0) {
       B.resonance.push({
-        frame, t, f1: a.canonicalF1 || a.smoothF1, f2: a.canonicalF2 || a.smoothF2,
+        frame, t, spacing: a.formantScaleHz,
         res: a.resonanceControl, w: resonanceWeight,
       });
     }
-    if (m.attack > 0.02) {
-      B.attack.push({ frame, t, v: m.attack, rise: a.attackRiseHardness, abrupt: a.attackAbruptness });
+    if (a.onsetMeasurement != null && measuredPitch(a) != null) {
+      B.attack.push({ frame, t, v: a.onsetMeasurement, rise: a.attackRiseHardness, abrupt: a.attackAbruptness });
     }
-    if (a.spectralTiltConfidence > 0.2) {
-      B.weight.push({ frame, t, v: m.weight, tilt: 1 - a.spectralWeight, h1h2: a.h1h2SmoothedDb });
+    if (a.spectralTiltConfidence > 0.2 && measuredPitch(a) != null) {
+      B.weight.push({ frame, t, tilt: a.hasBandBalance ? a.spectralTiltRawDb : null, h1h2: a.harmonicDifferenceDb });
     }
 
-    // Voice Map cloud — one confidence-weighted sample per ~100 ms of confident voicing.
-    // The per-sample score is the pure pitch+resonance blend (not smoothGenderScore, which
-    // only updates in gender color mode), so map tinting works in every mode and matches
-    // the background field, which is painted with the same function.
-    if (t - this._voiceMapLastPush >= 0.1 &&
-        a.currentPitch > 0 && a.smoothPitchHz > 0 && a.pitchConfidence > 0.35 &&
-        a.resonancePresent && a.formantConfidence > 0.2 && m.energy > 0.05) {
-      this._voiceMapPoints.push({
-        t,
-        hz: a.smoothPitchHz,
-        // The map's Y AXIS is the displayed axis, so it is control. Its TINT is a perceived-
-        // gender score, so that reads absolute — the same split as everywhere else, and the
-        // reason the two are named separately here rather than sharing one variable.
-        res: clamp01(a.resonanceControl),
-        score: computeGenderScore({
-          pitchHz: a.smoothPitchHz,
-          resonance: clamp01(a.resonanceAbsolute),
-          pitchConfidence: a.pitchConfidence,
-          formantConfidence: a.formantConfidence,
-        }),
-        w: clamp01(a.frameConfidence),
-      });
+    if (t - this._voiceMapLastPush >= 0.1 && resonanceWeight > 0 && a.resonanceConfidenceV2 > 0.2) {
+      this._voiceMapPoints.push({ t, hz: a.lastPitch, res: clamp01(a.resonanceControl), w: clamp01(a.frameConfidence) });
       if (this._voiceMapPoints.length > this._voiceMapMax) this._voiceMapPoints.shift();
       this._voiceMapLastPush = t;
+    }
+
+    if (this._vowelPlotPoints && measuredPitch(a) != null && a.formantConfidence > 0.25 &&
+        a._f1Age === 0 && a._f2Age === 0 && t - (this._vowelPlotPoints.at(-1)?.t ?? -1) >= 0.04) {
+      this._vowelPlotPoints.push({ x: a.smoothF2, y: a.smoothF1, t });
+      if (this._vowelPlotPoints.length > this._vowelPlotMax) this._vowelPlotPoints.shift();
     }
 
     // Evict samples older than the retained max so buffers stay bounded; the active window
@@ -9627,18 +7456,24 @@ export class VoxBallGame {
     const cutoff = t - this._avgWindowMaxSecs;
     for (const k in B) {
       const buf = B[k];
-      while (buf.length && buf[0].t < cutoff) buf.shift();
+      while (buf.length > 640 || (buf.length && buf[0].t < cutoff)) buf.shift();
     }
   }
 
   // Throttled accessor: returns a cached per-metric summary (or null when there aren't enough
   // samples). The whole cache is recomputed at most every _avgRefreshSecs so the displayed
   // numbers read calmly even though samples arrive at 60fps.
-  _avgSummary(metric) {
+  _avgSummary(metric, includeRecentOnset = false) {
     const t = performance.now() / 1000;
+    if (this.analyzer.feedbackPaused || this.analyzer.inputClipped || this.calibrationWizard?.isWizardLoopActive ||
+        (this.analyzer.audioCtx?.state && this.analyzer.audioCtx.state !== 'running')) return null;
+    if (includeRecentOnset && metric === 'attack' && this._avgWindowSecs <= 0) {
+      const last = this._avgBuffers.attack.at(-1);
+      return last && t - last.t <= 2 ? { mean: last.v, meanRise: last.rise, meanAbrupt: last.abrupt } : null;
+    }
     if (this._avgWindowSecs <= 0) {
       // Gaps and clipping invalidate the analyzer without emitting another measurement.
-      if (!this.isRunning || !this.analyzer.isSpeechFrame || this.calibrationWizard?.isWizardLoopActive) return null;
+      if (!this.isRunning || !this.analyzer.isSpeechFrame) return null;
       const last = this._avgBuffers[metric].at(-1);
       if (!last || last.frame !== this._avgFrame || t - last.t > 0.1) return null;
       if (this._avgLastFrameId !== this._avgFrame) {
@@ -9678,75 +7513,43 @@ export class VoxBallGame {
       } else this._avgCache.pitch = null;
     }
 
-    // Resonance — CONFIDENCE-WEIGHTED mean of the adaptive 0-1 resonance score (the same score
-    // that drives the meter bar position), bucketed into a plain-language 5-tier descriptor.
-    // F1/F2 are kept only as supporting detail, not shown as raw numbers to the user.
-    //
-    // Also reports how much that descriptor is worth. Two things separate a settled reading
-    // from a lucky one, and neither was visible before:
-    //   - `effectiveN` (Kish): the number of full-confidence frames this window is *equivalent*
-    //     to. Twenty barely-admitted frames are not twenty measurements.
-    //   - `sd`: the weighted spread. A window straddling a tier edge reports a descriptor that
-    //     will flip on the next frame; one sitting inside a tier reports a stable one.
+    // Both readings use exactly the same admitted samples and weights.
+    // Spacing is a physical estimate. The percentage also depends on the
+    // selected span and can saturate at either end of that range.
     {
       const s = within(B.resonance);
       if (s.length >= MIN_N) {
-        let wSum = 0, wSqSum = 0, f1 = 0, f2 = 0, res = 0;
+        let wSum = 0, wSqSum = 0, spacing = 0, spacingWeight = 0, res = 0;
         for (const p of s) {
-          const w = p.w;
-          wSum += w; wSqSum += w * w;
-          f1 += p.f1 * w; f2 += p.f2 * w; res += p.res * w;
+          wSum += p.w;
+          wSqSum += p.w * p.w;
+          res += p.res * p.w;
+          if (Number.isFinite(p.spacing) && p.spacing > 0) {
+            spacing += p.spacing * p.w;
+            spacingWeight += p.w;
+          }
         }
-        const meanF1 = f1 / wSum, meanF2 = f2 / wSum, meanRes = res / wSum;
-        let varRes = 0;
-        for (const p of s) {
-          const w = p.w;
-          const d = p.res - meanRes;
-          varRes += d * d * w;
-        }
-        const sdRes = Math.sqrt(varRes / wSum);
-        const effectiveN = wSqSum > 0 ? (wSum * wSum) / wSqSum : 0;
-        const descriptor = meanRes >= 0.8 ? 'Bright'
-          : meanRes >= 0.6 ? 'Bright Mid'
-          : meanRes >= 0.4 ? 'Mid'
-          : meanRes >= 0.2 ? 'Dark Mid'
-          : 'Dark';
-        // Distance to the nearest tier edge, in units of the reading's own spread. Below ~1 the
-        // descriptor is inside the noise and should not be presented as settled.
-        const edges = [0.2, 0.4, 0.6, 0.8];
-        const edgeGap = Math.min(...edges.map((e) => Math.abs(meanRes - e)));
-        const margin = sdRes > 1e-6 ? edgeGap / sdRes : Infinity;
-        const reliability = (effectiveN >= 8 && margin >= 1) ? 'settled'
-          : (effectiveN >= 4) ? 'provisional'
-          : 'unsettled';
-        this._avgCache.resonance = {
-          n: s.length, effectiveN, meanF1, meanF2, meanRes, sd: sdRes, margin, reliability, descriptor,
-        };
+        const effectiveN = wSqSum > 0 ? wSum * wSum / wSqSum : 0;
+        this._avgCache.resonance = live || effectiveN >= 4 ? {
+          n: s.length, effectiveN, meanRes: res / wSum,
+          spacing: spacingWeight === wSum ? spacing / wSum : null,
+        } : null;
       } else this._avgCache.resonance = null;
     }
 
-    // Attack — mean blended hardness plus the two sub-cues (rise-rate vs abruptness).
+    // Each completed onset contributes once, including a score of zero.
     {
       const s = within(B.attack);
-      if (s.length >= MIN_N) {
-        let v = 0, rise = 0, abrupt = 0;
-        for (const p of s) { v += p.v; rise += (p.rise || 0); abrupt += (p.abrupt || 0); }
-        const mean = v / s.length;
-        const descriptor = mean <= 0.15 ? 'Soft' : mean <= 0.55 ? 'Medium' : 'Hard';
-        this._avgCache.attack = { n: s.length, mean, meanRise: rise / s.length, meanAbrupt: abrupt / s.length, descriptor };
-      } else this._avgCache.attack = null;
+      const mean = key => s.reduce((sum, p) => sum + p[key], 0) / s.length;
+      this._avgCache.attack = s.length ? { mean: mean('v'), meanRise: mean('rise'), meanAbrupt: mean('abrupt') } : null;
     }
-
-    // Weight — mean blended heaviness plus per-cue means (spectral tilt, H1–H2 in dB).
     {
       const s = within(B.weight);
-      if (s.length >= MIN_N) {
-        let v = 0, tilt = 0, h1h2 = 0;
-        for (const p of s) { v += p.v; tilt += p.tilt; h1h2 += p.h1h2; }
-        const mean = v / s.length;
-        const descriptor = mean <= 0.35 ? 'Light' : mean <= 0.6 ? 'Balanced' : 'Heavy';
-        this._avgCache.weight = { n: s.length, mean, meanTilt: tilt / s.length, meanH1H2: h1h2 / s.length, descriptor };
-      } else this._avgCache.weight = null;
+      const mean = key => {
+        const valid = s.filter(p => Number.isFinite(p[key]));
+        return valid.length >= MIN_N ? valid.reduce((sum, p) => sum + p[key], 0) / valid.length : null;
+      };
+      this._avgCache.weight = s.length ? { tilt: mean('tilt'), h1h2: mean('h1h2') } : null;
     }
   }
 
@@ -9756,7 +7559,10 @@ export class VoxBallGame {
     const s = this._avgSummary('pitch');
     if (!s) return (rich || this.pitchDisplayMode === 'hz') ? '— Hz' : '—';
     const note = this._pitchHzToNoteLabel(s.meanHz);
-    if (rich) return `${Math.round(s.meanHz)} Hz · ${note} · ±${(s.rangeSemitones / 2).toFixed(1)}st`;
+    if (rich) {
+      const range = this._avgWindowSecs > 0 ? ' · ' + s.rangeSemitones.toFixed(1) + ' st span' : '';
+      return Math.round(s.meanHz) + ' Hz · ' + note + range;
+    }
     switch (this.pitchDisplayMode) {
       case 'note': return note;
       case 'range': return `${s.rangeSemitones.toFixed(1)} st`;
@@ -9764,297 +7570,82 @@ export class VoxBallGame {
     }
   }
 
-  // Plain-language tier: Bright / Bright Mid / Mid / Dark Mid / Dark.
-  //
-  // A tier label is a strong claim — five buckets across the whole scale, so landing in one
-  // asserts the reading is accurate to about a tenth of the range. It frequently is not: near a
-  // bucket edge, or on a handful of low-confidence frames, the label flips while the voice does
-  // nothing. Rather than present that as a firm reading, mark it. `~` prefixes a provisional
-  // tier; an unsettled one shows no tier at all, because a wrong tier is worse than none in an
-  // app whose users are trying to hold a target.
   _resonanceReadout(rich = false) {
     const s = this._avgSummary('resonance');
     if (!s) return '—';
-    // A single Live measurement cannot establish a stable tier or a spread.
-    if (this._avgWindowSecs <= 0) return `${Math.round(s.meanRes * 100)}%`;
-    if (s.reliability === 'unsettled') return rich ? 'Listening…' : '…';
-    const tier = s.reliability === 'provisional' ? `~${s.descriptor}` : s.descriptor;
-    if (!rich) return tier;
-    return `${tier} · ${Math.round(s.meanRes * 100)}% ±${Math.round(s.sd * 100)}`;
+    const position = Math.round(s.meanRes * 100) + '%';
+    return rich && s.spacing != null ? position + ' · ≈' + Math.round(s.spacing) + ' Hz spacing' : position;
   }
 
   _attackReadout() {
-    const s = this._avgSummary('attack');
+    const s = this._avgSummary('attack', true);
     if (!s) return '—';
     const v = this.attackMode === 'rise' ? s.meanRise
             : this.attackMode === 'abrupt' ? s.meanAbrupt
             : s.mean;
-    const d = v <= 0.15 ? 'Soft' : v <= 0.55 ? 'Medium' : 'Hard';
-    return `${Math.round(v * 100)}% · ${d}`;
+    const d = v <= 0.15 ? 'Gradual' : v <= 0.55 ? 'Medium' : 'Quick';
+    return (this._avgWindowSecs > 0 ? '' : 'Last ') + Math.round(v * 100) + '% · ' + d;
   }
 
   _weightReadout() {
-    const s = this._avgSummary('weight');
-    if (!s) return '—';
-    let v;
-    if (this.weightMode === 'tilt') v = s.meanTilt;
-    else if (this.weightMode === 'h1h2') v = 1 - normalizeAgainstRange(s.meanH1H2, H1H2_HEAVY_DB, H1H2_LIGHT_DB);
-    else v = s.mean;
-    v = Math.max(0, Math.min(1, v));
-    const d = v <= 0.35 ? 'Light' : v <= 0.6 ? 'Balanced' : 'Heavy';
-    return `${Math.round(v * 100)}% · ${d}`;
+    const value = this._avgSummary('weight')?.[this.weightMode];
+    const label = this.weightMode === 'h1h2' ? 'H1–H2' : 'High / low';
+    return label + ' · ' + (Number.isFinite(value) ? value.toFixed(1) : '—') + ' dB';
   }
 
-  // ============================================================
-  // EXPANDED METRICS — History tracking & rendering
-  // ============================================================
-
-  _pushMetricHistory() {
-    const m = this.analyzer.metrics;
-    const h = this._metricHistory;
-    const max = this._metricHistoryMax;
-
-    h.pitch.push(this.analyzer.smoothPitchHz);
-    // Presentation history (the expanded-metrics sparkline), so control. A frame with no
-    // reading pushes the last drawn presentation value rather than a 0 spike the user never
-    // produced; `_resDisplayValue` is null only before the first ever reading.
-    h.resonance.push(this._resDisplayValue != null ? this._resDisplayValue : 0);
-    h.bounce.push(m.bounce);
-    h.vowels.push(m.vowel);
-    h.attack.push(m.attack);
-    h.weight.push(m.weight);
-
-    for (const k of Object.keys(h)) {
-      const limit = (k === 'pitch' || k === 'bounce') ? this._metricHistoryMaxLong : max;
-      if (h[k].length > limit) h[k].shift();
-    }
-
-    // Vowel scatter plot: collect F1/F2 points during voiced speech
-    if (m.energy > 0.05 && this.analyzer.formantConfidence > 0.25 && this.analyzer.currentPitch > 0) {
-      const f1 = this.analyzer.smoothF1;
-      const f2 = this.analyzer.smoothF2;
-      this._vowelPlotPoints.push({ x: f2, y: f1 });
-      if (this._vowelPlotPoints.length > this._vowelPlotMax) this._vowelPlotPoints.shift();
+  _metricValue(metric) {
+    switch (metric) {
+      case 'pitch': return this._pitchReadout(true);
+      case 'resonance': return this._resonanceReadout(true);
+      case 'voicemap': return this._voiceMapReadout();
+      case 'bounce': return measuredPitch(this.analyzer) != null ? Math.round(this.analyzer.metrics.bounce * 100) + '% now' : '—';
+      case 'weight': return this._weightReadout();
+      case 'attack': return this._attackReadout();
+      case 'vowels': {
+        const point = this._vowelPlotPoints.at(-1);
+        return point && performance.now() / 1000 - point.t < 0.15 && measuredPitch(this.analyzer) != null
+          ? 'F1 ' + Math.round(point.y) + ' · F2 ' + Math.round(point.x) + ' Hz' : '—';
+      }
+      default: return '';
     }
   }
 
   _sizeExpandedCanvases() {
-    const ids = ['expCanvasPitch', 'expCanvasResonance', 'expCanvasBounce',
-                 'expCanvasVowels', 'expCanvasAttack', 'expCanvasWeight', 'expCanvasVoiceMap'];
-    for (const id of ids) {
-      const c = document.getElementById(id);
-      if (c) {
-        const r = c.getBoundingClientRect();
-        c.width = Math.round(r.width * devicePixelRatio);
-        c.height = Math.round(r.height * devicePixelRatio);
-      }
-    }
+    for (const canvas of document.querySelectorAll('.metric-card-canvas')) sizeChart(canvas);
+    this._lastChartPaint = -Infinity;
   }
 
   _sizePopupCanvas() {
-    const c = document.getElementById('metricPopupCanvas');
-    if (c) {
-      const r = c.getBoundingClientRect();
-      c.width = Math.round(r.width * devicePixelRatio);
-      c.height = Math.round(r.height * devicePixelRatio);
-    }
+    sizeChart(document.getElementById('metricPopupCanvas'));
+    this._lastChartPaint = -Infinity;
   }
 
   _updateExpandedMetrics() {
     if (!this.metersExpanded && !this.metricPopupOpen) return;
-    this._pushMetricHistory();
-    this._updateAttackOrb(this.analyzer.metrics.attack);
-
-    const m = this.analyzer.metrics;
-
-    if (this.metersExpanded) {
-      // Update expanded card values — windowed averages (visuals below stay live)
-      const pEl = document.getElementById('expValPitch');
-      if (pEl) pEl.textContent = this._pitchReadout(true);
-      const rEl = document.getElementById('expValResonance');
-      if (rEl) {
-        rEl.textContent = this._resonanceReadout(true);
-        const rs = this._avgSummary('resonance');
-        // Say what the number is built on, so a reading taken from four shaky frames is not
-        // presented with the same authority as one taken from a held vowel.
-        rEl.title = rs
-          ? `${rs.reliability} · ${rs.effectiveN.toFixed(1)} effective frames · ` +
-            `F1 ${Math.round(rs.meanF1)} Hz, F2 ${Math.round(rs.meanF2)} Hz · ` +
-            `method ${this.analyzer.activeResonanceMethod}`
-          : 'no confident formant frames yet';
-      }
-      const atkEl = document.getElementById('expValAttack');
-      if (atkEl) atkEl.textContent = this._attackReadout();
-      const wtEl = document.getElementById('expValWeight');
-      if (wtEl) wtEl.textContent = this._weightReadout();
-      const vmEl = document.getElementById('expValVoiceMap');
-      if (vmEl) vmEl.textContent = this._voiceMapReadout();
-
-      // Render each card canvas
-      this._drawLineGraph('expCanvasPitch', this._metricHistory.pitch, '#c084fc', 60, 400, true);
-      this._drawSpectrogram('expCanvasResonance');
-      this._drawLineGraph('expCanvasBounce', this._metricHistory.bounce, '#ff6b6b', 0, 1, false);
-      this._drawVowelPlot('expCanvasVowels');
-      this._drawOrb('expCanvasAttack', this._attackOrb.solidity, '#2ec4b6');
-      this._drawOrb('expCanvasWeight', m.weight, '#e06c9f');
-      this._drawVoiceMap('expCanvasVoiceMap');
-    }
-
-    // Render popup if open
+    const now = performance.now();
+    if (now - this._lastChartPaint < (this.lowMotion ? 160 : 50)) return;
+    this._lastChartPaint = now;
     if (this.metricPopupOpen) {
       this._renderPopupCanvas(this.metricPopupOpen);
       this._updatePopupValue(this.metricPopupOpen);
-    }
-  }
-
-  // ---- Drawing helpers for expanded cards ----
-
-  _drawLineGraph(canvasId, data, color, minVal, maxVal, isHz) {
-    const c = document.getElementById(canvasId);
-    if (!c || !data.length) return;
-    const ctx = c.getContext('2d');
-    const w = c.width, h = c.height;
-    ctx.clearRect(0, 0, w, h);
-
-    // Grid lines
-    ctx.strokeStyle = 'rgba(255,255,255,0.05)';
-    ctx.lineWidth = 1;
-    for (let i = 1; i < 4; i++) {
-      const y = (h / 4) * i;
-      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
-    }
-
-    // Data line
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 2 * devicePixelRatio;
-    ctx.lineJoin = 'round';
-    ctx.beginPath();
-    const range = maxVal - minVal || 1;
-    const xMax = Math.max(data.length, 2) - 1;
-    for (let i = 0; i < data.length; i++) {
-      const x = (i / xMax) * w;
-      const val = Math.max(minVal, Math.min(maxVal, data[i]));
-      const y = h - ((val - minVal) / range) * (h - 4) - 2;
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    }
-    ctx.stroke();
-
-    // Glow effect
-    ctx.strokeStyle = color;
-    ctx.globalAlpha = 0.15;
-    ctx.lineWidth = 6 * devicePixelRatio;
-    ctx.stroke();
-    ctx.globalAlpha = 1;
-
-    // Current value label
-    if (data.length > 0) {
-      const last = data[data.length - 1];
-      const lastY = h - ((Math.max(minVal, Math.min(maxVal, last)) - minVal) / range) * (h - 4) - 2;
-      ctx.fillStyle = color;
-      ctx.beginPath();
-      ctx.arc(w - 2, lastY, 3 * devicePixelRatio, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-
-  // Advance the vocal-attack orb's gas→solid animation. A rising edge of the (decaying) attack
-  // impulse marks a fresh onset; the orb then condenses toward that hardness at a speed
-  // proportional to it — a hard attack snaps solid almost instantly, a soft attack blooms
-  // slowly — before evaporating back to gas, ready for the next onset. The condensation *speed*
-  // (and the solidity it reaches) is the readable signal.
-  _updateAttackOrb(attackVal) {
-    const st = this._attackOrb;
-    const now = performance.now();
-    const dt = st.lastT ? Math.min(0.1, (now - st.lastT) / 1000) : 0.016;
-    st.lastT = now;
-    if (attackVal > st.prevAttack + 0.02) st.hardness = attackVal; // fresh onset captured
-    st.prevAttack = attackVal;
-    const a = st.hardness;
-    if (a > 0.01 && st.solidity < a - 0.005) {
-      const rate = Math.min(1, (1.5 + a * 12) * dt); // speed ∝ hardness
-      st.solidity += (a - st.solidity) * rate;
-    } else {
-      st.solidity += (0 - st.solidity) * Math.min(1, 2.2 * dt); // evaporate back to gas
-      st.hardness *= 0.96;
-    }
-  }
-
-  // Draw a single "gas → solid" orb for solidity ∈ [0,1]: a wide faint glow when gassy, a bright
-  // dense core with a crisp rim when solid. Used for the Vocal Attack and Weight visualizations
-  // (reads the canvas size, so it scales for both the small cards and the larger focus popup).
-  _drawOrb(canvasId, solidity, color) {
-    const c = document.getElementById(canvasId);
-    if (!c) return;
-    const ctx = c.getContext('2d');
-    const w = c.width, h = c.height;
-    ctx.clearRect(0, 0, w, h);
-    const s = Math.max(0, Math.min(1, solidity || 0));
-    const cx = w / 2, cy = h / 2;
-    const n = parseInt(color.slice(1), 16);
-    const r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
-    const rgba = (a) => `rgba(${r},${g},${b},${a})`;
-    const maxR = Math.min(w, h) * 0.42;
-
-    // Halo — wide and faint when gassy, tighter and brighter when solid
-    const haloR = maxR * (1.0 + (1 - s) * 0.8);
-    const haloA = 0.08 + s * 0.22;
-    const halo = ctx.createRadialGradient(cx, cy, maxR * 0.1, cx, cy, haloR);
-    halo.addColorStop(0, rgba(haloA));
-    halo.addColorStop(0.5, rgba(haloA * 0.4));
-    halo.addColorStop(1, rgba(0));
-    ctx.fillStyle = halo;
-    ctx.beginPath(); ctx.arc(cx, cy, haloR, 0, Math.PI * 2); ctx.fill();
-
-    // Core — emerges from the gas and brightens as it solidifies
-    const coreR = maxR * (0.30 + s * 0.55);
-    const coreA = 0.12 + s * 0.82;
-    const core = ctx.createRadialGradient(cx - coreR * 0.3, cy - coreR * 0.3, 0, cx, cy, coreR);
-    core.addColorStop(0, rgba(Math.min(1, coreA + 0.15)));
-    core.addColorStop(0.7, rgba(coreA));
-    core.addColorStop(1, rgba(coreA * (0.2 + s * 0.5)));
-    ctx.fillStyle = core;
-    ctx.beginPath(); ctx.arc(cx, cy, coreR, 0, Math.PI * 2); ctx.fill();
-
-    // Rim — only crisp once solid
-    if (s > 0.12) {
-      ctx.strokeStyle = rgba(0.2 + s * 0.6);
-      ctx.lineWidth = (0.5 + s * 1.5) * (window.devicePixelRatio || 1);
-      ctx.beginPath(); ctx.arc(cx, cy, coreR, 0, Math.PI * 2); ctx.stroke();
-    }
-  }
-
-  _drawSpectrogram(canvasId) {
-    const c = document.getElementById(canvasId);
-    if (!c) return;
-    const ctx = c.getContext('2d');
-    const w = c.width, h = c.height;
-
-    // Shift existing content left by 1 column
-    const imgData = ctx.getImageData(1, 0, w - 1, h);
-    ctx.putImageData(imgData, 0, 0);
-
-    // Draw new column on the right using frequency data
-    const fData = this.analyzer.frequencyData;
-    if (!fData || fData.length === 0) {
-      ctx.fillStyle = '#000';
-      ctx.fillRect(w - 1, 0, 1, h);
       return;
     }
+    for (const card of document.querySelectorAll('.metric-card')) {
+      const key = card.dataset.metric;
+      const value = card.querySelector('.metric-card-value');
+      const text = this._metricValue(key);
+      if (value && value.textContent !== text) value.textContent = text;
+      this._paintMetric(key, card.querySelector('canvas'));
+    }
+  }
 
-    // Map frequency bins to vertical pixels (low freq at bottom)
-    const binsToShow = Math.min(fData.length, 256); // focus on lower frequencies
-    for (let y = 0; y < h; y++) {
-      const binIdx = Math.floor(((h - y) / h) * binsToShow);
-      const dbVal = fData[binIdx] || -100;
-      // Map dB (-100 to 0) to intensity
-      const intensity = Math.max(0, Math.min(1, (dbVal + 100) / 80));
-      // Warm color map: black → blue → orange → gold
-      const r = Math.round(intensity * intensity * 255);
-      const g = Math.round(Math.pow(intensity, 3) * 200);
-      const b = Math.round(intensity * 180);
-      ctx.fillStyle = `rgb(${r},${g},${b})`;
-      ctx.fillRect(w - 1, y, 1, 1);
+  _paintMetric(key, canvas) {
+    if (key === 'vowels') this._drawVowelPlot(canvas.id);
+    else if (key === 'voicemap') this._drawVoiceMap(canvas.id);
+    else {
+      const series = key === 'weight' ? this.weightMode :
+        key === 'attack' && this.attackMode !== 'combined' ? this.attackMode : key;
+      drawHistory(canvas, this._metricHistory, series, performance.now() / 1000);
     }
   }
 
@@ -10080,14 +7671,14 @@ export class VoxBallGame {
       { label: 'AW', f2: 900, f1: 600 },
     ];
 
-    // F2 range: 600-2600, F1 range: 200-1000
-    const mapF2 = f2 => ((f2 - 600) / 2000) * w;
-    const mapF1 = f1 => ((f1 - 200) / 800) * h;
-
+    // Conventional vowel-space orientation. High F2 is on the left.
+    const mapF2 = f2 => clamp01((3500 - f2) / 3200) * w;
+    const mapF1 = f1 => clamp01((f1 - 100) / 1200) * h;
+    const dpr = c.chartScale || 1;
     // Reference labels
-    ctx.font = `${8 * devicePixelRatio}px "Space Mono", monospace`;
+    ctx.font = `${12 * dpr}px "Space Mono", monospace`;
     ctx.textAlign = 'center';
-    ctx.fillStyle = 'rgba(255,255,255,0.2)';
+    ctx.fillStyle = '#b7bdda';
     for (const v of vowels) {
       const vx = mapF2(v.f2);
       const vy = mapF1(v.f1);
@@ -10101,21 +7692,12 @@ export class VoxBallGame {
       const size = 2 + (i / pts.length) * 2;
       ctx.fillStyle = `rgba(107, 203, 119, ${alpha})`;
       ctx.beginPath();
-      ctx.arc(mapF2(pts[i].x), mapF1(pts[i].y), size * devicePixelRatio, 0, Math.PI * 2);
+      ctx.arc(mapF2(pts[i].x), mapF1(pts[i].y), size * dpr, 0, Math.PI * 2);
       ctx.fill();
     }
   }
 
   // ---- Voice Map (pitch × resonance constellation) ----
-  // A 2D view of the session on the pitch(log-Hz, Y) × resonance(X) plane. Design language is
-  // the game's, not a lab plot: the live voice is a glowing comet (head vividness = frame
-  // confidence, the same trust-aware dimming the ball uses), the session history is a firefly
-  // cloud tinted by each moment's own blended score, the dashed ellipse is the ±1 SD "home
-  // zone", and the dashed rectangle is the user's own practice zone derived from their
-  // pitch/resonance vibration rules. The faint background tint is the app's OWN gender model
-  // (computeGenderScore) evaluated across the plane — the same score that drives the ball hue —
-  // which also makes the falsetto corner visible: high pitch over dark resonance never turns pink.
-
   _voiceMapStatsFresh() {
     const t = performance.now() / 1000;
     if (!this._voiceMapStats || t - this._voiceMapStatsAt > 1) {
@@ -10125,51 +7707,10 @@ export class VoxBallGame {
     return this._voiceMapStats;
   }
 
-  // format: 'card' keeps the header on one line; 'popup' spells the stats out.
-  _voiceMapReadout(format = 'card') {
+  _voiceMapReadout() {
     const s = this._voiceMapStatsFresh();
     if (!s || s.n < 10) return '—';
-    const hz = Math.round(s.medianHz);
-    const pct = Math.round(s.medianRes * 100);
-    return format === 'popup' ? `med ${hz} Hz · res ${pct}%` : `${hz}Hz·${pct}%`;
-  }
-
-  // Ambient perception field behind the map, cached per size + palette. Painted at low
-  // resolution and upscaled with smoothing so it reads as a soft glow, not a heat map.
-  _voiceMapBackground(w, h, minHz, maxHz) {
-    const key = `${w}x${h}:${this.colorblindMode ? 'cb' : 'std'}`;
-    const cached = this._voiceMapBgCache.get(key);
-    if (cached) return cached;
-    const cols = 40, rows = 28;
-    const off = document.createElement('canvas');
-    off.width = cols; off.height = rows;
-    const octx = off.getContext('2d');
-    for (let ry = 0; ry < rows; ry++) {
-      const yPos = 1 - (ry + 0.5) / rows; // top row = high pitch
-      const hz = minHz * Math.pow(maxHz / minHz, yPos);
-      for (let cx = 0; cx < cols; cx++) {
-        const res = (cx + 0.5) / cols;
-        const score = computeGenderScore({ pitchHz: hz, resonance: res, pitchConfidence: 1, formantConfidence: 1 });
-        const hue = genderScoreToHue(score, this.colorblindMode);
-        // Slightly stronger tint toward the decisive corners, near-neutral in the middle.
-        // Large canvases (the focus popup) get a modest boost — the same alpha spread over
-        // a big area reads flatter than on the small card.
-        const boost = h / (devicePixelRatio || 1) > 160 ? 1.35 : 1;
-        octx.fillStyle = `hsla(${hue}, 60%, 45%, ${(0.10 + 0.10 * Math.abs(score - 0.5) * 2) * boost})`;
-        octx.fillRect(cx, ry, 1, 1);
-      }
-    }
-    const bg = document.createElement('canvas');
-    bg.width = w; bg.height = h;
-    const bctx = bg.getContext('2d');
-    bctx.imageSmoothingEnabled = true;
-    bctx.drawImage(off, 0, 0, w, h);
-    // Bound the cache: resizes and palette flips mint new keys; keep only the recent few.
-    if (this._voiceMapBgCache.size >= 4) {
-      this._voiceMapBgCache.delete(this._voiceMapBgCache.keys().next().value);
-    }
-    this._voiceMapBgCache.set(key, bg);
-    return bg;
+    return 'Median ' + Math.round(s.medianHz) + ' Hz · ' + Math.round(s.medianRes * 100) + '%';
   }
 
   _drawVoiceMap(canvasId) {
@@ -10177,13 +7718,13 @@ export class VoxBallGame {
     if (!c || !c.width) return;
     const ctx = c.getContext('2d');
     const w = c.width, h = c.height;
-    const dpr = devicePixelRatio || 1;
-    const MIN_HZ = 80, MAX_HZ = 400;
+    const dpr = c.chartScale || 1;
+    const MIN_HZ = 50, MAX_HZ = 600;
     const TRAIL_SECS = 4;
     // The card and the focus popup share this renderer; the popup earns slightly larger
     // type and the resonance tick percentages that would be clutter at card size.
     const large = h / dpr > 160;
-    const fontPx = (large ? 10 : 8) * dpr;
+    const fontPx = (large ? 13 : 11) * dpr;
     // Mark sizes scale with the canvas (floored at dpr) so fireflies/comet keep the same
     // visual proportion on the small card and the large focus popup.
     const sz = Math.max(dpr, Math.min(w, h) / 150);
@@ -10191,7 +7732,7 @@ export class VoxBallGame {
     const Y = (hz) => (1 - pitchHzToLogPosition(hz, MIN_HZ, MAX_HZ)) * h;
 
     ctx.clearRect(0, 0, w, h);
-    ctx.drawImage(this._voiceMapBackground(w, h, MIN_HZ, MAX_HZ), 0, 0);
+    const tint = p => this.colorblindMode ? 215 - p.res * 161 : 240 + p.res * 155;
 
     // Log-pitch gridlines + Hz labels (equal vertical steps = equal musical intervals).
     // Labels sit ON the line, right-aligned in a quiet left gutter, so they read as part
@@ -10202,37 +7743,37 @@ export class VoxBallGame {
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     const gutter = 3 * dpr;
-    for (const hz of [100, 150, 200, 300]) {
+    for (const hz of [100, 200, 400]) {
       const y = Y(hz);
-      const label = hz === 300 ? '300 Hz' : `${hz}`;
+      const label = hz === 400 ? '400 Hz' : `${hz}`;
       const tw = ctx.measureText(label).width;
       ctx.beginPath(); ctx.moveTo(gutter * 2 + tw, y); ctx.lineTo(w, y); ctx.stroke();
-      ctx.fillStyle = 'rgba(255,255,255,0.22)';
+      ctx.fillStyle = '#b4bad4';
       ctx.fillText(label, gutter, y);
     }
-    // Resonance axis: ticks plus the app's own dark→bright vocabulary at the corners.
+    // Resonance position on the active control range.
     for (const r of [0.25, 0.5, 0.75]) {
       const x = X(r);
       ctx.beginPath(); ctx.moveTo(x, h); ctx.lineTo(x, h - 4 * dpr); ctx.stroke();
       if (large) {
-        ctx.fillStyle = 'rgba(255,255,255,0.16)';
+        ctx.fillStyle = '#b4bad4';
         ctx.textAlign = 'center';
         ctx.fillText(`${Math.round(r * 100)}`, x, h - 8 * dpr);
       }
     }
     ctx.textBaseline = 'alphabetic';
-    ctx.fillStyle = 'rgba(255,255,255,0.20)';
+    ctx.fillStyle = '#b4bad4';
     ctx.textAlign = 'left';
-    ctx.fillText('← darker', gutter, h - 3 * dpr);
+    ctx.fillText('0%', gutter, h - 3 * dpr);
     ctx.textAlign = 'right';
-    ctx.fillText('brighter →', w - gutter, h - 3 * dpr);
+    ctx.fillText('100%', w - gutter, h - 3 * dpr);
 
     // Personal practice zone from the user's own pitch/resonance vibration rules
     // A SUSPENDED rule does not draw a target zone. The zone is the user's own goal read off
     // their alert thresholds, and a threshold whose metric they have not re-confirmed is not a
     // goal on this scale — drawing it would be the silent reinterpretation §3.5 forbids, in
     // pixels instead of haptics.
-    const zone = voiceMapZoneFromRules((this.vibration?.rules || []).filter((r) => ruleMayFire(r)));
+    const zone = voiceMapZoneFromRules((this.vibration?.rules || []).filter((r) => this._ruleOnCurrentScale(r)));
     if (zone) {
       const x0 = zone.resMin != null ? X(zone.resMin) : 0;
       const x1 = zone.resMax != null ? X(zone.resMax) : w;
@@ -10249,14 +7790,11 @@ export class VoxBallGame {
     const pts = this._voiceMapPoints;
     const now = performance.now() / 1000;
 
-    // Firefly cloud — every confident sample this session, each tinted by the score the
-    // app read at that moment, so the cloud itself shows how each region was perceived.
-    // Additive blending makes dense regions glow brighter instead of smearing into mud,
-    // and a slow age fade (full → 30% over ~5 min) keeps recent practice the brightest.
+    // Density and age are visible independently of color.
     ctx.globalCompositeOperation = 'lighter';
     for (const p of pts) {
       const ageFade = Math.max(0.3, 1 - (now - p.t) / 300);
-      const hue = genderScoreToHue(p.score, this.colorblindMode);
+      const hue = tint(p);
       ctx.fillStyle = `hsla(${hue}, 80%, 60%, ${(0.04 + 0.10 * p.w) * ageFade})`;
       ctx.beginPath();
       ctx.arc(X(p.res), Y(p.hz), 1.1 * sz, 0, Math.PI * 2);
@@ -10292,7 +7830,7 @@ export class VoxBallGame {
       if (age > TRAIL_SECS) break;
       if (p1.t - p0.t > 0.5) continue;
       const k = Math.pow(1 - age / TRAIL_SECS, 1.4);
-      const hue = genderScoreToHue(p1.score, this.colorblindMode);
+      const hue = tint(p1);
       ctx.strokeStyle = `hsla(${hue}, 85%, 65%, ${0.06 + 0.40 * k})`;
       ctx.lineWidth = (0.5 + 2.5 * k) * sz;
       ctx.beginPath();
@@ -10302,48 +7840,41 @@ export class VoxBallGame {
     }
     ctx.globalCompositeOperation = 'source-over';
 
-    // Comet head — glowing orb at the live position; vividness = frame confidence, and it
-    // fades out over ~1.5 s of silence instead of lingering stale.
+    // The highlighted point requires a current measurement.
     const head = pts.length ? pts[pts.length - 1] : null;
     if (head) {
       const age = now - head.t;
-      if (age < 1.5) {
-        const fade = 1 - age / 1.5;
+      if (age < 0.18 && measuredResonance(this.analyzer) != null) {
         const conf = clamp01(this.analyzer.frameConfidence);
-        const hue = genderScoreToHue(head.score, this.colorblindMode);
+        const hue = tint(head);
         const hx = X(head.res), hy = Y(head.hz);
         const r = (4 + 3 * conf) * sz;
         const glow = ctx.createRadialGradient(hx, hy, 0, hx, hy, r * 2.4);
-        glow.addColorStop(0, `hsla(${hue}, 90%, 72%, ${(0.35 + 0.55 * conf) * fade})`);
-        glow.addColorStop(0.55, `hsla(${hue}, 90%, 60%, ${0.18 * fade})`);
+        glow.addColorStop(0, `hsla(${hue}, 90%, 72%, ${0.35 + 0.55 * conf})`);
+        glow.addColorStop(0.55, `hsla(${hue}, 90%, 60%, ${0.18})`);
         glow.addColorStop(1, `hsla(${hue}, 90%, 55%, 0)`);
         ctx.fillStyle = glow;
         ctx.beginPath(); ctx.arc(hx, hy, r * 2.4, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = `hsla(${hue}, 95%, 78%, ${(0.5 + 0.5 * conf) * fade})`;
+        ctx.fillStyle = `hsla(${hue}, 95%, 78%, ${0.5 + 0.5 * conf})`;
         ctx.beginPath(); ctx.arc(hx, hy, r * 0.55, 0, Math.PI * 2); ctx.fill();
       }
     }
 
     // Empty state
     if (pts.length < 5) {
-      ctx.fillStyle = 'rgba(255,255,255,0.25)';
+      ctx.fillStyle = '#c5c9e4';
       ctx.textAlign = 'center';
       ctx.font = `${Math.round(9 * sz)}px "Space Mono", monospace`;
-      ctx.fillText('speak — the map lights up', w / 2, h / 2);
+      ctx.fillText('Waiting for both readings', w / 2, h / 2);
     }
   }
 
-  // Reset the Voice Map for a new speaker: clear this session's cloud/home-zone and drop the
-  // per-speaker pitch/tilt/resonance calibration so the next person's map starts blank and
-  // recalibrates to their own voice. The room's noise calibration is kept. Gives brief button
-  // feedback since it's a one-tap action (no modal — the whole point is fast speaker switching).
-  _resetVoiceMapForNewSpeaker(btn) {
-    this._voiceMapPoints = [];
+  // Clearing one chart must leave calibration and session totals alone.
+  _clearVoiceMap(btn) {
+    this._voiceMapPoints.length = 0;
     this._voiceMapStats = null;
     this._voiceMapStatsAt = 0;
     this._voiceMapLastPush = 0;
-    this.smoothGenderScore = 0.5;
-    this.analyzer.resetSpeakerProfiles();
 
     // Repaint the map + readouts immediately so the reset is visible even before the next frame.
     if (this.metricPopupOpen === 'voicemap') {
@@ -10355,7 +7886,7 @@ export class VoxBallGame {
 
     if (btn) {
       const original = btn.textContent;
-      btn.textContent = '✓ Reset — new speaker, speak to recalibrate';
+      btn.textContent = 'Map cleared';
       btn.disabled = true;
       setTimeout(() => { btn.textContent = original; btn.disabled = false; }, 1600);
     }
@@ -10372,85 +7903,57 @@ export class VoxBallGame {
     // Tag the popup so per-metric layout (e.g. the Voice Map's wider frame + tall canvas) applies.
     if (popup) popup.dataset.metric = metric;
 
-    const descriptions = {
-      pitch: 'Displays the current fundamental frequency (F0). The color-coded slider shows your position in the pitch range. The line graph shows pitch stability and range over time.',
-      resonance: 'Shows a real-time spectrogram tracking formant frequencies (F1, F2). The "Q" value indicates the sharpness of the resonance filter (Harmonic Envelope).',
-      bounce: 'A stylized wave graph measuring prosodic inflection or "melody" in speech. Higher values suggest more dynamic pitch variation rather than monotonic delivery.',
-      vowels: 'A vowel space plot (F1 vs F2) showing the brightness or darkness of vowel sounds like "EE" and "AH." Tracks resonance shifts during articulation.',
-      attack: 'Vocal attack measures onset hardness — how steeply your voice rises into phonation. High = crisp glottal onsets; low = soft, breathy, gradual starts.',
-      weight: 'Vocal weight is perceived heaviness from spectral tilt. High = thick, heavy, buzzy tone; low = light, bright, breathy tone.',
-      voicemap: 'Height = pitch, left–right = resonance (darker → brighter). The comet is your voice now; fireflies show everywhere it’s been this session, and the dashed ring is your home zone. Set a pitch or resonance alert to add a target box.',
+    const copy = {
+      pitch: ['Pitch', 'Pitch is how high or low your voice sounds. The marker follows the current fundamental frequency from 50 to 600 Hz. Equal steps on the chart cover equal musical intervals. Try a comfortable phrase twice and listen for how the ending moves.'],
+      resonance: ['Resonance', 'The marker follows estimated formant spacing, a cue to vocal resonance. The percentage is a position in the selected range. Vowel, pitch, microphone and noise can change the result. Compare the same phrase at a similar pitch. If the line has gaps, record a take for a second analysis.'],
+      bounce: ['Inflection', 'This relative cue rises with recent pitch movement. Try a statement and a question using the same words. Either amount of movement can suit your goal.'],
+      vowels: ['Vowels', 'Dots show recent estimates of the first two formants, F1 and F2. Higher F1 is lower on the plot. Higher F2 is to the left. The letter pairs are approximate English examples and vary with speaker and accent.'],
+      spectrum: ['Spectrogram', 'The chart shows sound energy after input filtering. Time runs left to right and frequency rises from 0 to 5,000 Hz. Brighter bands have more energy. They can be individual harmonics, background sounds or resonances.'],
+      attack: ['Voice onset', 'Each dot represents the start of a voiced sound. Higher values suggest a quicker rise in volume. A consonant, a change of distance or microphone processing can change this cue. It cannot measure strain.'],
+      weight: ['Tone balance', 'Compare the same vowel at a similar pitch and distance from the microphone. The high / low ratio compares energy at 2.5–5 kHz with energy near the first few harmonics. H1–H2 compares the levels of the first two harmonics. Neither measures vocal effort or fold thickness.'],
+      voicemap: ['Voice map', 'Pitch rises vertically and resonance position increases to the right. Dots show recent paired measurements. The bright dot follows the latest pair. The ellipse shows typical variation. A rectangle shows your chosen alert thresholds, if set. Clearing the map keeps your calibration and session totals.'],
     };
-
-    const colors = {
-      pitch: '#c084fc', resonance: '#ffaa44', bounce: '#ff6b6b',
-      vowels: '#6bcb77', attack: '#2ec4b6', weight: '#e06c9f',
-      voicemap: '#7fd4ff',
-    };
-
-    title.textContent = metric === 'voicemap' ? 'VOICE MAP' : metric.toUpperCase();
-    title.style.color = colors[metric] || '#fff';
-    desc.textContent = descriptions[metric] || '';
-
+    [title.textContent, desc.textContent] = copy[metric];
     backdrop.classList.add('show');
-    // Allow layout, then size canvas
-    requestAnimationFrame(() => this._sizePopupCanvas());
+    popup.scrollTop = 0;
+    this._updatePopupValue(metric);
+    this.dialogManager.activate(popup, {
+      initialFocus: document.getElementById('metricPopupClose'),
+      onEscape: () => this._closeMetricPopup(),
+    });
+    this._sizePopupCanvas();
+    this._renderPopupCanvas(metric);
   }
 
   _closeMetricPopup() {
     this.metricPopupOpen = null;
-    const backdrop = document.getElementById('metricPopupBackdrop');
-    backdrop.classList.remove('show');
+    this.dialogManager.deactivate(document.getElementById('metricPopup'));
+    document.getElementById('metricPopupBackdrop').classList.remove('show');
+    this._lastChartPaint = -Infinity;
   }
 
   _updatePopupValue(metric) {
-    const el = document.getElementById('metricPopupValue');
-    if (!el) return;
-
-    const colors = {
-      pitch: '#c084fc', resonance: '#ffaa44', bounce: '#ff6b6b',
-      vowels: '#6bcb77', attack: '#2ec4b6', weight: '#e06c9f',
-      voicemap: '#7fd4ff',
+    const value = document.getElementById('metricPopupValue');
+    const caption = document.getElementById('metricPopupWindow');
+    const average = this._avgWindowSecs > 0 ? this._avgWindowSecs + 's average' : 'Live';
+    const scale = this.analyzer.resonanceProfileV2 ? 'Your range' : 'Default range';
+    const labels = {
+      pitch: average + ' · Chart shows the last 10s',
+      resonance: average + ' · ' + scale + ' · Last 10s',
+      bounce: 'Live · Last 10s',
+      attack: (this._avgWindowSecs ? average : 'Last onset within 2s') + ' · Last 10s',
+      weight: average + ' · Last 10s',
+      vowels: 'Live · Up to 80 recent measurements',
+      spectrum: 'Last 5s · Frequency in Hz',
+      voicemap: scale + ' · Up to 90s of paired readings',
     };
-    el.style.color = colors[metric] || '#fff';
-
-    switch (metric) {
-      case 'pitch': el.textContent = this._pitchReadout(true); break;
-      case 'resonance': el.textContent = this._resonanceReadout(true); break;
-      // Bounce/Vowels: percentage readouts removed — the chart below is the readout.
-      case 'bounce': el.textContent = ''; break;
-      case 'vowels': el.textContent = ''; break;
-      case 'attack': el.textContent = this._attackReadout(); break;
-      case 'weight': el.textContent = this._weightReadout(); break;
-      case 'voicemap': el.textContent = this._voiceMapReadout('popup'); break;
-    }
+    const text = this._metricValue(metric);
+    if (value.textContent !== text) value.textContent = text;
+    if (caption.textContent !== labels[metric]) caption.textContent = labels[metric];
   }
 
   _renderPopupCanvas(metric) {
-    const canvasId = 'metricPopupCanvas';
-    switch (metric) {
-      case 'pitch':
-        this._drawLineGraph(canvasId, this._metricHistory.pitch, '#c084fc', 60, 400, true);
-        break;
-      case 'resonance':
-        this._drawSpectrogram(canvasId);
-        break;
-      case 'bounce':
-        this._drawLineGraph(canvasId, this._metricHistory.bounce, '#ff6b6b', 0, 1, false);
-        break;
-      case 'vowels':
-        this._drawVowelPlot(canvasId);
-        break;
-      case 'attack':
-        this._drawOrb(canvasId, this._attackOrb.solidity, '#2ec4b6');
-        break;
-      case 'weight':
-        this._drawOrb(canvasId, this.analyzer.metrics.weight, '#e06c9f');
-        break;
-      case 'voicemap':
-        this._drawVoiceMap(canvasId);
-        break;
-    }
+    this._paintMetric(metric, document.getElementById('metricPopupCanvas'));
   }
 }
 

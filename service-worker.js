@@ -1,17 +1,57 @@
 const CACHE_PREFIX = 'prosodyball-shell-';
-const CACHE_NAME = `${CACHE_PREFIX}v11`;
+const CACHE_NAME = `${CACHE_PREFIX}v42`;
 const APP_SHELL = [
   './',
   './index.html',
+  './phone.html',
+  './phone-mic.js',
+  './phone.css',
+  './phone-link.js',
+  './phone-pairing.js',
+  './vendor/qrcode-generator.js',
+  './practice.css',
+  './meters.css',
+  './utilities.css',
+  './teleprompter.css',
+  './teleprompter.js',
+  './delay-panel.js',
+  './calibration.css',
+  './settings.css',
+  './settings-view.js',
+  './practice-targets.css',
+  './practice-targets.js',
+  './session-summary.css',
+  './clips.js',
+  './clips.css',
+  './session-summary.js',
+  './meter-charts.js',
+  './icons/practice-orbit.svg',
+  './fonts/outfit.woff2',
+  './fonts/space-mono.woff2',
+  './fonts/space-mono-bold.woff2',
   './app.js',
+  './live-feedback.js',
+  './voice-scene.js',
+  './voice-color.js',
+  './formant-estimator.js',
+  './pulse-weighting.js',
   './audio-capture.js',
   './audio-spectrum.js',
   './capture-worklet.js',
   './recording-lifecycle.js',
+  './recording-analysis.js',
+  './take-alignment.js',
+  './recording-analysis-worker.js',
+  './recording-review-client.js',
+  './recording-review.js',
+  './review-listening.js',
+  './recording-review.css',
   './dsp-utils.js',
   './dsp-constants.generated.js',
   './speech-gate.js',
   './phrase-coach.js',
+  './guided-practice.js',
+  './guided-practice.css',
   './speech-feedback.js',
   './performance-monitor.js',
   './calibration-wizard.js',
@@ -27,8 +67,8 @@ const APP_SHELL = [
   './pitch-estimator.js',
   './pitch-analysis-worker.js',
   './pwa.js',
-  './scroll-cue.js',
   './safe-storage.js',
+  './guest-session.js',
   './manifest.webmanifest',
   './icons/app-icon.svg',
   './icons/icon-192.png',
@@ -59,7 +99,9 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(fetch(event.request).catch(async () => {
       // Hosts commonly redirect index.html to the directory URL. A navigation in
       // manual redirect mode rejects a cached response that followed a redirect.
-      const page = await caches.match('./index.html') || await caches.match('./');
+      const phone = new URL(event.request.url).pathname.endsWith('/phone.html');
+      const page = phone ? await caches.match('./phone.html')
+        : await caches.match('./index.html') || await caches.match('./');
       if (!page?.redirected) return page;
       return new Response(page.body, { status: page.status, statusText: page.statusText, headers: page.headers });
     }));

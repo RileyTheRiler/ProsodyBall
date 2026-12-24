@@ -52,7 +52,7 @@ export function correctOctaveError(cmnd, bestTau, { maxPeriod, relaxedThreshold 
 
 export async function ensureAudioContextRunning(ctx) {
   if (!ctx) return { ok: false };
-  if (ctx.state === 'suspended') {
+  if (ctx.state === 'suspended' || ctx.state === 'interrupted') {
     try {
       await ctx.resume();
     } catch (e) {
@@ -1434,21 +1434,80 @@ export function resonanceAbsoluteV2(deltaFScaleHz, referenceDeltaFHz = RESONANCE
 // a mean would carry into the pooled value in proportion to its size. Weights are the
 // caller's per-frame confidence, so unreliable frames dilute rather than vote.
 //
+// While holding one vowel, a consistent movement of the lower and upper
+// formants together can be evidence that spacing changed. A change in one
+// pole, or two unrelated vowel shapes, is insufficient. Compare two short
+// runs, leaving time between them for the tracker to settle.
+function coherentShift(pool) {
+  const n = pool.length;
+  if (n < 16) return false;
+  const first = pool[n - 16], last = pool[n - 1];
+  const shift = last.deltaF / first.deltaF - 1;
+  if (Math.abs(shift) < 0.04) return false;
+  for (let i = 0; i < 4; i++) {
+    const before = pool[n - 16 + i], after = pool[n - 4 + i];
+    if (before.recentWeight !== before.weight || !before.pattern || !after.pattern) return false;
+    if (Math.abs(after.deltaF / before.deltaF - 1 - shift) > 0.03) return false;
+    for (let k = 0; k < 3; k++) {
+      const change = after.pattern[k] / before.pattern[k] - 1;
+      // F1 can stay pinned near a low harmonic. Require both F2 and
+      // F3 to move in the same direction and give F1 a wider tolerance.
+      if (k > 0 && change / shift < 0.4) return false;
+      if (Math.abs(change - shift) > (k === 0 ? 0.1 : 0.05)) return false;
+    }
+  }
+  return true;
+}
+
+// Keep the long reference intact for vowel comparisons. After a gap or a
+// supported change, the older fits together have at most one ordinary vote
+// on the live meter. During a sustained sound the full window damps noise.
+export function addScaleFit(pool, { deltaF, weight, accepted }, afterGap) {
+  const pattern = accepted[0] && accepted[1] && accepted[2] ? accepted : null;
+  pool.push({ deltaF, weight, recentWeight: weight, pattern });
+  const end = afterGap ? pool.length - 1 : coherentShift(pool) ? pool.length - 4 : 0;
+  for (let i = 0; i < end; i++) pool[i].recentWeight /= end;
+}
+
 // Returns 0 when the window holds too little to pool — an explicit "no scale yet",
 // which callers must not read as "a very short tract".
-export function poolFormantScale(entries, { minSamples = 8 } = {}) {
-  if (!Array.isArray(entries)) return { deltaF: 0, n: 0, weight: 0 };
-  const usable = entries.filter((e) => e && e.deltaF > 0 && e.weight > 0);
-  if (usable.length < minSamples) return { deltaF: 0, n: usable.length, weight: 0 };
-  const sorted = usable.slice().sort((a, b) => a.deltaF - b.deltaF);
+export function poolFormantScale(entries, { minSamples = 8, includeRecent = false } = {}) {
+  const sorted = Array.isArray(entries)
+    ? entries.filter((e) => e && e.deltaF > 0 && e.weight > 0)
+    : [];
+  if (sorted.length < Math.max(1, minSamples)) {
+    const empty = { deltaF: 0, n: sorted.length, weight: 0 };
+    if (includeRecent) empty.recentDeltaF = 0;
+    return empty;
+  }
+  sorted.sort((a, b) => a.deltaF - b.deltaF);
   const total = sorted.reduce((s, e) => s + e.weight, 0);
+  const result = { deltaF: scaleMedian(sorted, total), n: sorted.length, weight: total };
+  if (includeRecent) {
+    // The vowel comparison needs the longer reference above. The live
+    // meter uses the same accepted fits, with less weight on older audio.
+    // Keep any one isolated fit below half the vote, even after a gap.
+    // Cap only for this calculation so the next fit can corroborate it.
+    let recent = 0, largest = 0;
+    for (const e of sorted) {
+      if (!(e.recentWeight > 0)) return { ...result, recentDeltaF: 0 };
+      recent += e.recentWeight;
+      largest = Math.max(largest, e.recentWeight);
+    }
+    const limit = (recent - largest) / 2;
+    const sum = sorted.reduce((s, e) => s + Math.min(limit, e.recentWeight), 0);
+    result.recentDeltaF = sum > 0 ? scaleMedian(sorted, sum, limit) : 0;
+  }
+  return result;
+}
+
+function scaleMedian(sorted, total, recentLimit = null) {
   let acc = 0;
   for (const e of sorted) {
-    acc += e.weight;
-    if (acc >= total / 2) return { deltaF: e.deltaF, n: sorted.length, weight: total };
+    acc += recentLimit == null ? e.weight : Math.min(recentLimit, e.recentWeight);
+    if (acc >= total / 2) return e.deltaF;
   }
-  const last = sorted[sorted.length - 1];
-  return { deltaF: last.deltaF, n: sorted.length, weight: total };
+  return sorted.at(-1).deltaF;
 }
 
 // --- resonanceAbsolute v1, as a pure function ------------------------------

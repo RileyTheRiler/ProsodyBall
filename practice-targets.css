@@ -1,0 +1,139 @@
+.meter-band {
+  position: absolute;
+  top: -5px;
+  bottom: -5px;
+  border: 2px solid var(--mint);
+  border-radius: 4px;
+  box-shadow: 0 0 0 1px #101323, inset 0 0 0 1px #101323;
+  min-width: 3px;
+}
+#vibPanel {
+  --target-pad: clamp(12px, 3vw, 20px);
+  position: fixed;
+  z-index: var(--z-dropdown);
+  display: none;
+  top: calc(var(--safe-t) + 12px);
+  right: calc(var(--safe-r) + 10px);
+  width: min(448px, calc(100% - var(--safe-l) - var(--safe-r) - 20px));
+  max-height: calc(100vh - var(--safe-t) - var(--safe-b) - 24px);
+  max-height: calc(100dvh - var(--safe-t) - var(--safe-b) - 24px);
+  padding: 0 var(--target-pad) var(--target-pad);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-top: 78px;
+  border: 1px solid #4d526d;
+  border-radius: 20px;
+  background: #171a2d;
+  color: var(--ink);
+  box-shadow: 0 24px 90px #020311b3;
+  text-align: left;
+  font: 400 1rem/1.45 Outfit, sans-serif;
+  touch-action: pan-y;
+}
+#vibPanel.show { display: block; }
+#vibPanel [hidden] { display: none; }
+#vibPanel p { color: var(--soft); font-size: 0.94rem; margin: 8px 0 0; }
+#vibPanel p:empty { display: none; }
+#vibPanel .vib-panel-header, .target-alerts, .vib-rule-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: space-between;
+}
+#vibPanel .vib-panel-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 8px 0;
+  margin-bottom: 12px;
+  background: #171a2d;
+  border-bottom: 1px solid var(--edge);
+}
+#vibPanel h3 { margin: 0; font-size: 1.32rem; font-weight: 600; line-height: 1.15; }
+#vibPanel h4 { margin: 16px 0 4px; font-size: 1.1rem; font-weight: 550; }
+#vibPanel :where(button,input[type=number],select) {
+  font: inherit;
+  font-size: 1rem;
+  line-height: 1.2;
+  min-height: 44px;
+  border-radius: 10px;
+  color: var(--ink);
+  background-color: var(--control);
+  border: 1px solid #59617f;
+  padding: 6px 10px;
+  min-width: 0;
+  width: 100%;
+  margin: 0;
+  touch-action: manipulation;
+}
+#vibPanel :is(button,select,label,input[type=checkbox]) { cursor: pointer; }
+#vibPanel :is(button,input,select):focus-visible { outline: 3px solid var(--focus); outline-offset: 1px; }
+#vibPanel button { font-weight: 550; }
+#vibPanel button:disabled { opacity: .6; }
+#vibPanel button:is(:hover,:active):enabled { border-color: var(--mint); }
+#vibPanel #vibCloseBtn, #vibPanel .vib-rule-del {
+  width: 44px;
+  flex: none;
+  font-size: 1.5rem;
+  padding: 0;
+  background: transparent;
+}
+#vibPanel .vib-rule-del { color: var(--warm); border-color: transparent; }
+#vibRangeForm, .vib-rule {
+  padding: 12px;
+  background: #101324;
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+  margin-top: 12px;
+}
+#vibPanel .target-field, .target-actions, .vib-rule-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: 10px;
+  color: var(--soft);
+  font-size: 0.93rem;
+}
+.target-field + .target-field, #vibPanel #vibAddRule, #vibPanel .vib-confirm-btn { margin-top: 12px; }
+.target-actions { margin-top: 10px; align-items: stretch; }
+.target-field > span { text-align: right; justify-self: end; align-self: center; }
+#vibPanel strong { color: var(--mint); font: 700 1rem "Space Mono", monospace; }
+#vibPanel #vibReading { display: block; font-size: 1.25rem; }
+#vibPanel .target-field :is(select,input) { display: block; margin-top: 4px; }
+#vibBounds { display: block; color: var(--soft); font-size: .875rem; margin-top: 4px; }
+#vibPanel #vibAddRange { color: #101324; background: var(--lilac); }
+#vibPanel #vibAddRange:hover { background: #d4c6ff; }
+#vibPanel #vibStatus, #vibPanel #vibTestStatus { color: var(--mint); }
+#vibPanel .vib-rule-notice, #vibPanel #vibConflict, #vibPanel .vib-input-error { color: #ffc28a; }
+.target-alerts { margin: 16px 0 6px; }
+#vibPanel #vibTestBtn { width: auto; }
+#vibPanel label:has(input[type=checkbox]), .vib-rule-fields label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+}
+#vibPanel input[type=checkbox] { width: 21px; height: 21px; accent-color: var(--mint); flex: none; }
+.vib-rule { padding-top: 6px; }
+.vib-rule-unit { flex: none; white-space: nowrap; }
+.vib-rule-fields label { min-width: 0; }
+.vib-rule-top { margin-bottom: 6px; flex-wrap: wrap; }
+.vib-rule-top > span { font-size: .9rem; color: var(--soft); }
+.vib-rule.tripped { border-color: var(--warm); }
+.vib-rule.tripped strong { color: var(--warm); }
+.vib-rule-fields { grid-template-columns: minmax(0,1fr) 102px 116px; align-items: center; }
+@media (max-width: 454px) {
+  .vib-rule-fields { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .vib-rule-fields .vib-metric { grid-column: 1 / -1; }
+  .target-alerts { flex-wrap: wrap; }
+  #vibPanel .vib-rule-fields :is(select,input) { padding-inline: 5px; }
+}
+@media (max-width: 345px) {
+  #vibPanel { --target-pad: 9px; }
+  .vib-rule, #vibRangeForm { padding: 8px; }
+  #vibPanel .target-field:first-child, .target-actions { grid-template-columns: 1fr; gap: 4px; }
+  .target-field > span { justify-self: start; }
+  #vibPanel #vibReading { display: inline; margin-left: 4px; }
+  .vib-rule-top > span { order: 3; width: 100%; }
+}
+@media (forced-colors: active) { .meter-band { border-color: Highlight; } }

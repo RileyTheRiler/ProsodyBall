@@ -52,8 +52,9 @@ export async function runSequence({ f0 = 130, f4Mode = 'hillenbrand', assignment
   a.canonicalAssignment = assignment;
   if (mutate) mutate(a);
   let poles = null; let lastSolve = null;
-  const origRoots = a._findLPCRoots.bind(a);
-  a._findLPCRoots = (coef, ord) => {
+  const solver = a.lpc || a;
+  const origRoots = solver._findLPCRoots.bind(solver);
+  solver._findLPCRoots = (coef, ord) => {
     const r = origRoots(coef, ord);
     poles = { re: Array.from(r.rootsRe.subarray(0, ord)), im: Array.from(r.rootsIm.subarray(0, ord)) };
     return r;

@@ -125,7 +125,7 @@ Launch it directly on the watch (skips hunting through the app list):
 ```
 adb shell am start -n com.voxarcade.wear/.MainActivity
 ```
-The watch should open the app. Tap **Allow** for the **microphone**.
+The watch should open the app. Tap **Start** and allow microphone access when prompted.
 
 ### Finding it later, on the watch
 It appears in the **watch's app list** (press the watch's lower side button, or
@@ -139,17 +139,18 @@ swipe up, then scroll) as **Vox Ball**. It is **not** on your phone.
 
 ## Step 7 — Using the app
 
-On launch you pick a mode:
+The mic starts off. Choose **Start** to listen and **Stop** to release the mic.
+The watch also stops capture when you leave the activity.
 
-- **Necklace** (eyes-free): the screen goes dark. Wear the watch on a lanyard so
-  the mic is near your mouth. Tap the big circle to start listening (**one buzz =
-  on**). It **buzzes when your pitch (150–250 Hz) or spectral brightness (30–70%) drifts out
-  of range**. Tap again to stop (**two buzzes = off**, mic released). **⚙ Alerts**
-  lets you change which metric/threshold triggers.
-- **Vox Ball** (visual): the ball reacts to your voice's pitch and rhythm.
+- **Voice** shows pitch. The ring shows input level while waiting for a reading.
+- **Cues** shows pitch and spectral brightness. Enable the vibrations you want
+  and choose your own ranges. Both switches start off. Scroll to **Check room**
+  while listening, then stay quiet for two seconds. Use the test buttons to
+  learn the vibration patterns.
+- **Photo** shows an image while the same controls and enabled cues stay active.
 
-The mic is **off until you start it** — that saves battery and means it isn't
-listening to other people in public.
+Read [the watch guide](README.md) for the cue patterns, measurement limits
+and the difference between watch brightness and web resonance.
 
 ---
 
@@ -157,7 +158,7 @@ listening to other people in public.
 
 Once paired, updating is quick:
 ```
-adb connect <watch-ip>:5555
+adb connect <watch-ip>:<current-connection-port>
 adb install -r app-debug.apk
 ```
 (You may need to redo `adb pair` if you rebooted the watch or toggled Wireless
@@ -172,8 +173,8 @@ debugging off and on, since the ports change.)
 | `adb` is not recognized | You're not in the `platform-tools` folder, or it's not on PATH. `cd` into that folder (use `./adb` on Mac/Linux). |
 | `adb pair` → `protocol fault (couldn't read status message)` | You used the wrong/expired IP:port or code. Reopen **Pair new device** on the watch and use the **fresh** numbers shown right then, while the popup stays open. |
 | `adb devices` is empty | Watch and PC aren't on the same Wi-Fi (watch may be on a guest/5GHz network), or Wireless debugging timed out — reopen it. Then `adb kill-server` and retry. |
-| Windows firewall blocks it | Allow `adb.exe` through the firewall, or disable it briefly, then retry. |
+| Windows firewall blocks it | Check the permission for `adb.exe` on your private network. Keep the firewall on. |
 | Installed but no icon on the watch | **Reboot the watch** — sideloaded apps often appear only after a restart. |
-| "Mic blocked — retry" in the app | Permission denied. On the watch: Settings → Apps → Vox Ball → Permissions → allow Microphone, then reopen. |
-| No buzz in Necklace mode | Make sure the watch isn't in Do-Not-Disturb/Theater mode (mutes vibration), and that you're actually speaking (alerts only fire on voiced sound). |
+| Mic unavailable | Check Settings → Apps → Vox Ball → Permissions → Microphone. Close other audio apps and tap Start to retry. |
+| No buzz in Cues | Try the test buttons. Check the cue switches and watch vibration settings. Automatic cues need a sustained, reliable reading outside your chosen range. |
 | Nothing on your phone | Correct — this is a watch-only app with no phone component. Ignore any phone "Open on watch" buttons; those belong to other apps. |

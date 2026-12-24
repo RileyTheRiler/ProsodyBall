@@ -3,6 +3,7 @@ package com.voxarcade.wear
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -13,20 +14,22 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -39,6 +42,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -55,12 +63,7 @@ private val ACCENT = Color(0xFF34D6C8)
 /** Amber used to flag an out-of-range pitch alert. */
 private val ALERT = Color(0xFFFFA03C)
 
-/** Brightness zone colors — fixed thirds of the 0..100% scale, independent of the
- *  user's configurable alert band, so the readout always shows where you actually
- *  are (forward/bright, neutral/mid, or backed-off/dark). */
-private val ZONE_BRIGHT = Color(0xFF34D6C8)
-private val ZONE_MID = Color(0xFFE0B84A)
-private val ZONE_DARK = Color(0xFF7C8CFF)
+private val SECONDARY = Color(0xFFB0B0C0)
 
 /** The three top-level views the watch face can show. */
 private enum class ViewTab { VOICE, NECKLACE, SCREEN }
@@ -73,238 +76,148 @@ private val BRIGHT_PRESET_BRIGHT = 65 to 90
 
 /** Single-activity entry point; hosts the whole UI in one [VoxApp] composable. */
 class MainActivity : ComponentActivity() {
-    /** Sets the Compose content tree as the activity's view. */
+    private val engine = MicEngine()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { VoxApp() }
+        setContent { VoxApp(engine) }
+    }
+
+    override fun onStop() {
+        engine.stop()
+        super.onStop()
     }
 }
 
-/**
- * Root composable: owns the [MicEngine] lifecycle and RECORD_AUDIO permission,
- * collects the live pitch/brightness flows, persists necklace settings, and renders
- * the meter plus [NecklaceControls]. Stops the engine on teardown.
- */
 @Composable
-private fun VoxApp() {
+private fun VoxApp(engine: MicEngine) {
     val context = LocalContext.current
-    val engine = remember { MicEngine() }
     val haptics = remember { Haptics(context) }
-
-    var hasMic by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
-                == PackageManager.PERMISSION_GRANTED
-        )
-    }
-    var listening by remember { mutableStateOf(false) }
+    var denied by remember { mutableStateOf(false) }
     var viewTab by remember { mutableStateOf(ViewTab.VOICE) }
-
-    // Necklace settings, persisted across restarts via DataStore (milestone 5).
     val store = remember { SettingsStore(context) }
     val scope = rememberCoroutineScope()
     val settings by store.flow.collectAsState(initial = NecklaceSettings())
-    val mode = settings.mode
-    val intensity = settings.intensity
-    val lowHz = settings.lowHz
-    val highHz = settings.highHz
-    // Alert band in % spectral brightness (0 = dark, 100 = bright/forward). This is the
-    // watch's own brightness-primary metric, NOT the resonance score the ball teaches — a
-    // band learned there does not transfer here. See SpectralBrightnessEstimator.
-    val brightLow = settings.brightLow
-    val brightHigh = settings.brightHigh
-    // Readout representation (milestone 6).
-    val pitchDisplay = settings.pitchDisplay
-    val brightnessDisplay = settings.brightnessDisplay
-    val pitchRefHz = if (lowHz > 0 && highHz > 0)
-        kotlin.math.sqrt((lowHz.toFloat() * highHz.toFloat())) else 0f
-    // Brightness measurement method (milestone 7) — pushed to the engine when it changes.
-    val brightnessMethod = settings.brightnessMethod
-    LaunchedEffect(brightnessMethod) { engine.setBrightnessMethod(brightnessMethod) }
-    // Per-room calibration (milestone 8): restore the saved floor, and persist a new
-    // one whenever a capture completes.
-    LaunchedEffect(settings.noiseFloor) { engine.setNoiseFloor(settings.noiseFloor) }
-    val calibrating by engine.calibrating.collectAsState()
+    val status by engine.status.collectAsState()
+    val listening = status == MicStatus.ACTIVE
+    val room by engine.room.collectAsState()
+    val calibrating = room == RoomStatus.SAMPLING
     val calibratedFloor by engine.calibratedFloor.collectAsState()
+    LaunchedEffect(settings.brightnessMethod) { engine.setBrightnessMethod(settings.brightnessMethod) }
+    LaunchedEffect(settings.noiseFloor) { engine.setNoiseFloor(settings.noiseFloor) }
     LaunchedEffect(calibratedFloor) { if (calibratedFloor > 0f) store.setNoiseFloor(calibratedFloor) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        hasMic = granted
-        if (granted) { engine.start(); listening = true }
+        denied = !granted
+        if (granted) engine.start()
     }
-
-    val level by engine.level.collectAsState()
-    val pitchHz by engine.pitchHz.collectAsState()
-    val pitchConfidence by engine.pitchConfidence.collectAsState()
-    val spectralBrightness by engine.spectralBrightness.collectAsState()
-    val spectralBrightnessConfidence by engine.spectralBrightnessConfidence.collectAsState()
-    val f1Hz by engine.f1Hz.collectAsState()
-    val f2Hz by engine.f2Hz.collectAsState()
-
-    DisposableEffect(Unit) { onDispose { engine.stop() } }
-
-    val voiced = pitchHz > 0f && pitchConfidence > 0.4f
-    val direction = when {
-        !voiced -> null
-        pitchHz < lowHz -> "below"
-        pitchHz > highHz -> "above"
-        else -> null
-    }
-
-    val brightPct = spectralBrightness * 100f
-    val brightVoiced = spectralBrightnessConfidence > 0.45f
-    val brightDirection = when {
-        !brightVoiced -> null
-        brightPct < brightLow -> "below"   // too dark → brighten
-        brightPct > brightHigh -> "above"  // too bright → soften
-        else -> null
-    }
-
-    // Confidence-gated directional alert loop — runs across all three views (Voice,
-    // Necklace, Screen), since out-of-range feedback shouldn't depend on which view
-    // is on screen. Two metrics: pitch takes priority (fix the fundamental first);
-    // brightness fires when pitch is in range. A short global gap keeps the two
-    // buzzes from colliding.
-    LaunchedEffect(listening, mode, intensity, lowHz, highHz, brightLow, brightHigh) {
-        if (!listening) return@LaunchedEffect
-        val gate = DspConstants.ALERT_CONF_GATE.toFloat()
-        val greenDb = DspConstants.SNR_GREEN_DB.toFloat()
-        val yellowDb = DspConstants.SNR_YELLOW_DB.toFloat()
-        var lastPitch = 0L
-        var lastBright = 0L
-        var lastAny = 0L
-        while (true) {
-            val now = System.currentTimeMillis()
-            if (now - lastAny >= 250L) {
-                val hz = engine.pitchHz.value
-                val pConf = engine.pitchConfidence.value
-                val rPct = engine.spectralBrightness.value * 100f
-                val rConf = engine.spectralBrightnessConfidence.value
-                // SNR trust gates + grades the cue, so a noisy room or a buried mic can't
-                // fire confident-looking guidance: red → stay silent (don't miscoach),
-                // yellow → one step softer, green → as configured.
-                val snrDb = engine.snrDb.value
-                val trustOk = snrDb >= yellowDb
-                val effIntensity = if (snrDb < greenDb) HapticPatterns.degradeIntensity(intensity) else intensity
-
-                var fired = false
-                if (trustOk && hz > 0f && pConf > gate) {
-                    val dir = if (hz < lowHz) "below" else if (hz > highHz) "above" else null
-                    if (dir != null && now - lastPitch >= 600L) {
-                        haptics.buzz(
-                            HapticPatterns.patternFor("pitch", dir, mode),
-                            HapticPatterns.intensityToAmp(effIntensity, mode)
-                        )
-                        lastPitch = now; lastAny = now; fired = true
-                    }
-                }
-                if (trustOk && !fired && rConf > gate) {
-                    val dir = if (rPct < brightLow) "below" else if (rPct > brightHigh) "above" else null
-                    if (dir != null && now - lastBright >= 600L) {
-                        haptics.buzz(
-                            HapticPatterns.patternFor("brightness", dir, mode),
-                            HapticPatterns.intensityToAmp(effIntensity, mode)
-                        )
-                        lastBright = now; lastAny = now
-                    }
-                }
+    val toggleMic = {
+        denied = false
+        when {
+            listening || status == MicStatus.STARTING -> {
+                haptics.cancel()
+                engine.stop()
             }
-            delay(120)
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
+                == PackageManager.PERMISSION_GRANTED -> engine.start()
+            else -> permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
 
+    // Freeze neither a number nor a buzz if the OS stops delivering audio.
+    var current by remember { mutableStateOf(VoiceFrame()) }
+    LaunchedEffect(listening, calibrating) {
+        current = VoiceFrame()
+        if (!listening || calibrating) return@LaunchedEffect
+        while (true) {
+            val f = engine.frames.value
+            current = if (f.fresh(SystemClock.elapsedRealtime())) f else VoiceFrame()
+            delay(40)
+        }
+    }
+    val frame = if (listening && !calibrating) current else VoiceFrame()
+    LaunchedEffect(listening, calibrating, settings) {
+        if (!listening || calibrating || !(settings.pitchAlerts || settings.brightnessAlerts)) {
+            haptics.cancel()
+            return@LaunchedEffect
+        }
+        val alerts = VoiceAlerts(settings)
+        engine.frames.collect { f ->
+            if (engine.status.value != MicStatus.ACTIVE || engine.room.value == RoomStatus.SAMPLING) return@collect
+            val cue = alerts.next(f, SystemClock.elapsedRealtime()) ?: return@collect
+            val strength = if (f.snrDb != null && f.snrDb < DspConstants.SNR_GREEN_DB)
+                HapticPatterns.degradeIntensity(settings.intensity) else settings.intensity
+            haptics.buzz(
+                HapticPatterns.patternFor(cue.metric, cue.direction, settings.mode),
+                HapticPatterns.intensityToAmp(strength, settings.mode)
+            )
+        }
+    }
+
+    val config = LocalConfiguration.current
+    val compact = config.screenWidthDp < 200
+    val micAction = if (listening || status == MicStatus.STARTING) "Stop" else "Start"
+    val scroll = rememberScrollState()
+    LaunchedEffect(viewTab) { scroll.scrollTo(0) }
+    val ref = kotlin.math.sqrt(settings.lowHz.toFloat() * settings.highHz)
     MaterialTheme {
-        Box(
-            modifier = Modifier.fillMaxSize().background(Color.Black),
-            contentAlignment = Alignment.Center
+        Column(
+            modifier = Modifier.fillMaxSize().background(Color.Black).verticalScroll(scroll)
+                .padding(horizontal = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
         ) {
-            Column(
-                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                Spacer(Modifier.height(20.dp))
-
-                // Mode switch
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Seg("Voice", viewTab == ViewTab.VOICE) { viewTab = ViewTab.VOICE }
-                    Seg("Necklace", viewTab == ViewTab.NECKLACE) { viewTab = ViewTab.NECKLACE }
-                    Seg("Screen", viewTab == ViewTab.SCREEN) { viewTab = ViewTab.SCREEN }
-                }
-                Spacer(Modifier.height(10.dp))
-
-                when (viewTab) {
-                    ViewTab.VOICE -> PitchMeter(voiced, pitchHz, level)
-                    ViewTab.SCREEN -> ScreenView()
-                    ViewTab.NECKLACE -> NecklaceControls(
-                        listening = listening,
-                        voiced = voiced,
-                        pitchHz = pitchHz,
-                        direction = direction,
-                        brightVoiced = brightVoiced,
-                        brightPct = brightPct,
-                        brightDirection = brightDirection,
-                        f1Hz = f1Hz, f2Hz = f2Hz,
-                        pitchDisplay = pitchDisplay, brightnessDisplay = brightnessDisplay, pitchRefHz = pitchRefHz,
-                        onPitchDisplay = { scope.launch { store.setPitchDisplay(it) } },
-                        onBrightnessDisplay = { scope.launch { store.setBrightnessDisplay(it) } },
-                        brightnessMethod = brightnessMethod,
-                        onBrightnessMethod = { scope.launch { store.setBrightnessMethod(it) } },
-                        noiseFloor = settings.noiseFloor,
-                        calibrating = calibrating,
-                        onCalibrate = { engine.startCalibration() },
-                        mode = mode, onMode = { scope.launch { store.setMode(it) } },
-                        intensity = intensity, onIntensity = { scope.launch { store.setIntensity(it) } },
-                        lowHz = lowHz, highHz = highHz,
-                        onLow = { scope.launch { store.setLowHz((lowHz + it).coerceIn(80, highHz - 10)) } },
-                        onHigh = { scope.launch { store.setHighHz((highHz + it).coerceIn(lowHz + 10, 350)) } },
-                        brightLow = brightLow, brightHigh = brightHigh,
-                        onBrightLow = { scope.launch { store.setBrightLow((brightLow + it).coerceIn(0, brightHigh - 5)) } },
-                        onBrightHigh = { scope.launch { store.setBrightHigh((brightHigh + it).coerceIn(brightLow + 5, 100)) } },
-                        onBrightPreset = { lo, hi -> scope.launch { store.setBrightLow(lo); store.setBrightHigh(hi) } },
-                        onTestPitch = {
-                            haptics.buzz(
-                                HapticPatterns.patternFor("pitch", "below", mode),
-                                HapticPatterns.intensityToAmp(intensity, mode)
-                            )
-                        },
-                        onTestBrightness = {
-                            haptics.buzz(
-                                HapticPatterns.patternFor("brightness", "below", mode),
-                                HapticPatterns.intensityToAmp(intensity, mode)
-                            )
-                        }
-                    )
-                }
-
-                Spacer(Modifier.height(12.dp))
-                Button(
-                    onClick = {
-                        when {
-                            !hasMic -> permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            listening -> { engine.stop(); listening = false }
-                            else -> { engine.start(); listening = true }
-                        }
-                    }
-                ) { Text(if (listening) "Stop" else "Start") }
-
-                Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(if (config.isScreenRound) 30.dp else 8.dp))
+            Choices {
+                Seg("Voice", viewTab == ViewTab.VOICE) { viewTab = ViewTab.VOICE }
+                Seg("Cues", viewTab == ViewTab.NECKLACE) { viewTab = ViewTab.NECKLACE }
+                Seg("Photo", viewTab == ViewTab.SCREEN) { viewTab = ViewTab.SCREEN }
             }
+            Spacer(Modifier.height(6.dp))
+
+            if (viewTab == ViewTab.VOICE) {
+                PitchMeter(frame, settings.pitchDisplay, ref, compact, micAction, toggleMic)
+            } else {
+                Button(onClick = toggleMic) { Text(micAction) }
+                Spacer(Modifier.height(6.dp))
+                if (viewTab == ViewTab.SCREEN) ScreenView()
+                else VoiceReadout(frame, settings, ref, listening, calibrating)
+            }
+
+            when {
+                denied -> Hint("Allow microphone access in watch settings, then tap Start.")
+                status == MicStatus.FAILED -> Hint("Mic unavailable. Check permission and tap Start to retry.")
+                status == MicStatus.STARTING -> Hint("Starting mic…")
+                calibrating -> Hint("Stay quiet for 2 seconds")
+                listening && viewTab != ViewTab.NECKLACE -> Hint("Mic on")
+            }
+
+            if (viewTab == ViewTab.NECKLACE) {
+                NecklaceControls(settings, listening, room, haptics,
+                    onCalibrate = { engine.startCalibration() },
+                    edit = { change -> scope.launch { store.change() } })
+            }
+            Spacer(Modifier.height(if (config.isScreenRound) 42.dp else 12.dp))
         }
     }
 }
 
-/**
- * Circular progress ring driven by pitch when [voiced] (mapped across the speech
- * range), otherwise by input [level] — a quick visual that the mic is live.
- */
+/** The ring tracks equal semitone steps, or input level while waiting for pitch. */
 @Composable
-private fun PitchMeter(voiced: Boolean, pitchHz: Float, level: Float) {
-    val ring = if (voiced) ((pitchHz - 70f) / (400f - 70f)).coerceIn(0f, 1f)
-               else (level * 6f).coerceIn(0f, 1f)
-    Box(modifier = Modifier.size(104.dp), contentAlignment = Alignment.Center) {
+private fun PitchMeter(
+    frame: VoiceFrame, display: PitchDisplay, ref: Float, compact: Boolean,
+    micAction: String, toggleMic: () -> Unit
+) {
+    val voiced = frame.voiced
+    val ring = if (voiced) Readout.pitchPosition(frame.pitchHz) else (frame.level * 6f).coerceIn(0f, 1f)
+    val ringSize = if (compact && LocalConfiguration.current.fontScale <= 1.15f) 88.dp else 112.dp
+    Box(modifier = Modifier.size(ringSize)
+        .clip(RoundedCornerShape(50))
+        .background(Color(0xFF102129))
+        .clickable(role = Role.Button, onClickLabel = "$micAction microphone", onClick = toggleMic),
+        contentAlignment = Alignment.Center) {
         CircularProgressIndicator(
             progress = ring,
             modifier = Modifier.fillMaxSize(),
@@ -312,247 +225,217 @@ private fun PitchMeter(voiced: Boolean, pitchHz: Float, level: Float) {
             trackColor = Color(0xFF1A2A30)
         )
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                text = if (voiced) "${pitchHz.toInt()}" else "—",
+            if (voiced) Text(
+                text = Readout.pitch(frame.pitchHz, display, ref),
                 color = Color.White,
-                style = MaterialTheme.typography.title1
+                textAlign = TextAlign.Center,
+                style = when {
+                    display == PitchDisplay.RANGE || LocalConfiguration.current.fontScale > 1.15f ->
+                        MaterialTheme.typography.caption1
+                    compact -> MaterialTheme.typography.body1
+                    else -> MaterialTheme.typography.title3
+                }
             )
-            Text(text = "Hz", color = Color(0xFF8C8C9C), style = MaterialTheme.typography.caption2)
+            Text(micAction, color = ACCENT,
+                style = if (voiced) MaterialTheme.typography.caption1 else MaterialTheme.typography.title3)
         }
     }
 }
 
-/**
- * Screen mode: shows a full-size image instead of the pitch meter or necklace panel —
- * useful when the watch should display something innocuous while haptic feedback
- * (driven by the same alert loop as Voice/Necklace, using the user's set ranges) keeps
- * running in the background. Swap [R.drawable.screen_image] for your own photo; see
- * the comment in that file for how.
- */
+/** Wrap choices on smaller watches and at large font sizes. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Choices(content: @Composable () -> Unit) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally)) {
+        content()
+    }
+}
+
 @Composable
 private fun ScreenView() {
     Image(
         painter = painterResource(id = R.drawable.screen_image),
         contentDescription = null,
-        modifier = Modifier.size(160.dp).clip(RoundedCornerShape(80.dp)),
+        modifier = Modifier.size(140.dp).clip(RoundedCornerShape(70.dp)),
         contentScale = ContentScale.Crop
     )
 }
 
-/**
- * The necklace-mode control panel: live pitch/brightness readouts (formatted per the
- * chosen representation), the mode/intensity/band selectors, brightness method and
- * per-room calibration controls, and test-buzz buttons. All state is hoisted — this
- * composable only renders and forwards user actions to the supplied callbacks.
- */
+@Composable
+private fun VoiceReadout(f: VoiceFrame, s: NecklaceSettings, ref: Float, listening: Boolean, calibrating: Boolean) {
+    val pv = Readout.pitch(f.pitchHz, s.pitchDisplay, ref)
+    val pitch = f.pitchDirection(s)
+    val pitchText = when {
+        !listening -> "Mic off"
+        calibrating -> "Room check"
+        !f.voiced -> "Listening…"
+        pitch == "below" -> "$pv · Below"
+        pitch == "above" -> "$pv · Above"
+        s.pitchAlerts && f.canGuide() -> "$pv · In range"
+        else -> pv
+    }
+    Text(pitchText, color = if (pitch != null) ALERT else if (f.voiced) ACCENT else SECONDARY,
+        style = MaterialTheme.typography.title3, textAlign = TextAlign.Center)
+    if (!listening || calibrating) return
+    val peaks = s.brightnessDisplay == BrightnessDisplay.FORMANTS && s.brightnessMethod != BrightnessMethod.CENTROID
+    val pct = Readout.spectralBrightness(100f * f.brightness, f.f1Hz, f.f2Hz, BrightnessDisplay.PERCENT)
+    val bright = f.brightnessDirection(s)
+    val suffix = when (bright) {
+        "below" -> " · Below"
+        "above" -> " · Above"
+        else -> ""
+    }
+    Text(if (f.brightVoiced) "Brightness $pct$suffix" else "Brightness —",
+        color = if (bright != null) ALERT else SECONDARY,
+        style = MaterialTheme.typography.caption1, textAlign = TextAlign.Center)
+    if (peaks && f.brightVoiced) {
+        val hz = Readout.spectralBrightness(100f * f.brightness, f.f1Hz, f.f2Hz, BrightnessDisplay.FORMANTS)
+        Hint("F1/F2 ≈ $hz")
+    }
+    if (f.voiced && !f.canGuide()) Hint("Cues paused · unclear sound")
+}
+
 @Composable
 private fun NecklaceControls(
-    listening: Boolean,
-    voiced: Boolean,
-    pitchHz: Float,
-    direction: String?,
-    brightVoiced: Boolean,
-    brightPct: Float,
-    brightDirection: String?,
-    f1Hz: Float, f2Hz: Float,
-    pitchDisplay: PitchDisplay, brightnessDisplay: BrightnessDisplay, pitchRefHz: Float,
-    onPitchDisplay: (PitchDisplay) -> Unit, onBrightnessDisplay: (BrightnessDisplay) -> Unit,
-    brightnessMethod: BrightnessMethod, onBrightnessMethod: (BrightnessMethod) -> Unit,
-    noiseFloor: Float, calibrating: Boolean, onCalibrate: () -> Unit,
-    mode: HapticMode, onMode: (HapticMode) -> Unit,
-    intensity: Intensity, onIntensity: (Intensity) -> Unit,
-    lowHz: Int, highHz: Int,
-    onLow: (Int) -> Unit, onHigh: (Int) -> Unit,
-    brightLow: Int, brightHigh: Int,
-    onBrightLow: (Int) -> Unit, onBrightHigh: (Int) -> Unit,
-    onBrightPreset: (Int, Int) -> Unit,
-    onTestPitch: () -> Unit,
-    onTestBrightness: () -> Unit
+    s: NecklaceSettings, listening: Boolean, room: RoomStatus, haptics: Haptics,
+    onCalibrate: () -> Unit, edit: (suspend SettingsStore.() -> Unit) -> Unit
 ) {
-    // Pitch readout — value formatted in the user's chosen representation.
-    val pv = Readout.pitch(pitchHz, pitchDisplay, pitchRefHz)
-    val pitchStatus = when {
-        !listening -> "Tap Start"
-        !voiced -> "Listening…"
-        direction == "below" -> "$pv · Low ↑"
-        direction == "above" -> "$pv · High ↓"
-        else -> "$pv · In range"
-    }
-    Text(
-        text = pitchStatus,
-        color = if (direction != null) ALERT else if (voiced) ACCENT else Color(0xFFB8B8C8),
-        style = MaterialTheme.typography.title3,
-        textAlign = TextAlign.Center
-    )
-    // Brightness readout — proves the second metric is being measured. The zone
-    // (Bright/Mid/Dark) is fixed thirds of the 0..100% scale, so it always reflects
-    // where the voice actually sits; the ↑/↓ arrow layers on top when that's also
-    // outside the user's configured alert band (brightLow/brightHigh).
-    val rv = Readout.spectralBrightness(brightPct, f1Hz, f2Hz, brightnessDisplay)
-    val brightZone = when {
-        brightPct >= 66f -> "Bright"
-        brightPct < 34f -> "Dark"
-        else -> "Mid"
-    }
-    val brightColor = when {
-        brightPct >= 66f -> ZONE_BRIGHT
-        brightPct < 34f -> ZONE_DARK
-        else -> ZONE_MID
-    }
-    val brightStatus = when {
-        !listening -> ""
-        !brightVoiced -> "Bright —"
-        brightDirection == "below" -> "Bright $rv · $brightZone ↑"
-        brightDirection == "above" -> "Bright $rv · $brightZone ↓"
-        else -> "Bright $rv · $brightZone"
-    }
-    Text(
-        text = brightStatus,
-        color = if (brightVoiced) brightColor else Color(0xFF8C8C9C),
-        style = MaterialTheme.typography.caption1,
-        textAlign = TextAlign.Center
-    )
-    // In % mode, still surface the raw formants beneath; FORMANTS mode already shows them.
-    if (brightVoiced && brightnessDisplay == BrightnessDisplay.PERCENT && f1Hz > 0f && f2Hz > 0f) {
-        Text(
-            text = "F1 ${f1Hz.toInt()} · F2 ${f2Hz.toInt()}",
-            color = Color(0xFF6A6A7A),
-            style = MaterialTheme.typography.caption2,
-            textAlign = TextAlign.Center
-        )
+    fun test(metric: String) {
+        haptics.buzz(HapticPatterns.patternFor(metric, "below", s.mode),
+            HapticPatterns.intensityToAmp(s.intensity, s.mode))
     }
     Spacer(Modifier.height(10.dp))
-
-    // Representation toggles (milestone 6).
-    Text("Pitch as", color = Color(0xFF6A6A7A), style = MaterialTheme.typography.caption2)
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Seg("Hz", pitchDisplay == PitchDisplay.HZ) { onPitchDisplay(PitchDisplay.HZ) }
-        Seg("Note", pitchDisplay == PitchDisplay.NOTE) { onPitchDisplay(PitchDisplay.NOTE) }
-        Seg("St", pitchDisplay == PitchDisplay.RANGE) { onPitchDisplay(PitchDisplay.RANGE) }
+    Hint("Choose your own ranges")
+    Seg(if (s.pitchAlerts) "Pitch cues on" else "Pitch cues off", s.pitchAlerts) {
+        edit { setPitchAlerts(!s.pitchAlerts) }
     }
-    Spacer(Modifier.height(4.dp))
-    Text("Bright as", color = Color(0xFF6A6A7A), style = MaterialTheme.typography.caption2)
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Seg("%", brightnessDisplay == BrightnessDisplay.PERCENT) { onBrightnessDisplay(BrightnessDisplay.PERCENT) }
-        Seg("F1/F2", brightnessDisplay == BrightnessDisplay.FORMANTS) { onBrightnessDisplay(BrightnessDisplay.FORMANTS) }
+    Hint("Pitch range · Hz")
+    StepperRow("Low", "pitch", s.lowHz) {
+        edit { setLowHz((s.lowHz + it).coerceIn(PitchDetector.MIN_HZ.toInt(), s.highHz - 10)) }
     }
-    Spacer(Modifier.height(4.dp))
-    // Brightness measurement method (milestone 7) — how F1/F2 are derived.
-    Text("Bright method", color = Color(0xFF6A6A7A), style = MaterialTheme.typography.caption2)
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Seg("Harm", brightnessMethod == BrightnessMethod.HARMONIC) { onBrightnessMethod(BrightnessMethod.HARMONIC) }
-        Seg("Ceps", brightnessMethod == BrightnessMethod.CEPSTRAL) { onBrightnessMethod(BrightnessMethod.CEPSTRAL) }
-    }
-    Spacer(Modifier.height(4.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Seg("LPC", brightnessMethod == BrightnessMethod.LPC) { onBrightnessMethod(BrightnessMethod.LPC) }
-        Seg("Centr", brightnessMethod == BrightnessMethod.CENTROID) { onBrightnessMethod(BrightnessMethod.CENTROID) }
-    }
-    Spacer(Modifier.height(8.dp))
-
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Seg("Discreet", mode == HapticMode.DISCREET) { onMode(HapticMode.DISCREET) }
-        Seg("Practice", mode == HapticMode.PRACTICE) { onMode(HapticMode.PRACTICE) }
+    StepperRow("High", "pitch", s.highHz) {
+        edit { setHighHz((s.highHz + it).coerceIn(s.lowHz + 10, PitchDetector.MAX_HZ.toInt())) }
     }
     Spacer(Modifier.height(6.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Seg("Gentle", intensity == Intensity.GENTLE) { onIntensity(Intensity.GENTLE) }
-        Seg("Med", intensity == Intensity.MEDIUM) { onIntensity(Intensity.MEDIUM) }
-        Seg("Strong", intensity == Intensity.STRONG) { onIntensity(Intensity.STRONG) }
+    Seg(if (s.brightnessAlerts) "Brightness cues on" else "Brightness cues off", s.brightnessAlerts) {
+        edit { setBrightnessAlerts(!s.brightnessAlerts) }
     }
-    Spacer(Modifier.height(8.dp))
-
-    Text("Pitch band (Hz)", color = Color(0xFF6A6A7A), style = MaterialTheme.typography.caption2)
-    StepperRow("Low", lowHz, { onLow(-5) }, { onLow(5) })
-    StepperRow("High", highHz, { onHigh(-5) }, { onHigh(5) })
-
-    Spacer(Modifier.height(6.dp))
-    Text("Brightness band (%)", color = Color(0xFF6A6A7A), style = MaterialTheme.typography.caption2)
-    // Quick presets that drop the alert band onto the dark / mid / bright third of the
-    // scale; the steppers below still let the user fine-tune from there.
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Seg("Dark", brightLow == BRIGHT_PRESET_DARK.first && brightHigh == BRIGHT_PRESET_DARK.second) {
-            onBrightPreset(BRIGHT_PRESET_DARK.first, BRIGHT_PRESET_DARK.second)
-        }
-        Seg("Mid", brightLow == BRIGHT_PRESET_MID.first && brightHigh == BRIGHT_PRESET_MID.second) {
-            onBrightPreset(BRIGHT_PRESET_MID.first, BRIGHT_PRESET_MID.second)
-        }
-        Seg("Bright", brightLow == BRIGHT_PRESET_BRIGHT.first && brightHigh == BRIGHT_PRESET_BRIGHT.second) {
-            onBrightPreset(BRIGHT_PRESET_BRIGHT.first, BRIGHT_PRESET_BRIGHT.second)
+    Hint("Spectral brightness · %")
+    StepperRow("Low", "brightness", s.brightLow) {
+        edit { setBrightLow((s.brightLow + it).coerceIn(0, s.brightHigh - 5)) }
+    }
+    StepperRow("High", "brightness", s.brightHigh) {
+        edit { setBrightHigh((s.brightHigh + it).coerceIn(s.brightLow + 5, 100)) }
+    }
+    Choices {
+        for ((label, band) in listOf("Dark" to BRIGHT_PRESET_DARK, "Mid" to BRIGHT_PRESET_MID, "Bright" to BRIGHT_PRESET_BRIGHT)) {
+            Seg(label, s.brightLow == band.first && s.brightHigh == band.second) {
+                edit { setBrightBand(band.first, band.second) }
+            }
         }
     }
-    Spacer(Modifier.height(4.dp))
-    StepperRow("Dark", brightLow, { onBrightLow(-5) }, { onBrightLow(5) })
-    StepperRow("Brt", brightHigh, { onBrightHigh(-5) }, { onBrightHigh(5) })
-
+    Hint("Brightness varies with the vowel, mic and room.")
     Spacer(Modifier.height(8.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Seg("Test pitch", false, onTestPitch)
-        Seg("Test bright", false, onTestBrightness)
+    Hint("Vibration")
+    Choices {
+        Seg("Discreet", s.mode == HapticMode.DISCREET) { edit { setMode(HapticMode.DISCREET) } }
+        Seg("Practice", s.mode == HapticMode.PRACTICE) { edit { setMode(HapticMode.PRACTICE) } }
     }
+    if (s.mode == HapticMode.PRACTICE) {
+        Choices {
+            Seg("Gentle", s.intensity == Intensity.GENTLE) { edit { setIntensity(Intensity.GENTLE) } }
+            Seg("Med", s.intensity == Intensity.MEDIUM) { edit { setIntensity(Intensity.MEDIUM) } }
+            Seg("Strong", s.intensity == Intensity.STRONG) { edit { setIntensity(Intensity.STRONG) } }
+        }
+    }
+    Seg("Test pitch cue") { test("pitch") }
+    Seg("Test brightness cue") { test("brightness") }
 
     Spacer(Modifier.height(8.dp))
-    // Per-room calibration (milestone 8): capture the ambient floor so the silence
-    // gate adapts to this room / chest-mic placement.
-    Text(
-        text = when {
-            calibrating -> "Calibrating… stay quiet"
-            noiseFloor > 0f -> "Room set · gate ${(noiseFloor * 1000).toInt()}"
-            else -> "Room: default gate"
-        },
-        color = if (calibrating) ALERT else Color(0xFF6A6A7A),
-        style = MaterialTheme.typography.caption2,
-        textAlign = TextAlign.Center
-    )
-    Spacer(Modifier.height(4.dp))
-    Seg(if (calibrating) "…" else "Calibrate room", false) { if (!calibrating) onCalibrate() }
+    Hint(when {
+        room == RoomStatus.SAMPLING -> "Stay quiet for 2 seconds"
+        room == RoomStatus.RETRY -> "Room check failed. Check the mic and retry in quiet."
+        !listening -> "Start the mic to check this room."
+        s.noiseFloor > 0f -> "Room level saved"
+        else -> "Stay quiet during the room check."
+    })
+    if (listening && room != RoomStatus.SAMPLING) Seg("Check room", onClick = onCalibrate)
+
+    Spacer(Modifier.height(8.dp))
+    Hint("Pitch display")
+    Choices {
+        Seg("Hz", s.pitchDisplay == PitchDisplay.HZ) { edit { setPitchDisplay(PitchDisplay.HZ) } }
+        Seg("Note", s.pitchDisplay == PitchDisplay.NOTE) { edit { setPitchDisplay(PitchDisplay.NOTE) } }
+        Seg("St", s.pitchDisplay == PitchDisplay.RANGE) { edit { setPitchDisplay(PitchDisplay.RANGE) } }
+    }
+    if (s.pitchDisplay == PitchDisplay.RANGE) Hint("Semitones from the middle of your range")
+    Hint("Brightness method")
+    Choices {
+        Seg("Harmonic", s.brightnessMethod == BrightnessMethod.HARMONIC) { edit { setBrightnessMethod(BrightnessMethod.HARMONIC) } }
+        Seg("Cepstral", s.brightnessMethod == BrightnessMethod.CEPSTRAL) { edit { setBrightnessMethod(BrightnessMethod.CEPSTRAL) } }
+    }
+    Choices {
+        Seg("LPC", s.brightnessMethod == BrightnessMethod.LPC) { edit { setBrightnessMethod(BrightnessMethod.LPC) } }
+        Seg("Centroid", s.brightnessMethod == BrightnessMethod.CENTROID) { edit { setBrightnessMethod(BrightnessMethod.CENTROID) } }
+    }
+    if (s.brightnessMethod != BrightnessMethod.CENTROID) {
+        val show = s.brightnessDisplay == BrightnessDisplay.FORMANTS
+        Seg(if (show) "F1/F2 estimates on" else "F1/F2 estimates off", show) {
+            edit { setBrightnessDisplay(if (show) BrightnessDisplay.PERCENT else BrightnessDisplay.FORMANTS) }
+        }
+    }
 }
 
-/** A compact segmented-button chip; [selected] tints it with the accent colour. */
 @Composable
-private fun Seg(text: String, selected: Boolean, onClick: () -> Unit) {
+private fun Hint(text: String) {
+    Text(text, color = SECONDARY, style = MaterialTheme.typography.caption2,
+        textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp))
+}
+
+@Composable
+private fun Seg(text: String, selected: Boolean? = null, onClick: () -> Unit) {
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) Color(0xFF234A52) else Color(0xFF18181F))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 11.dp, vertical = 6.dp),
+            .padding(vertical = 1.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (selected == true) Color(0xFF234A52) else Color(0xFF20202A))
+            .semantics { if (selected != null) this.selected = selected }
+            .clickable(role = Role.Button, onClick = onClick)
+            .widthIn(min = 42.dp)
+            .heightIn(min = 42.dp)
+            .padding(horizontal = 5.dp, vertical = 5.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = text,
-            color = if (selected) Color.White else Color(0xFF9595A6),
-            style = MaterialTheme.typography.caption1
-        )
+        Text(text, color = if (selected == true) Color.White else Color(0xFFE1E1EF),
+            textAlign = TextAlign.Center, style = MaterialTheme.typography.caption1)
     }
 }
 
-/** Labelled −/value/+ row for nudging an integer band edge up or down. */
 @Composable
-private fun StepperRow(label: String, value: Int, onMinus: () -> Unit, onPlus: () -> Unit) {
+private fun StepperRow(label: String, metric: String, value: Int, adjust: (Int) -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         modifier = Modifier.padding(vertical = 2.dp)
     ) {
-        Text(label, color = Color(0xFF9595A6), style = MaterialTheme.typography.caption2,
-            modifier = Modifier.width(34.dp))
-        StepBtn("−", onMinus)
-        Text("$value", color = Color.White, style = MaterialTheme.typography.caption1,
-            textAlign = TextAlign.Center, modifier = Modifier.width(38.dp))
-        StepBtn("+", onPlus)
+        StepBtn("−", "Decrease $label $metric") { adjust(-5) }
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.widthIn(min = 40.dp)) {
+            Text(label, color = SECONDARY, style = MaterialTheme.typography.caption2)
+            Text("$value", color = Color.White, style = MaterialTheme.typography.caption1)
+        }
+        StepBtn("+", "Increase $label $metric") { adjust(5) }
     }
 }
 
-/** Small square +/− button used by [StepperRow]. */
 @Composable
-private fun StepBtn(label: String, onClick: () -> Unit) {
+private fun StepBtn(label: String, description: String, onClick: () -> Unit) {
     Box(
         modifier = Modifier
-            .size(30.dp)
-            .clip(RoundedCornerShape(15.dp))
+            .size(44.dp)
+            .clip(RoundedCornerShape(22.dp))
             .background(Color(0xFF20202A))
-            .clickable(onClick = onClick),
+            .semantics { contentDescription = description }
+            .clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Text(label, color = Color.White, style = MaterialTheme.typography.title3)

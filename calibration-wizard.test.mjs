@@ -69,6 +69,8 @@ function buildWizard() {
     calibrationOverlay: new MockEl(),
     calStepTitle: new MockEl(),
     calStepDesc: new MockEl(),
+    calStatus: new MockEl(),
+    calCloseBtn: new MockEl(),
     calProgressFill: new MockEl(),
     calNextBtn: new MockEl(),
     calSkipBtn: new MockEl()
@@ -108,6 +110,23 @@ function buildWizard() {
         getPrototypeOf() { return global.Node.prototype; }
   }));
   return { wizard: new CalibrationWizard(), els };
+}
+
+// Drive the self-paced prompts as a user would. Only the sampling clock
+// advances virtually, keeping coverage tests independent of machine load.
+function vowelSetup({ automatic = true } = {}) {
+  const { wizard, els } = buildWizard();
+  const wait = wizard._waitForClick.bind(wizard);
+  let time = 0;
+  wizard._time = () => time;
+  wizard._tick = async ms => { time += ms; };
+  if (automatic) wizard._waitForClick = (...args) => {
+    const pending = wait(...args);
+    if (els.calNextBtn.textContent === 'Try again') queueMicrotask(() => els.calSkipBtn.click());
+    else if (els.calNextBtn.textContent !== 'Start') queueMicrotask(() => els.calNextBtn.click());
+    return pending;
+  };
+  return { wizard, els };
 }
 
 test('calibration wizard returns skipped outcome on initial skip', async () => {
@@ -192,6 +211,7 @@ function scriptedAnalyzer({ absoluteByPosture = [0.50, 0.62, 0.40], windowSize =
   let framesInPosture = 0;
   const a = {
     isActive: true,
+    lastPitch: 155, pitchConfidence: 0.9, inputRms: 0.06, noiseFloor: 0.01,
     metrics: { energy: 0.2, vowel: 0.5 },
     timeDomainData: new Float32Array(windowSize),
     resonancePresent: false,
@@ -247,7 +267,7 @@ function scriptedAnalyzer({ absoluteByPosture = [0.50, 0.62, 0.40], windowSize =
 }
 
 test('the vowel set reaches calibrateLpcCeiling as SEPARATE segments, one per production', async () => {
-  const { wizard, els } = buildWizard();
+  const { wizard, els } = vowelSetup();
   const analyzer = scriptedAnalyzer();
   // The wizard advances each posture by driving update(); step the posture index whenever the
   // wizard moves on. It sets the step title, so hook that.
@@ -272,7 +292,7 @@ test('the vowel set reaches calibrateLpcCeiling as SEPARATE segments, one per pr
 });
 
 test('the postures are measured AFTER the ceiling is applied, and only the two extremes set ends', async () => {
-  const { wizard, els } = buildWizard();
+  const { wizard, els } = vowelSetup();
   const analyzer = scriptedAnalyzer({ absoluteByPosture: [0.50, 0.62, 0.40] });
   const origSetStep = wizard._setStep.bind(wizard);
   wizard._setStep = (title, desc, pct) => {
@@ -298,7 +318,7 @@ test('the postures are measured AFTER the ceiling is applied, and only the two e
 });
 
 test('the wizard hands back a versioned profile and never writes storage itself', async () => {
-  const { wizard, els } = buildWizard();
+  const { wizard, els } = vowelSetup();
   const analyzer = scriptedAnalyzer();
   const origSetStep = wizard._setStep.bind(wizard);
   wizard._setStep = (title, desc, pct) => {
@@ -318,7 +338,7 @@ test('the wizard hands back a versioned profile and never writes storage itself'
 });
 
 test('a cancelled vowel-set calibration changes nothing', async () => {
-  const { wizard, els } = buildWizard();
+  const { wizard, els } = vowelSetup();
   const analyzer = scriptedAnalyzer();
   const run = wizard.runVowelSetCalibration(analyzer);
   els.calSkipBtn.click();
@@ -328,7 +348,7 @@ test('a cancelled vowel-set calibration changes nothing', async () => {
 });
 
 test('too few usable vowel productions declines instead of calibrating on what it got', async () => {
-  const { wizard, els } = buildWizard();
+  const { wizard, els } = vowelSetup();
   const analyzer = scriptedAnalyzer();
   // No audio at all: every segment comes back empty, so none clears VOWEL_MIN_WINDOWS.
   analyzer.timeDomainData = new Float32Array(0);
@@ -342,7 +362,7 @@ test('too few usable vowel productions declines instead of calibrating on what i
 
 // A vowel-set run, driven the way the tests above drive it. Returns the analyzer's event log.
 async function runVowelSetWith(analyzer) {
-  const { wizard, els } = buildWizard();
+  const { wizard, els } = vowelSetup();
   const origSetStep = wizard._setStep.bind(wizard);
   wizard._setStep = (title, desc, pct) => {
     if (typeof title === 'string' && title.startsWith('Your range')) analyzer.beginPosture();
@@ -392,7 +412,7 @@ test('an analyzer without the excursion method still calibrates, and takes the p
 });
 
 test('late cancellation rolls back the provisional LPC ceiling', async () => {
-  const { wizard, els } = buildWizard();
+  const { wizard, els } = vowelSetup();
   const analyzer = scriptedAnalyzer();
   analyzer.lpcCeilingHz = 5500;
   analyzer.lpcCeilingSource = 'background';
@@ -410,7 +430,7 @@ test('late cancellation rolls back the provisional LPC ceiling', async () => {
 });
 
 test('a stalled worklet cannot supply duplicate calibration observations', async () => {
-  const { wizard } = buildWizard();
+  const { wizard } = vowelSetup();
   const analyzer = scriptedAnalyzer();
   analyzer.capture = {};
   analyzer.captureStats = { endSample: 4096 };
@@ -421,6 +441,66 @@ test('a stalled worklet cannot supply duplicate calibration observations', async
     title: 'Test', instruction: 'Hold', progressBase: 0, progressSpan: 10, holdSecs: 0.2,
   });
   assert.equal(windows.length, 1);
+});
+
+test('self-paced setup waits at a prompt, retries a missed vowel and can be closed from the screen', async () => {
+  const { wizard, els } = vowelSetup({ automatic: false });
+  const analyzer = scriptedAnalyzer();
+  let polls = 0;
+  analyzer.lastPitch = 0;
+  analyzer.update = () => { polls++; };
+  const run = wizard.runVowelSetCalibration(analyzer);
+  els.calNextBtn.click();
+  await waitFor(() => els.calNextBtn.textContent === 'Start vowel');
+  assert.equal(polls, 0, 'the hold cannot begin before the user starts it');
+  els.calNextBtn.click();
+  await waitFor(() => els.calNextBtn.textContent === 'Try again');
+  assert.ok(polls > 0);
+  assert.match(els.calStepTitle.textContent, /1 of 5/);
+  assert.equal(els.calSkipBtn.textContent, 'Skip vowel');
+  analyzer.lastPitch = 180;
+  els.calNextBtn.click();
+  await waitFor(() => els.calStepTitle.textContent.includes('2 of 5'));
+  els.calCloseBtn.click();
+  assert.equal((await run).outcome, 'cancelled');
+  assert.equal(analyzer.events.length, 0);
+});
+
+test('overload, silence, paused audio and pre-prompt samples cannot enter the vowel set', async () => {
+  const { wizard } = vowelSetup();
+  const analyzer = scriptedAnalyzer();
+  wizard.isWizardLoopActive = true;
+  wizard._show(true);
+  analyzer.audioCtx = { currentTime: 1, sampleRate: 100, state: 'running' };
+  analyzer.capture = {};
+  analyzer.captureStats = { endSample: 98 };
+  analyzer.update = () => {
+    const frame = Math.floor(wizard._time() / 60) + 1;
+    analyzer.captureStats.endSample = 98 + frame * 3;
+    analyzer.timeDomainData.fill(frame);
+    analyzer.inputClipped = frame === 4;
+    analyzer.lastPitch = frame === 5 ? 0 : 155;
+    analyzer.audioCtx.state = frame === 6 ? 'suspended' : 'running';
+  };
+  const frames = await wizard._captureAudioSegment(analyzer, { holdSecs: .5, progressBase: 0, progressSpan: 5 });
+  assert.ok(frames.length > 5);
+  assert.equal(frames[0][0], 7);
+  assert.notEqual(frames[0].buffer, frames[1].buffer);
+});
+
+test('the short voice check cannot pass on a frozen audio callback even with a confident last pitch', async () => {
+  const { wizard, els } = buildWizard();
+  const a = heldVowelAnalyzer();
+  a.capture = {};
+  a.captureStats = { endSample: 4096 };
+  const run = wizard.run(a);
+  els.calNextBtn.click();
+  await waitFor(() => els.calStepTitle.textContent.includes('Room Check ✓'));
+  els.calNextBtn.click();
+  await waitFor(() => /can.t hear you yet/.test(els.calStepDesc.textContent), 3500);
+  assert.equal(els.calNextBtn.style.display, 'none');
+  els.calSkipBtn.click();
+  assert.equal((await run).outcome, 'partial');
 });
 
 // ===== The quick room check: talking during it is never accepted silently =====================

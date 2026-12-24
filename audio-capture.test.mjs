@@ -3,6 +3,8 @@ import test from 'node:test';
 import { Spectrum } from './audio-spectrum.js';
 import { captureSuffix, clippedWindow } from './audio-capture.js';
 import { estimatePitchYin } from './pitch-estimator.js';
+import { colorPosition } from './voice-color.js';
+import { alertValue } from './live-feedback.js';
 
 globalThis.document = { getElementById: () => null };
 globalThis.window = {};
@@ -242,7 +244,7 @@ test('a learned range does not suppress excursions and room noise cannot teach a
   assert.equal(a.pitchConfidence, 0);
 });
 
-test('speech gate rejection precedes learning, summary and clip pitch', async () => {
+test('speech gate rejection precedes learning, pitch history, color and alerts', async () => {
   const { MockAudioContext } = await import('./tools/run-eval-harness.mjs');
   const a = new VoiceAnalyzer();
   const ctx = new MockAudioContext();
@@ -264,10 +266,12 @@ test('speech gate rejection precedes learning, summary and clip pitch', async ()
     assert.ok(a.pitchBeforeSpeechGate > 150);
     assert.equal(a.lastPitch > 0, accepted);
     assert.equal(a.pitchConfidence > 0, accepted);
+    assert.equal(colorPosition('pitch', a, a.lastAnalysisAt) != null, accepted);
+    assert.equal(alertValue(a, 'pitch', a.lastAnalysisAt) != null, accepted);
   }
   assert.equal(a.pitchProfile.samples.length, 1);
   assert.equal(a.pitchHistory.length, 1);
-  assert.equal(a.modalF0Buf.length, 1);
+  assert.ok(Math.abs(a.pitchHistory[0] - 160) < 1);
 });
 
 test('restarting room measurement clears voiced readings immediately', () => {

@@ -3,6 +3,7 @@ package com.voxarcade.wear
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
@@ -20,6 +21,8 @@ private val Context.necklaceDataStore: DataStore<Preferences> by preferencesData
 /** The persisted necklace configuration (mode/intensity + the two metric bands: pitch in Hz
  *  and spectral brightness in %, the latter NOT the app's resonance metric). */
 data class NecklaceSettings(
+    val pitchAlerts: Boolean = false,
+    val brightnessAlerts: Boolean = false,
     val mode: HapticMode = HapticMode.DISCREET,
     val intensity: Intensity = Intensity.GENTLE,
     val lowHz: Int = 130,
@@ -43,6 +46,8 @@ data class NecklaceSettings(
 class SettingsStore(private val context: Context) {
 
     private object Keys {
+        val PITCH_ALERTS = booleanPreferencesKey("pitch_alerts")
+        val BRIGHTNESS_ALERTS = booleanPreferencesKey("brightness_alerts")
         val MODE = stringPreferencesKey("mode")
         val INTENSITY = stringPreferencesKey("intensity")
         val LOW_HZ = intPreferencesKey("low_hz")
@@ -69,31 +74,42 @@ class SettingsStore(private val context: Context) {
     val flow: Flow<NecklaceSettings> = context.necklaceDataStore.data
         .catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
         .map { p ->
+            val low = (p[Keys.LOW_HZ] ?: defaults.lowHz)
+                .coerceIn(PitchDetector.MIN_HZ.toInt(), PitchDetector.MAX_HZ.toInt() - 10)
+            val dark = (p[Keys.RES_LOW] ?: defaults.brightLow).coerceIn(0, 95)
             NecklaceSettings(
+                pitchAlerts = p[Keys.PITCH_ALERTS] ?: defaults.pitchAlerts,
+                brightnessAlerts = p[Keys.BRIGHTNESS_ALERTS] ?: defaults.brightnessAlerts,
                 mode = p[Keys.MODE]?.let { runCatching { HapticMode.valueOf(it) }.getOrNull() }
                     ?: defaults.mode,
                 intensity = p[Keys.INTENSITY]?.let { runCatching { Intensity.valueOf(it) }.getOrNull() }
                     ?: defaults.intensity,
-                lowHz = p[Keys.LOW_HZ] ?: defaults.lowHz,
-                highHz = p[Keys.HIGH_HZ] ?: defaults.highHz,
-                brightLow = p[Keys.RES_LOW] ?: defaults.brightLow,
-                brightHigh = p[Keys.RES_HIGH] ?: defaults.brightHigh,
+                lowHz = low,
+                highHz = (p[Keys.HIGH_HZ] ?: defaults.highHz).coerceIn(low + 10, PitchDetector.MAX_HZ.toInt()),
+                brightLow = dark,
+                brightHigh = (p[Keys.RES_HIGH] ?: defaults.brightHigh).coerceIn(dark + 5, 100),
                 pitchDisplay = p[Keys.PITCH_DISPLAY]?.let { runCatching { PitchDisplay.valueOf(it) }.getOrNull() }
                     ?: defaults.pitchDisplay,
                 brightnessDisplay = p[Keys.RES_DISPLAY]?.let { runCatching { BrightnessDisplay.valueOf(it) }.getOrNull() }
                     ?: defaults.brightnessDisplay,
                 brightnessMethod = p[Keys.RES_METHOD]?.let { runCatching { BrightnessMethod.valueOf(it) }.getOrNull() }
                     ?: defaults.brightnessMethod,
-                noiseFloor = p[Keys.NOISE_FLOOR] ?: defaults.noiseFloor,
+                noiseFloor = p[Keys.NOISE_FLOOR]?.takeIf { it in 0f..0.2f } ?: defaults.noiseFloor,
             )
         }
 
+    suspend fun setPitchAlerts(v: Boolean) = context.necklaceDataStore.edit { it[Keys.PITCH_ALERTS] = v }
+    suspend fun setBrightnessAlerts(v: Boolean) = context.necklaceDataStore.edit { it[Keys.BRIGHTNESS_ALERTS] = v }
     suspend fun setMode(v: HapticMode) = context.necklaceDataStore.edit { it[Keys.MODE] = v.name }
     suspend fun setIntensity(v: Intensity) = context.necklaceDataStore.edit { it[Keys.INTENSITY] = v.name }
     suspend fun setLowHz(v: Int) = context.necklaceDataStore.edit { it[Keys.LOW_HZ] = v }
     suspend fun setHighHz(v: Int) = context.necklaceDataStore.edit { it[Keys.HIGH_HZ] = v }
     suspend fun setBrightLow(v: Int) = context.necklaceDataStore.edit { it[Keys.RES_LOW] = v }
     suspend fun setBrightHigh(v: Int) = context.necklaceDataStore.edit { it[Keys.RES_HIGH] = v }
+    suspend fun setBrightBand(low: Int, high: Int) = context.necklaceDataStore.edit {
+        it[Keys.RES_LOW] = low
+        it[Keys.RES_HIGH] = high
+    }
     suspend fun setPitchDisplay(v: PitchDisplay) = context.necklaceDataStore.edit { it[Keys.PITCH_DISPLAY] = v.name }
     suspend fun setBrightnessDisplay(v: BrightnessDisplay) = context.necklaceDataStore.edit { it[Keys.RES_DISPLAY] = v.name }
     suspend fun setBrightnessMethod(v: BrightnessMethod) = context.necklaceDataStore.edit { it[Keys.RES_METHOD] = v.name }

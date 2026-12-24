@@ -1,29 +1,88 @@
-# Android release checklist
+# Device checks before a client session
 
-Test at least one compact phone (320–360 CSS px wide) and one current large phone in Chrome. Samsung Internet is a useful secondary pass.
+Use practice audio you can discard. Start with a compact phone, then a larger
+phone, a tablet and a desktop. Include portrait and landscape. Try the browsers
+clients use, including Android Chrome, Samsung Internet and iOS Safari. Repeat
+in an installed window if that is how clients open the app.
+
+Record the device, OS, browser, mic, connection type, test phrase and anything
+unexpected. Leave names and client recordings out of the test notes.
 
 ## Layout and accessibility
 
-- Open Settings, Alerts, Help, DAF, Recordings, and every expanded Settings section.
-- Scroll to the final action in portrait and landscape with browser controls visible.
-- Open the keyboard in every text/number field; confirm the focused field and close control remain reachable.
-- Rotate while Settings or Alerts is open.
-- Verify Tab/keyboard focus stays inside Settings and calibration dialogs, and Escape closes them when a hardware keyboard is attached.
-- Enable Android’s largest font size and display size; confirm controls remain usable.
+- Open **Settings**, **Help**, **Clips**, **Practice**, **Charts**, **Targets &
+  alerts**, **Teleprompter**, **Audio delay** and **Review a recording**.
+  Reach the last action and the close control with browser controls visible.
+- Open a number field and a custom phrase while the keyboard is visible. Rotate
+  and confirm the field and the close or submit control are still reachable.
+- Enlarge text and display scaling. Try 200% zoom on desktop and a narrow
+  split-screen window on tablet. Check that key readings and actions stay legible.
+- Navigate by keyboard. Check focus inside dialogs, Escape, restoration to the
+  opener and the arrow keys in the review graph. With a screen reader, check
+  button names, the current review time, setup instructions and error messages.
+- Enable reduced motion, then test the blue and yellow palette. With system
+  colors forced, check graph lines, playback cursors, distribution bars
+  and the triangle and square shapes on the playback button.
 
-## Audio and sessions
+## Live input
 
-- Grant, deny, revoke, and re-grant microphone permission; confirm each error remains visible after the welcome screen closes.
-- Run initial calibration and guided resonance calibration from Settings.
-- Start and stop several sessions and verify the microphone indicator turns off.
-- Background the app for 30 seconds, return, and verify audio recovers cleanly.
-- Confirm the screen stays awake during a session where Wake Lock is supported, then can sleep after stopping.
+- Deny, grant, revoke and restore microphone access. Confirm each failure
+  gives a readable next step. Stop during the permission prompt, then allow
+  access. The canceled session should leave the microphone off.
+- Run a quiet room check and try one with speech. Retry from calibration
+  settings. In guided resonance setup, retry a vowel and cancel once before
+  completing. Confirm cancellation preserves the previous range.
+- Hold a comfortable sound, pause and start another sound. A quiet gap
+  should have no fresh pitch or resonance marker and no new vibration.
+  Compare **Live** with a timed average. The average can linger through a gap.
+- Repeat with a quiet voice, a higher pitch and background sound. Listen
+  back before interpreting a change. A blank estimate can be appropriate.
+- Use a personal target first without alerts and then with vibration enabled.
+  Check a brief excursion and a sustained one. Recheck thresholds after
+  changing the resonance range. Verify vibration on actual hardware.
+- Try a headset or USB mic, switch audio routes and disconnect the device.
+  Check recovery or the prompt to restart. With headphones on and low
+  volume, verify audio delay pauses during playback and starts off next session.
+- Background the app for 30 seconds and return. Check **Resume** if prompted.
+  Where supported, verify the wake lock releases after stopping. Start and end
+  several sessions and check the OS mic indicator after every **End**.
 
-## Alerts and installation
+## Recordings and guest privacy
 
-- Configure several vibration rules, reload, and verify they persist.
-- Trigger a vibration on a physical device and verify low-motion mode does not add shake.
-- Install from Chrome’s app menu, launch standalone, then launch once in airplane mode.
-- Export settings, reset them, and import the backup. Confirm private bulb credentials were not included in the JSON.
+- Open an existing file from the welcome screen. Review should work with
+  mic permission denied. Try an unsupported file, cancellation and a retry.
+- Record a phrase twice. Play both takes. Select and loop one vowel. Switch
+  between reference and current audio and check that only one plays at a time.
+  Clear the reference. Verify that the full original audio still downloads.
+- Compare matched words at similar pitch and then a different prompt. Check
+  the explanation when no comparison is available. Listen through a pause
+  while watching for gaps in the trace.
+- Check **End**, **Review last take** and deletion from **Clips**. Reopen the
+  app in airplane mode after one complete online load and repeat local practice.
+- In a **Guest session**, change settings, calibrate, record and pin a reference.
+  Start a fresh guest session. Confirm no earlier clips, custom text, targets,
+  calibrations or references appear. Exit guest mode and verify saved settings
+  return. Downloads stay on the device and need separate handling.
+- Export and import a test settings file. Check that bulb credentials and
+  recordings are absent. Treat voice goals and calibration values as personal.
 
-Automated browser smoke covers the compact viewport matrix, scrolling, orientation, focus trapping, the global error banner, the web manifest, and the pitch worker. Physical-device checks remain required for microphone routing, vibration hardware, browser chrome, and OEM keyboard behavior.
+## Optional second devices
+
+- Pair a phone microphone using both QR and manual entry. Check expiry,
+  code confirmation, denied permission and retry. Speak and confirm the
+  live meter responds to the phone. Try disconnecting mid-recording, then
+  reconnect and check the room again. Verify **Stop microphone** on the phone
+  releases the mic. Test on the intended network.
+- On a [Wear OS watch](../wear/README.md), check that **Voice** starts with
+  the mic off. Verify Start and Stop fit on the round screen. Check both
+  cue switches, room sampling, the test patterns, a pause and leaving the
+  activity. Keep watch brightness separate from browser formant spacing.
+
+## Automated coverage
+
+The browser smoke test covers compact viewports, orientation, dialog focus,
+permission races, Web Audio capture, review, guest isolation, installation of
+the offline cache and offline playback. Chromium also checks system-color
+overrides. The phone test simulates transport. These checks cannot establish
+real microphone routing, physical vibration, mobile keyboard behavior, or
+a successful call across devices.

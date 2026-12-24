@@ -60,3 +60,24 @@ test('VoiceAnalyzer.start stops acquired tracks when later setup fails', async (
   assert.equal(analyzer.stream, null);
   assert.equal(analyzer.audioCtx, null);
 });
+
+test('late permission releases the abandoned tracks without affecting a newer microphone request', async () => {
+  const requests = [];
+  navigator.mediaDevices.getUserMedia = () => new Promise((resolve, reject) => requests.push({ resolve, reject }));
+  const analyzer = new VoiceAnalyzer();
+  const first = analyzer.start();
+  analyzer.stop();
+  const second = analyzer.start();
+  let stops = 0;
+  requests[0].resolve({ getTracks: () => [{ stop() { stops++; } }] });
+  assert.equal((await first).error, 'AbortError');
+  assert.equal(stops, 1);
+  assert.equal(contexts[0].closed, true);
+  assert.equal(contexts[1].closed, false);
+  assert.equal(analyzer.audioCtx, contexts[1]);
+  analyzer.stop();
+  requests[1].reject(new DOMException('Denied', 'NotAllowedError'));
+  assert.equal((await second).error, 'AbortError');
+  assert.equal(contexts[1].closed, true);
+  assert.equal(analyzer.audioCtx, null);
+});

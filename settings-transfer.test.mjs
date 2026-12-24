@@ -22,6 +22,7 @@ test('exports portable preferences without credentials or unrelated storage', ()
     'vox:colorMode': 'gender',
     'vox:bulb:enabled': '1',
     'vox:speechGate': 'true',
+    'vox:daf:enabled': 'true',
     'vox:bulb:hueUser': 'secret-user',
     'vox:bulb:webhookUrl': 'https://example.invalid/private',
     unrelated: 'keep-me',
@@ -34,6 +35,15 @@ test('exports portable preferences without credentials or unrelated storage', ()
   });
 });
 
+test('each live color choice survives a local settings transfer', () => {
+  for (const mode of ['pitch', 'resonance', 'blend']) {
+    const bundle = exportPortableSettings(new MemoryStorage({ 'vox:colorMode': mode }));
+    const target = new MemoryStorage();
+    assert.equal(importPortableSettings(target, bundle), 1);
+    assert.equal(target.getItem('vox:colorMode'), mode);
+  }
+});
+
 test('imports only supported string preferences', () => {
   const storage = new MemoryStorage();
   const count = importPortableSettings(storage, {
@@ -42,6 +52,7 @@ test('imports only supported string preferences', () => {
     settings: {
       'vox:goalMode': 'masculinization',
       'vox:daf:delayMs': '9999',
+      'vox:daf:enabled': 'true',
       'vox:colorMode': 'rainbow',
       'vox:speechGate': '1',
       'vox:vibration:v1': '{broken',
@@ -54,6 +65,7 @@ test('imports only supported string preferences', () => {
   assert.equal(storage.getItem('vox:goalMode'), 'masculinization');
   assert.equal(storage.getItem('vox:speechGate'), 'true');
   assert.equal(storage.getItem('vox:daf:delayMs'), null);
+  assert.equal(storage.getItem('vox:daf:enabled'), null);
   assert.equal(storage.getItem('vox:colorMode'), null);
   assert.equal(storage.getItem('vox:vibration:v1'), null);
   assert.equal(storage.getItem('vox:bulb:httpUrl'), null);
@@ -64,4 +76,11 @@ test('reset removes all app-owned storage but preserves other applications', () 
   assert.equal(resetPortableSettings(storage), 2);
   assert.equal(storage.getItem('unrelated'), 'z');
   assert.equal(storage.length, 1);
+});
+
+test('an open-ended practice preference survives export and import', () => {
+  const source = new MemoryStorage({ 'vox:goalMode': 'explore' });
+  const target = new MemoryStorage();
+  importPortableSettings(target, exportPortableSettings(source));
+  assert.equal(target.getItem('vox:goalMode'), 'explore');
 });

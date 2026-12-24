@@ -4,7 +4,6 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.ln
-import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -44,20 +43,15 @@ enum class BrightnessMethod { HARMONIC, CEPSTRAL, LPC, CENTROID }
  *   - HARMONIC : peak-pick F1/F2 on a 3-tap smoothed magnitude envelope.
  *   - CEPSTRAL : low-quefrency liftered cepstral envelope, then peak-pick.
  *   - LPC      : Levinson-Durbin all-pole spectral envelope, then peak-pick.
- *   - CENTROID : pure spectral-centroid brightness (no formant tracking).
+ *   - CENTROID : centroid and tilt only (no formant tracking).
  *
- * Output is EMA-smoothed and updates only on confidently-voiced frames, decaying
- * [confidence] otherwise so the alert loop stays silent on silence/noise.
+ * Output is smoothed within voiced intervals. A pause clears the visible values.
  */
 class SpectralBrightnessEstimator(private val sampleRate: Int = 16_000) {
 
-    /** Selected measurement method (set from settings; read on the audio thread).
-     *  LPC is the default: it derives a true vocal-tract envelope (Levinson-Durbin
-     *  all-pole model) that's independent of the excitation harmonics, whereas
-     *  HARMONIC peak-picks the raw smoothed magnitude — which, at a held/steady
-     *  pitch, tends to lock onto strong F0 harmonics instead of tracking the
-     *  formant shifts from vowel/lip-rounding changes. */
+    /** All methods can be affected by pitch, the vowel, mic placement and noise. */
     @Volatile var method: BrightnessMethod = BrightnessMethod.LPC
+    private var lastMethod: BrightnessMethod? = null
 
     /** 0..1 spectral brightness: 0 = dark, 1 = bright/forward. Neutral 0.5 at rest.
      *  Not comparable with web/firmware `resonanceScore` — see the class doc. */
@@ -86,6 +80,7 @@ class SpectralBrightnessEstimator(private val sampleRate: Int = 16_000) {
     private var lpcGain = 0f
 
     fun reset() {
+        lastMethod = null
         spectralBrightness = 0.5f
         confidence = 0f
         f1Hz = 0f
@@ -98,12 +93,13 @@ class SpectralBrightnessEstimator(private val sampleRate: Int = 16_000) {
      */
     fun detect(frame: FloatArray, rms: Float, voiced: Boolean): Float {
         val n = frame.size
-        if (!voiced || rms < 0.012f || !isPowerOfTwo(n)) {
-            confidence *= 0.9f
+        if (!voiced || !rms.isFinite() || rms < 0.012f || n < 64 || !isPowerOfTwo(n)) {
+            reset()
             return spectralBrightness
         }
         ensure(n)
         val m = method // snapshot the volatile once per frame
+        if (m != lastMethod) reset()
 
         for (i in 0 until n) {
             re[i] = frame[i] * window[i]
@@ -122,7 +118,10 @@ class SpectralBrightnessEstimator(private val sampleRate: Int = 16_000) {
             mag[k] = mg
             total += mg.toDouble()
         }
-        if (total < 1e-6) { confidence *= 0.9f; return spectralBrightness }
+        if (!total.isFinite() || total < 1e-6) {
+            reset()
+            return spectralBrightness
+        }
 
         // Spectral tilt (high vs low band) and centroid — cheap, method-independent.
         val low = bandEnergy(80f, 1200f, binHz, half)
@@ -136,39 +135,38 @@ class SpectralBrightnessEstimator(private val sampleRate: Int = 16_000) {
 
         // Build the method's spectral envelope into env[] for formant peak-picking.
         when (m) {
-            BrightnessMethod.HARMONIC, BrightnessMethod.CENTROID -> smoothEnvelope(half)
+            BrightnessMethod.CENTROID -> Unit
+            BrightnessMethod.HARMONIC -> smoothEnvelope(half)
             BrightnessMethod.CEPSTRAL -> cepstralEnvelope(n, half)
-            BrightnessMethod.LPC -> if (haveLpc) lpcEnvelope(half, binHz) else smoothEnvelope(half)
+            BrightnessMethod.LPC -> if (haveLpc) lpcEnvelope(half) else {
+                reset()
+                return spectralBrightness
+            }
         }
 
-        f1Hz = peakHzInBand(250f, 1000f, binHz, half)
-        f2Hz = peakHzInBand(900f, 2800f, binHz, half)
-        val f1Found = f1Hz in 250f..1100f
-        val f2Found = f2Hz in 900f..2800f
+        f1Hz = if (m == BrightnessMethod.CENTROID) 0f else peakHzInBand(250f, 1000f, binHz, half)
+        f2Hz = if (m == BrightnessMethod.CENTROID) 0f else
+            peakHzInBand(maxOf(900f, f1Hz + 150f), 2800f, binHz, half)
+        if (m != BrightnessMethod.CENTROID && (f1Hz == 0f || f2Hz == 0f)) {
+            reset()
+            return spectralBrightness
+        }
         val f1Score = norm(f1Hz, 300f, 900f)
         val f2Score = norm(f2Hz, 1100f, 2300f)
-        val formantScore = when {
-            f1Found && f2Found -> 0.4f * f1Score + 0.6f * f2Score
-            f2Found -> f2Score
-            f1Found -> f1Score
-            else -> -1f
-        }
-
-        val raw: Float
-        val conf: Float
-        if (m == BrightnessMethod.CENTROID) {
-            // Pure brightness — no formant requirement.
-            raw = (0.6f * centroidScore + 0.4f * tilt).coerceIn(0f, 1f)
-            val snr = (high / (low + 1e-9)).toFloat()
-            conf = min(1f, snr * 1.6f).coerceIn(0f, 1f)
+        val formantScore = 0.4f * f1Score + 0.6f * f2Score
+        val raw = if (m == BrightnessMethod.CENTROID) {
+            0.6f * centroidScore + 0.4f * tilt
         } else {
-            raw = if (formantScore < 0f) brightness
-                  else (0.65f * formantScore + 0.35f * brightness).coerceIn(0f, 1f)
-            val snr = (high / (low + 1e-9)).toFloat()
-            conf = (min(1f, snr * 1.6f) * (if (f2Found) 1f else 0.4f)).coerceIn(0f, 1f)
+            0.65f * formantScore + 0.35f * brightness
         }
-        confidence = conf
-        spectralBrightness += (raw - spectralBrightness) * (0.08f + 0.12f * confidence)
+        // The high/low ratio is a brightness cue itself. Using it as a
+        // signal-to-noise estimate systematically hides darker sounds. Require
+        // energy in the measured band and agreement over successive frames.
+        val difference = kotlin.math.abs(raw - spectralBrightness)
+        confidence = if (lastMethod == null) 0f else
+            ((low + high) / total).toFloat().coerceIn(0f, 1f) * (1f - difference * 2f).coerceIn(0f, 1f)
+        spectralBrightness = if (lastMethod == null) raw else spectralBrightness + 0.42f * (raw - spectralBrightness)
+        lastMethod = m
         return spectralBrightness
     }
 
@@ -203,7 +201,7 @@ class SpectralBrightnessEstimator(private val sampleRate: Int = 16_000) {
     }
 
     /** Evaluate the all-pole LPC spectral envelope |gain / A(e^jw)| across bins. */
-    private fun lpcEnvelope(half: Int, binHz: Float) {
+    private fun lpcEnvelope(half: Int) {
         for (k in 0 until half) {
             val w = PI * k / half
             var sr = 0.0; var si = 0.0
@@ -271,16 +269,22 @@ class SpectralBrightnessEstimator(private val sampleRate: Int = 16_000) {
     }
 
     private fun peakHzInBand(loHz: Float, hiHz: Float, binHz: Float, half: Int): Float {
-        val lo = (loHz / binHz).toInt().coerceIn(1, half - 1)
-        val hi = (hiHz / binHz).toInt().coerceIn(lo, half - 1)
+        val lo = (loHz / binHz).toInt().coerceAtLeast(1)
+        val hi = (hiHz / binHz).toInt().coerceAtMost(half - 2)
         var bestK = -1
         var bestV = 0f
-        for (k in lo..hi) if (env[k] > bestV) { bestV = env[k]; bestK = k }
-        if (bestK < 1 || bestK >= half - 1) return if (bestK >= 0) bestK * binHz else 0f
+        for (k in lo..hi) {
+            if (env[k] > bestV && env[k] > env[k - 1] && env[k] >= env[k + 1]) {
+                bestV = env[k]
+                bestK = k
+            }
+        }
+        if (bestK < 1) return 0f
         val a = env[bestK - 1]; val b = env[bestK]; val c = env[bestK + 1]
         val denom = (a - 2 * b + c)
         val offset = if (kotlin.math.abs(denom) > 1e-9f) 0.5f * (a - c) / denom else 0f
-        return (bestK + offset) * binHz
+        val hz = (bestK + offset.coerceIn(-0.5f, 0.5f)) * binHz
+        return if (hz in loHz..hiHz) hz else 0f
     }
 
     private fun norm(v: Float, lo: Float, hi: Float): Float =

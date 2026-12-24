@@ -1,51 +1,31 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildGoalTip, buildPhraseSpeechSummary } from './speech-feedback.js';
+import { buildPhraseSpeechSummary, localFeedbackVoice } from './speech-feedback.js';
 
-const phraseDef = {
-  text: 'Where are you going on Wednesday?',
-  focus: 'intonation',
-  contourHint: 'rising',
-  tip: 'Let the pitch lift toward the end of the question.',
-  weakWords: ['are', 'on'],
-};
-
-test('buildPhraseSpeechSummary: no usable take → guard sentence, no crash', () => {
-  const text = buildPhraseSpeechSummary({ scored: null, phraseDef, goalMode: 'feminization' });
-  assert.match(text, /try again/i);
+test('speech reads only supported measurements and the visible feedback', () => {
+  const result = { pitch: { medianHz: 181.4 }, resonance: { spacingHz: 1111.9 } };
+  const feedback = { endingText: 'Pitch rose near the end.', takeaway: 'Listen back first.' };
+  assert.equal(buildPhraseSpeechSummary({ result, feedback, name: 'Private', phrase: 'Secret' }),
+    'Median pitch was 181 hertz. Estimated formant spacing was 1112 hertz. Pitch rose near the end. Listen back first.');
 });
 
-test('buildPhraseSpeechSummary: high score → no retry nudge appended', () => {
-  const scored = { score: 95, takeaway: 'Solid take — press on!' };
-  const text = buildPhraseSpeechSummary({ scored, phraseDef, goalMode: 'feminization' });
-  assert.equal(text, 'Score: 95. Solid take — press on!');
+test('no synthetic score, missing resonance or repeated ending in speech', () => {
+  const result = { pitch: { medianHz: 190 }, resonance: null };
+  const feedback = { endingText: 'Pitch fell.', takeaway: 'Pitch fell. Play the take again.' };
+  assert.equal(buildPhraseSpeechSummary({ result, feedback }),
+    'Median pitch was 190 hertz. Pitch fell. Play the take again.');
 });
 
-test('buildPhraseSpeechSummary: low score → includes score, takeaway, and a retry nudge', () => {
-  const scored = { score: 60, takeaway: 'Strongest: “going” · work on “Wednesday”' };
-  const text = buildPhraseSpeechSummary({ scored, phraseDef, goalMode: 'feminization' });
-  assert.match(text, /^Score: 60\. Strongest: “going” · work on “Wednesday” Try again — /);
-  assert.match(text, /Let the pitch lift toward the end of the question\.$/);
+test('silent recordings can get a retry cue without invented numbers', () => {
+  assert.equal(buildPhraseSpeechSummary(), '');
+  assert.equal(buildPhraseSpeechSummary({ result: { pitch: null }, feedback: { takeaway: 'Try again.' } }), 'Try again.');
 });
 
-test('buildGoalTip: feminization and masculinization produce different, goal-specific language', () => {
-  const fem = buildGoalTip({ phraseDef, goalMode: 'feminization' });
-  const masc = buildGoalTip({ phraseDef, goalMode: 'masculinization' });
-  assert.notEqual(fem, masc);
-  assert.match(fem, /lighter, brighter voice/);
-  assert.match(masc, /deeper, heavier voice/);
-  // Always closes with the phrase's own coaching tip.
-  assert.match(fem, /Let the pitch lift toward the end of the question\.$/);
-  assert.match(masc, /Let the pitch lift toward the end of the question\.$/);
-});
-
-test('buildGoalTip: unknown/missing focus falls back to a generic goal nudge without throwing', () => {
-  const text = buildGoalTip({ phraseDef: { tip: 'Go dramatic.' }, goalMode: 'masculinization' });
-  assert.match(text, /aim for a deeper, heavier voice/);
-  assert.match(text, /Go dramatic\.$/);
-});
-
-test('buildGoalTip: defaults to feminization when goalMode is missing/invalid', () => {
-  const text = buildGoalTip({ phraseDef, goalMode: undefined });
-  assert.match(text, /lighter, brighter voice/);
+test('feedback requires a browser-reported local English voice', () => {
+  const local = { lang: 'en-AU', localService: true };
+  const voices = [{ lang: 'en', localService: false }, { lang: 'en-US' }, { lang: 'de', localService: true }];
+  assert.equal(localFeedbackVoice({ getVoices: () => voices }), null);
+  assert.equal(localFeedbackVoice({ getVoices: () => [...voices, local] }), local);
+  assert.equal(localFeedbackVoice({ getVoices: () => { throw new Error(); } }), null);
+  assert.equal(localFeedbackVoice(), null);
 });

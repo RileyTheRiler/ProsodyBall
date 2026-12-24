@@ -17,13 +17,19 @@ enum class BrightnessDisplay { PERCENT, FORMANTS }
  * testable and reusable.
  */
 object Readout {
+    /** Equal pitch intervals should move the ring by equal distances. */
+    fun pitchPosition(hz: Float): Float {
+        if (!hz.isFinite() || hz <= 0) return 0f
+        val minimum = PitchDetector.MIN_HZ
+        return (ln(hz / minimum) / ln(PitchDetector.MAX_HZ / minimum)).coerceIn(0f, 1f)
+    }
 
     private val NOTE_NAMES =
         arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 
     /** Nearest equal-tempered note name (e.g. 220 Hz → "A3"); "—" when unvoiced. */
     fun hzToNote(hz: Float): String {
-        if (hz <= 0f) return "—"
+        if (!hz.isFinite() || hz <= 0f) return "—"
         val midi = Math.round(69.0 + 12.0 * (ln(hz / 440.0) / ln(2.0))).toInt()
         val name = NOTE_NAMES[((midi % 12) + 12) % 12]
         val octave = midi / 12 - 1
@@ -36,11 +42,11 @@ object Readout {
      * cue; falls back to Hz when no reference is available.
      */
     fun pitch(hz: Float, mode: PitchDisplay, refHz: Float): String {
-        if (hz <= 0f) return "—"
+        if (!hz.isFinite() || hz <= 0f) return "—"
         return when (mode) {
             PitchDisplay.NOTE -> hzToNote(hz)
             PitchDisplay.RANGE -> {
-                if (refHz <= 0f) "${hz.roundToInt()} Hz"
+                if (!refHz.isFinite() || refHz <= 0f) "${hz.roundToInt()} Hz"
                 else {
                     val st = 12.0 * (ln(hz / refHz) / ln(2.0))
                     (if (st >= 0) "+" else "") + String.format(Locale.US, "%.1f st", st)
@@ -54,7 +60,7 @@ object Readout {
     fun spectralBrightness(pct: Float, f1: Float, f2: Float, mode: BrightnessDisplay): String =
         when (mode) {
             BrightnessDisplay.FORMANTS ->
-                if (f1 > 0f && f2 > 0f) "${f1.roundToInt()}/${f2.roundToInt()}" else "—"
-            BrightnessDisplay.PERCENT -> "${pct.roundToInt()}%"
+                if (f1 > 0f && f2 > f1 && f2.isFinite()) "${f1.roundToInt()}/${f2.roundToInt()} Hz" else "—"
+            BrightnessDisplay.PERCENT -> if (pct in 0f..100f) "${pct.roundToInt()}%" else "—"
         }
 }

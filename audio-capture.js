@@ -57,7 +57,7 @@ export async function attachCapture(analyzer, highPass) {
       const dt = gap || !lastEnd ? 1 / 60 : (end - lastEnd) / ctx.sampleRate;
       previous = index;
       lastEnd = end;
-      if (analyzer.waitingForRoomCheck) return;
+      if (analyzer.waitingForRoomCheck || analyzer.feedbackPaused) return;
       if (!analyzer.isCalibrated && end - 4096 < analyzer.roomCheckStart * ctx.sampleRate) return;
       stats.endSample = end;
       stats.frames++;
@@ -67,7 +67,7 @@ export async function attachCapture(analyzer, highPass) {
       energy();
       formants();
       consonants();
-      analyzer._analyzeFrame(dt, end / ctx.sampleRate);
+      analyzer._analyzeFrame(dt, end / ctx.sampleRate, main.magnitude);
       handle.onFrame?.(analyzer.timeDomainData, end);
     } finally {
       node.port.postMessage(samples, [samples.buffer]);
