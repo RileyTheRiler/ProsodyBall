@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'prosodyball-shell-';
-const CACHE_NAME = `${CACHE_PREFIX}v41`;
+const CACHE_NAME = `${CACHE_PREFIX}v42`;
 const APP_SHELL = [
   './',
   './index.html',
@@ -40,6 +40,7 @@ const APP_SHELL = [
   './capture-worklet.js',
   './recording-lifecycle.js',
   './recording-analysis.js',
+  './take-alignment.js',
   './recording-analysis-worker.js',
   './recording-review-client.js',
   './recording-review.js',
