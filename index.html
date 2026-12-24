@@ -102,6 +102,8 @@
       width: 100%;
     }
 
+    .metric-card[hidden] { display: none; }
+
     .ball-only {
       display: none;
     }
@@ -1457,7 +1459,6 @@
               <select id="necklaceHapticSrcSelect" aria-label="Necklace haptic trigger metric">
                 <option value="0" selected>Pitch</option>
                 <option value="1">Resonance</option>
-                <option value="2">Tone balance (estimate)</option>
               </select>
               <div id="necklacePitchFields" class="bulb-fields">
                 <label>Necklace pitch target low (Hz)<input id="necklaceTargetLoHz" class="bulb-input" type="number" min="50" max="500" step="5" placeholder="Target low (Hz)" aria-label="Necklace pitch target low (Hz)"></label>
@@ -1877,7 +1878,9 @@
             <canvas class="metric-card-canvas" id="expCanvasAttack" aria-hidden="true"></canvas>
             <span class="metric-card-desc">How quickly a sound begins</span>
           </button>
-          <button class="metric-card" type="button" data-metric="weight" aria-haspopup="dialog">
+          <!-- Hidden: the tone balance estimate tracks pitch and vowel more than phonation, so it
+               misreads practice (raising pitch alone reads heavier). Kept in the DOM so the readout code runs. -->
+          <button class="metric-card" type="button" data-metric="weight" aria-haspopup="dialog" hidden>
             <span class="metric-card-title">Tone balance<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M4 20l6-6M20 4l-6 6"/></svg></span>
             <span class="metric-card-value" id="expValWeight">—</span>
             <canvas class="metric-card-canvas" id="expCanvasWeight" aria-hidden="true"></canvas>

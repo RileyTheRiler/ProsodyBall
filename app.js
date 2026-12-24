@@ -106,6 +106,15 @@ const RESONANCE_PAUSE_SEC = 0.6;
 // Half the span YIN reads (20 ms of signal + the 50 Hz lag = ~43 ms), so the resonance stage's
 // voicing check is centred on the LPC window's centre. See VoiceAnalyzer._resonanceVoicing.
 const RESONANCE_VOICING_HALF_SPAN_S = 0.0215;
+// The deepest YIN dip the resonance stage still reads as voiced (displayed pitch: 0.30, and a
+// confidence above 0.4, i.e. a dip under ~0.18). Creaky and irregular phonation, mostly at vowel
+// edges and phrase ends, gives shallow dips: on LibriSpeech dev-clean 12% of frames inside stressed
+// vowels had no dip under 0.30 and 8% one between 0.18 and 0.30, up to 39% and 17% for some
+// speakers. Those frames' formants name vowels as well as any others (28.6% vs 28.5% correct), so
+// rejecting them only cost labels. At 0.45: stressed content-word vowels named right 28.0 -> 29.5%
+// (tools/connected-speech-benchmark.mjs); Hillenbrand and the synthetic checks unchanged. With no
+// pitch check at all the same benchmark reaches only 29.1%, so looser than this buys nothing.
+const RESONANCE_VOICING_MAX_CMND = 0.45;
 // Frames a canonical formant may go unmeasured before its tracker restarts from the next
 // measurement instead of gliding to it. Below the stale bound on purpose: a pause too short to
 // clear the reading (~67 ms and up) is still long enough for the next vowel to be a different
@@ -113,6 +122,21 @@ const RESONANCE_VOICING_HALF_SPAN_S = 0.0215;
 // Hillenbrand recordings this took tracked F2 within 10% from 68.7% to 82.3% (2, 4 and 8 all
 // within 0.4 points of each other); formant-tracker.test.mjs pins it.
 const FORMANT_REACQUIRE_FRAMES = 4;
+// THE SHOWN SCALE'S OWN SOLVE. The limits above (poles ≤ 5000 Hz, F3 ≤ 4500, F4 ≤ 4800) and the
+// ceiling are fixed for the speaker the app calibrated, so when that speaker brightens their
+// resonance, their upper formants leave the admitted band and the scale stops following.
+// Measured on LibriSpeech sentences resynthesised with every formant raised (Praat "Change
+// gender", pitch kept; Praat itself reads 1.081 and 1.167): the shown scale moved ×1.056 for
+// +8% and ×1.073 for +16%, and one bright voice read 11% DARKER. Raising the ceiling alone did
+// nothing, because the limits are absolute. So the shown scale gets a second solve whose ceiling
+// follows the speaker's own pooled scale (ceiling = RING_CEILING_PER_DELTA_F × ΔF; 5512.5 Hz at
+// the reference ΔF of 1078 Hz) and whose limits sit at 0.95 × that ceiling. Vowel naming keeps the
+// canonical solve, unchanged. Measured: +8% → ×1.062, +16% → ×1.112, no voice reads darker;
+// Hillenbrand shown-scale p90 |error| 5.0 → 4.6%; vowel naming identical; ~2% more time per frame.
+const RING_CEILING_PER_DELTA_F = 5512.5 / 1078;
+const RING_CEILING_MIN_HZ = 4500;
+const RING_CEILING_MAX_HZ = 7000;
+const RING_LIMIT_FRACTION = 0.95;
 // Presentation ramps for the "no reading" state (§5 Phase 4). Both in SECONDS, integrated
 // against the real frame interval. The fade-out is deliberately shorter than the shortest
 // measured suppression run on the Rainbow Passage (3 frames = 100 ms at the live rate), so
@@ -201,6 +225,7 @@ const MAX_SPARKLES = 100;                // Maximum sparkle particles in ball mo
 export class VoiceAnalyzer {
   constructor() {
     this.lpc = new LpcEstimator();
+    this.ringLpc = new LpcEstimator({ limitFraction: RING_LIMIT_FRACTION });
     this._buffers = {}; // Pre-allocated typed arrays for performance
     this.audioCtx = null;
     this.analyser = null;
@@ -289,6 +314,9 @@ export class VoiceAnalyzer {
     this._sinceScaleSec = 0;
     this.resonanceHeld = false;  // a visual bridge must never count as another observation
     this.resonanceEpoch = 0;
+    this._ringScalePool = [];    // the same, from the shown scale's own solve (RING_CEILING_PER_DELTA_F)
+    this.ringCeilingHz = 0;      // that solve's ceiling; 0 until the speaker's scale is known
+    this._ringDeltaF = 0;
 
     // ------ Phase 2: vowel conditioning (docs/RESONANCE_REDESIGN.md §5) ------
     // Also instrumented only. None of this reaches the interface: §6 is explicit that the
@@ -401,6 +429,7 @@ export class VoiceAnalyzer {
     this._lastValidRef = [0, 0, 0, 0];
     this._lastValidRefAge = [Infinity, Infinity, Infinity, Infinity];
     this._lpcSolveCount = 0;             // LPC solves this session; tools/estimator-discipline.mjs
+    this._ringSolveCount = 0;            // the ring's own solves (pooled frames only)
     // Cross-estimator agreement (§3.4). The secondaries never redefine the scale; they produce
     // this one number and nothing else.
     this.crossEstimatorAgreement = null; // null = no check has run yet
@@ -820,6 +849,9 @@ export class VoiceAnalyzer {
     this._scalePool = [];
     this._sinceScaleSec = 0;
     this.resonanceHeld = false;
+    this._ringScalePool = [];
+    this.ringCeilingHz = 0;
+    this._ringDeltaF = 0;
     this.formantPatternNormalized = [];
     this.formantPatternScaleFactor = 0;
     this.vowelId = null;
@@ -851,6 +883,7 @@ export class VoiceAnalyzer {
     this._lastValidRef = [0, 0, 0, 0];
     this._lastValidRefAge = [Infinity, Infinity, Infinity, Infinity];
     this._lpcSolveCount = 0;
+    this._ringSolveCount = 0;
     this.crossEstimatorAgreement = null;
     this.crossCheckDeltaFHz = { cepstral: 0, harmonic: 0 };
     this._crossPool = { cepstral: [], harmonic: [] };
@@ -1446,6 +1479,8 @@ export class VoiceAnalyzer {
       sampleRate: sr,
       minRms: this.isCalibrated ? Math.max(this.pitchRoomFloor * 1.5, this.noiseFloor * 0.8) : 0.015,
       workspace: this._resonanceVoicingWorkspace,
+      maxCmnd: RESONANCE_VOICING_MAX_CMND,
+      minConfidence: -1,
     });
     return { hz: result.hz, confidence: result.confidence };
   }
@@ -1858,7 +1893,7 @@ export class VoiceAnalyzer {
     // to the centred check.
     const v1Voiced = pitch > 0 && this.pitchConfidence > 0.4 && this.vowelLikelihood > 0.25;
     const resVoicing = this.vowelLikelihood > 0.25 ? this._resonanceVoicing() : { hz: 0, confidence: 0 };
-    this.resonanceVoiced = resVoicing.hz > 0 && resVoicing.confidence > 0.4;
+    this.resonanceVoiced = resVoicing.hz > 0;
     // The F0 v2 is given: displayed pitch when there is one (it has been through octave
     // correction), else the centred estimate.
     const resPitch = pitch > 0 ? pitch : resVoicing.hz;
@@ -2889,6 +2924,7 @@ export class VoiceAnalyzer {
       const weight = Math.max(1e-3, this.canonicalConfidence * this.canonicalSteadiness * scaleFit.fitQuality);
       addScaleFit(this._scalePool, { deltaF: scaleFit.deltaF, weight, accepted }, afterGap);
       if (this._scalePool.length > FORMANT_SCALE_POOL_FRAMES) this._scalePool.shift();
+      this._updateRingScale(canonical, afterGap);
     }
 
     // ---- 5. Cross-estimator check, at reduced rate (§3.4) -----------------------------
@@ -3064,16 +3100,20 @@ export class VoiceAnalyzer {
 
     this.resonanceSuppressed = false;
     this.resonanceSuppressReason = 'ok';
-    this.formantScaleHz = currentDeltaF;
-    this.apparentVtlV2Cm = 35000 / (2 * currentDeltaF);
+    // The shown scale comes from its own solve (see RING_CEILING_PER_DELTA_F); naming keeps the
+    // canonical pool. Whether anything is shown at all is still the canonical pool's decision.
+    const shownDeltaF = this._ringDeltaF > 0 ? this._ringDeltaF : currentDeltaF;
+    this.formantScaleHz = shownDeltaF;
+    this.apparentVtlV2Cm = 35000 / (2 * shownDeltaF);
     // Pattern and rhotic comparisons need context from other vowels.
     this.formantPattern = formantPatternResiduals(scaleInputs, pooled.deltaF);
     // ---- THE TWO SCALES, computed once, here (§4) ----------------------------------
     // `resonanceAbsolute` is what the perception model and every cross-speaker or cross-device
     // comparison read. `resonanceControl` is that same reading expressed inside a span, and it
     // is what the ball, the HUD and the haptics read. They are one measurement viewed twice —
-    // there is no second estimator, no second smoother and no second suppression decision.
-    this.resonanceAbsolute = resonanceAbsoluteV2(currentDeltaF);
+    // there is no second smoother and no second suppression decision. (The scale itself comes
+    // from the shown-scale solve, which differs from the canonical one only in its ceiling.)
+    this.resonanceAbsolute = resonanceAbsoluteV2(shownDeltaF);
     this.resonanceControl = resonanceControl(this.resonanceAbsolute, this.resonanceSpan);
     this.resonancePresent = this.resonanceControl != null;
 
@@ -3202,6 +3242,8 @@ export class VoiceAnalyzer {
     this._decayCanonicalStream();
     this.resonanceEpoch++;
     this._scalePool.length = this._rhoWindow.length = this._validityHistory.length = 0;
+    this._ringScalePool.length = 0;   // the ring keeps its ceiling, a property of the speaker
+    this._ringDeltaF = 0;
     this._lastValidRef.fill(0);
     this._lastValidRefAge.fill(Infinity);
     this._canF1Age = this._canF2Age = this._canF3Age = this._canF4Age = Infinity;
@@ -3485,6 +3527,31 @@ export class VoiceAnalyzer {
       this.lpcCeilingSource = 'background';
     }
     this._ceilingTracks = null;
+  }
+
+  // The shown scale's solve: at a ceiling that follows the speaker's pooled scale, with the
+  // admission limits scaled to it (RING_CEILING_PER_DELTA_F). It runs on exactly the frames that
+  // add to the canonical pool, with the same pitch inputs and weights, and pools the same way.
+  _updateRingScale(canonical, afterGap) {
+    const ceilingHz = this.ringCeilingHz || LPC_DEFAULT_CEILING_HZ;
+    const r = this.ringLpc.measure(this.timeDomainData, this.audioCtx.sampleRate, ceilingHz,
+      canonical?.periodicHz || 0, canonical?.sourceHz || 0);
+    this._ringSolveCount++;     // kept apart from _lpcSolveCount (the naming path's one solve per frame)
+    if (!r) return;
+    const v = frameValidity(r.measured, { bandwidths: r.bandwidths, residual: r.modelResidual });
+    const f = v.accepted || r.measured;
+    if (v.valid === false || !(f[2] > 0 || f[3] > 0)) return;
+    const fit = fitFormantScale(f);
+    if (!(fit.deltaF > 0)) return;
+    const weight = Math.max(1e-3, this.canonicalConfidence * this.canonicalSteadiness * fit.fitQuality);
+    addScaleFit(this._ringScalePool, { deltaF: fit.deltaF, weight, accepted: f }, afterGap);
+    if (this._ringScalePool.length > FORMANT_SCALE_POOL_FRAMES) this._ringScalePool.shift();
+    const pooled = poolFormantScale(this._ringScalePool, { includeRecent: true });
+    this._ringDeltaF = pooled.recentDeltaF || 0;
+    if (pooled.deltaF > 0) {
+      this.ringCeilingHz = Math.max(RING_CEILING_MIN_HZ,
+        Math.min(RING_CEILING_MAX_HZ, RING_CEILING_PER_DELTA_F * pooled.deltaF));
+    }
   }
 
   _resonanceLPC({ ceilingHz = LPC_DEFAULT_CEILING_HZ, periodicHz = 0, sourceHz = 0 } = {}) {
@@ -6684,7 +6751,8 @@ export class VoxBallGame {
       ? this._resDisplayValue
       : (this._lastBulbResonance != null ? this._lastBulbResonance : 0.5);
     this._lastBulbResonance = currentResonance;
-    const currentWeight = this.analyzer ? this.analyzer.weightSmoothed : 0.5;
+    // Weight is hidden (it tracks pitch and vowel, not phonation), so the bulb gets a neutral value.
+    const currentWeight = 0.5;
     this.bulbController?.update(this.ballHue, this.ballSat, this.ballLit, currentResonance, dt, currentWeight);
     this.updateMeters();
     this._updateLiveGuidance(now);

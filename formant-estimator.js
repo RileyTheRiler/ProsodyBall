@@ -129,8 +129,13 @@ export function averageVoicedCycles(filtered, length, rate, pitchHz, scratch) {
 // LPC solver. One workspace per stream. The measured arrays have zeros for
 // missing poles and remain independent of display defaults and prior frames.
 export class LpcEstimator {
-  constructor({ multiCeiling = false, reducedOrder = false } = {}) {
+  // limitFraction > 0 scales the pole, F3 and F4 admission limits with the ceiling (limit =
+  // limitFraction x ceiling) instead of the fixed 5000 / 4500 / 4800 Hz. The live ring's own
+  // solve uses it so a brighter voice's upper formants stay admissible (app.js,
+  // RING_CEILING_PER_DELTA_F). Vowel naming and recordings keep the fixed limits.
+  constructor({ multiCeiling = false, reducedOrder = false, limitFraction = 0 } = {}) {
     this._buffers = {};
+    this.limitFraction = limitFraction;
     this.multiCeiling = multiCeiling;
     this.reducedOrder = multiCeiling && reducedOrder;
   }
@@ -312,7 +317,10 @@ export class LpcEstimator {
     // independent ceiling settings. Let that pass search up to the
     // anti-alias corner for higher F4s and keep a narrow F2 candidate.
     // Dropping that candidate can shift F3 and F4 into the F2 and F3 slots.
-    const maxF4 = this.multiCeiling ? cutoffHz : F4_CEILING_HZ;
+    const followLimit = this.limitFraction > 0 ? this.limitFraction * ceilingHz : 0;
+    const maxF4 = followLimit || (this.multiCeiling ? cutoffHz : F4_CEILING_HZ);
+    const poleMaxHz = followLimit || Math.max(5000, maxF4);
+    const f3MaxHz = followLimit || 4500;
     for (let i = 0; i < order; i++) {
       const re = rootsRe[i];
       const im = rootsIm[i];
@@ -327,7 +335,7 @@ export class LpcEstimator {
       // pole up as F1. /ɑ/ at F0 180 reached the F1 slot as 1079 Hz on every frame and read as
       // /æ/; /ɛ/ lost its 536 Hz F1 entirely and abstained. Above F1 a pole that narrow is
       // still treated as a line, not a resonance, so nothing else changes.
-      if (freq >= 90 && freq <= Math.max(5000, maxF4) && bw > 0 && bw < 600) {
+      if (freq >= 90 && freq <= poleMaxHz && bw > 0 && bw < 600) {
         formants.push({ freq, bw, narrow: bw <= F1_LOCK_MAX_BW_HZ });
       }
     }
@@ -355,7 +363,7 @@ export class LpcEstimator {
           f1 = fm.freq; f1Bw = fm.bw;
         } else if (f2 === 0 && fm.freq >= 600 && fm.freq <= 3500 && fm.freq > f1 + minSep) {
           f2 = fm.freq; f2Bw = fm.bw;
-        } else if (f3 === 0 && fm.freq >= f3FloorHz && fm.freq <= 4500 && fm.freq > f2 + minSep) {
+        } else if (f3 === 0 && fm.freq >= f3FloorHz && fm.freq <= f3MaxHz && fm.freq > f2 + minSep) {
           f3 = fm.freq; f3Bw = fm.bw;
         } else if (f3 > 0 && f4 === 0 && fm.freq >= 3000 && fm.freq <= maxF4
                  && fm.freq > f3 + minSep && fm.bw < F4_MAX_BW_HZ) {
