@@ -110,7 +110,7 @@ export async function checkRecordingReview(page, { offline = false } = {}) {
   await ready();
   await page.click('#reviewMatch');
   const difference = await page.$eval('#reviewDifference', el => el.textContent);
-  if (!difference.includes('spacing 0 Hz')) throw new Error('Comparison failed: ' + difference);
+  if (!/about the same as the reference \(0%\)/.test(difference)) throw new Error('Comparison failed: ' + difference);
   if (offline) {
     if (!await page.$eval('#reviewListen', el => el.hidden)) throw new Error('Reference audio was available after changing files');
     await page.click('#reviewForget');

@@ -23,8 +23,14 @@ test('references can compare distinct sections of one take and exclude overlaps 
   ]) assert.equal(comparisonScope(pinned, { fromSec, toSec }, 'take'), expected);
 });
 
-test('reference contains only scalar measurements and prompt, with no retained audio or contours', () => {
+test('reference contains only measurements and prompt, with no retained audio', () => {
+  // Scalars, plus (for a take with an envelope, up to 30 s) the spacing
+  // track and the coarse envelope used to match moments. Never audio.
   assert.ok(Object.values(ref).every(item => typeof item !== 'object'));
+  const withEnvelope = referenceFor({ ...result, features: new Float32Array(result.spacingTrack.length * 12) }, 'a', 'hello');
+  for (const [key, item] of Object.entries(withEnvelope)) {
+    if (typeof item === 'object') assert.ok(['spacingTrack', 'features'].includes(key) && item instanceof Float32Array, key);
+  }
   const changed = { ...result, pitch: { medianHz: 185 }, resonance: { ...result.resonance, spacingHz: 1141 } };
   const comparable = compareTakes(ref, changed, 'hello');
   assert.match(comparable, /pitch -5 Hz/);
