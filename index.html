@@ -265,6 +265,7 @@
       justify-content: center;
       gap: 6px;
     }
+    .metric-card[hidden] { display: none; }
 
 
 
@@ -5298,7 +5299,6 @@
           <select id="necklaceHapticSrcSelect" class="theme-select btn-fill" aria-label="Necklace haptic trigger metric">
             <option value="0" selected>Train: Pitch</option>
             <option value="1">Train: Resonance</option>
-            <option value="2">Train: Vocal weight</option>
           </select>
           <div id="necklacePitchFields" class="bulb-fields">
             <input id="necklaceTargetLoHz" class="bulb-input" type="number" min="50" max="500" step="5" placeholder="Target low (Hz)" aria-label="Necklace pitch target low (Hz)">
@@ -5653,7 +5653,9 @@
           <canvas class="metric-card-canvas" id="expCanvasAttack"></canvas>
           <div class="metric-card-desc">Onset hardness — orb snaps solid on a hard attack, blooms slowly on a soft one</div>
         </div>
-        <div class="metric-card" data-metric="weight">
+        <!-- Hidden: the weight estimate tracks pitch and vowel more than phonation, so it misreads
+             practice (raising pitch alone reads heavier). Kept in the DOM so the readout code runs. -->
+        <div class="metric-card" data-metric="weight" hidden>
           <div class="metric-card-header">
             <span class="metric-card-title">Weight</span>
             <select id="weightModeSelect" class="res-method-select" aria-label="Weight cue">

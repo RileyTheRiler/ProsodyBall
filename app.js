@@ -4132,8 +4132,9 @@ export class VoxBallGame {
       return v == null ? dflt : v === 'true';
     };
     this.genderCues = {
-      // pitchZone, resonance always on; weight defaults on (source-only, reliable).
-      weight: cueOn('vox:genderCue:weight', true),
+      // pitchZone, resonance always on. Weight is kept for stored prefs but never used: see
+      // the enabledMap in the gender score.
+      weight: cueOn('vox:genderCue:weight', false),
       sibilant: cueOn('vox:genderCue:sibilant', true),
       intonation: cueOn('vox:genderCue:intonation', false),
       // Legacy keys preserved so stored user prefs are not silently lost.
@@ -8197,7 +8198,8 @@ export class VoxBallGame {
       ? this._resDisplayValue
       : (this._lastBulbResonance != null ? this._lastBulbResonance : 0.5);
     this._lastBulbResonance = currentResonance;
-    const currentWeight = this.analyzer ? this.analyzer.weightSmoothed : 0.5;
+    // Weight is hidden (it tracks pitch and vowel, not phonation), so the bulb gets a neutral value.
+    const currentWeight = 0.5;
     this.bulbController?.update(this.ballHue, this.ballSat, this.ballLit, currentResonance, dt, currentWeight);
     this.updateMeters();
     this._updateExpandedMetrics();
@@ -8695,7 +8697,11 @@ export class VoxBallGame {
     const enabledMap = {
       pitchZone: true,
       resonance: true,
-      weight: g.weight != null ? g.weight : true,
+      // Weight stays out of the colour. Its tilt and H1-H2 inputs track pitch and vowel more
+      // than phonation: on synthetic /a/ it reads 0.36 -> 0.71 (heavier) as F0 goes 110 -> 340 Hz
+      // with the source unchanged, so raising pitch pushed the ball toward masculine. Open
+      // quotient 0.4 vs 0.8 moves it by 0.12 against a 0.19 spread across pitch and vowel.
+      weight: false,
       sibilant: g.sibilant,
       intonation: g.intonation,
     };
