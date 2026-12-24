@@ -1,6 +1,7 @@
 import { checkRecordingSize, reviewAudio, sectionAudio, playbackWav } from './recording-review-client.js';
 import { analyzeSection } from './recording-analysis.js';
 import { ReferencePlayer } from './review-listening.js';
+import { ALIGN_MAX_FRAMES, alignedSpacing } from './take-alignment.js';
 
 export const AXIS = 33; // keep the cursor and time series clear of the Hz labels
 
@@ -19,11 +20,24 @@ const fullFit = result => result.resonance?.fourFormantSec >= 0.5 * result.suppo
 const positive = x => Number.isFinite(x) && x > 0;
 const comparableCoverage = result => result.coverage >= 0.35 && !(result.clippedSec > 0.1);
 const atHighPitch = hz => hz >= 260; // extra caution for the upper band in the recording benchmark
+// Matched-moment comparison (take-alignment.js). On LibriSpeech sentences
+// with pitch raised x1.26 or x1.5 and formants unchanged, it moved 0.0 to
+// 0.2% on average (p90 under 3.5%), so it tolerates a larger pitch change
+// than the whole-take median. Natural repeats of one RAVDESS sentence
+// differed by SD 2.6%, p90 2.4 to 3.3%; smaller changes are not shown as
+// brighter or darker.
+const MATCHED_MOMENT_PITCH_LIMIT_ST = 7;
+const MATCHED_MOMENT_REPEAT_PCT = 3;
 
 // A reference keeps only these numbers. In particular there is no Blob,
-// object URL, name, device ID or time series keeping a deleted take alive.
+// object URL, name or device ID keeping a deleted take alive. For takes up
+// to 30 s it also keeps the spacing track and a coarse spectral envelope per
+// 20 ms (take-alignment.js), so a repeat can be compared at the same
+// moments. Neither is audio, and both go when the reference is cleared.
 export function referenceFor(result, id, phrase, whole = result) {
+  const short = result.spacingTrack?.length <= ALIGN_MAX_FRAMES && result.features;
   return {
+    ...(short && { spacingTrack: Float32Array.from(result.spacingTrack), features: Float32Array.from(result.features) }),
     id, phrase, pitch: result.pitch?.medianHz, spacing: result.resonance?.spacingHz,
     pairedPitch: result.resonance?.pairedPitchHz, fullFit: fullFit(result),
     comparable: comparableCoverage(result),
@@ -63,16 +77,29 @@ export function compareTakes(reference, result, phrase) {
   if (fullFit(result) !== reference.fullFit) {
     return pitch + ' The upper formants differed in clarity. Try again in a quiet space.';
   }
-  // A practice safeguard, not a perceptual threshold. Compare pitch in
-  // the actual formant-bearing portions, which can differ from clip pitch.
-  if (Math.abs(12 * Math.log2(r.pairedPitchHz / reference.pairedPitch)) > 2) {
-    return pitch + ' Pitch differed by over two semitones during the vowels. Match pitch more closely to compare spacing.';
-  }
-  const spacing = Math.round(r.spacingHz - reference.spacing);
   const caution = atHighPitch(r.pairedPitchHz) || atHighPitch(reference.pairedPitch)
     ? ' At higher pitches individual formants are harder to locate. Repeat both takes before interpreting a difference.'
-    : ' Small differences may be measurement variation.';
-  return pitch + ' Formant spacing ' + signed(spacing) + ' Hz.' + caution;
+    : '';
+  // A practice safeguard, not a perceptual threshold. Compare pitch in
+  // the actual formant-bearing portions, which can differ from clip pitch.
+  const semitones = 12 * Math.log2(r.pairedPitchHz / reference.pairedPitch);
+  const aligned = alignedSpacing(reference, result);
+  if (aligned && Math.abs(semitones) <= MATCHED_MOMENT_PITCH_LIMIT_ST) {
+    const percent = Math.round(100 * (aligned.ratio - 1));
+    const compared = seconds(aligned.pairs * result.stepSec) + ' of matching vowel sound compared.';
+    const moved = Math.abs(semitones) > 2
+      ? ' Pitch ' + (semitones > 0 ? 'rose ' : 'fell ') + Math.round(Math.abs(semitones)) + ' semitones. Matching the same moments keeps that from moving spacing much on its own.'
+      : '';
+    const verdict = Math.abs(100 * (aligned.ratio - 1)) < MATCHED_MOMENT_REPEAT_PCT
+      ? ' Formant spacing is about the same as the reference (' + signed(percent) + '%). Repeats of one phrase usually differ by up to ' + MATCHED_MOMENT_REPEAT_PCT + '%.'
+      : ' Formant spacing ' + signed(percent) + '% at matching moments' + (percent > 0 ? ' (brighter).' : ' (darker).');
+    return pitch + verdict + ' ' + compared + moved + caution;
+  }
+  if (Math.abs(semitones) > 2) {
+    return pitch + ' Pitch differed by over ' + (aligned ? MATCHED_MOMENT_PITCH_LIMIT_ST : 'two') + ' semitones during the vowels. Match pitch more closely to compare spacing.';
+  }
+  const spacing = Math.round(r.spacingHz - reference.spacing);
+  return pitch + ' Formant spacing ' + signed(spacing) + ' Hz.' + (caution || ' Small differences may be measurement variation.');
 }
 
 // A real gap always stays blank, including at the clip boundaries.

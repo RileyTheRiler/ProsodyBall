@@ -8,6 +8,7 @@ import {
   fitFormantScale, frameValidity, formantBandSnrDb, LPC_CEILING_CANDIDATES_HZ,
   LPC_DEFAULT_CEILING_HZ, resonanceAbsoluteV2,
 } from './dsp-utils.js';
+import { ALIGN_DIM, alignmentFeatures } from './take-alignment.js';
 import { RESONANCE_POPULATION_SPAN, RESONANCE_METRIC_VERSION, resonanceControl } from './resonance-metric.js';
 
 // Decode to a single rate in OfflineAudioContext. This preserves the LPC
@@ -277,6 +278,7 @@ export function analyzeSection(whole, from, to) {
   const result = summarize(evidence, (end - start) / REVIEW_SAMPLE_RATE, whole.ceilingHz, whole.span);
   return {
     ...result, channel: whole.channel, channels: whole.channels,
+    features: whole.features?.subarray(first * ALIGN_DIM, last * ALIGN_DIM) ?? null,
     fromSec: start / REVIEW_SAMPLE_RATE, toSec: end / REVIEW_SAMPLE_RATE,
     startSec: (first * HOP + FRAME / 2 - start) / REVIEW_SAMPLE_RATE,
   };
@@ -325,5 +327,8 @@ export async function analyzeRecording(samples, {
     }
   }
   const evidence = { pitches, scales, hasF4, overloaded };
-  return { ...summarize(evidence, duration, ceilingHz, span), evidence };
+  // A coarse spectral envelope per frame, so a second take of the same
+  // words can be compared at matching moments (take-alignment.js).
+  const features = alignmentFeatures(samples, REVIEW_SAMPLE_RATE, frames, HOP, FRAME);
+  return { ...summarize(evidence, duration, ceilingHz, span), evidence, features };
 }

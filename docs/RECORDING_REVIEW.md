@@ -98,6 +98,50 @@ needs at least 35% of pitched time with spacing estimates and no more than
 those frames suppresses the spacing comparison. These are practical checks.
 A smaller difference can still affect the estimate.
 
+### Matched moments
+
+When both takes are 30 seconds or shorter, the comparison lines up the
+two takes moment by moment and compares spacing only where both had a
+reading at the same point in the words. It reports the change as a
+percentage. A change under 3% is reported as about the same, because
+plain repeats of one phrase differ by about that much. The match uses a
+coarse spectral envelope every 20 ms (dynamic time warping on mel
+cepstra). It works only for the same words in the same order. It cannot
+check the words, so the prompt check and the same-words confirmation
+still come first ("I used the same words or vowel"). A reference keeps that envelope and its spacing track
+in memory until you clear it. Neither is audio. Longer takes fall back
+to the whole-take median in Hz, with the two-semitone pitch check.
+
+Why: the whole-take median depends on which vowels happened to give a
+reading. When a voice brightens, a different set of frames qualifies,
+and the median moves for that reason too. Matching moments removes that
+effect. Measured with `tools/prepare-matched-takes.py` and
+`tools/matched-take-benchmark.mjs` (change in ln spacing, percent;
+p90 is the 90th percentile error from the applied change):
+
+| Pairs | Applied | Whole-take median | Matched moments |
+| --- | ---: | ---: | ---: |
+| 216 RAVDESS repeats of one sentence | 0 | SD 3.5, p90 4.2 | SD 1.4, p90 2.0 |
+| same, second take formants +8% | +7.7 | +6.0, p90 5.4 | +6.8, p90 2.7 |
+| same, second take formants +16% | +14.8 | +11.5, p90 9.8 | +13.5, p90 3.4 |
+| same, second take pitch +4 semitones | 0 | +0.3, p90 5.4 | −0.1, p90 2.3 |
+| 128 LibriSpeech sentences, formants +16% | +14.8 | +8.9, p90 15.7 | +12.8, p90 2.9 |
+| same, pitch +7 semitones only | 0 | −0.4, p90 2.1 | −0.1, p90 0.6 |
+| 120 LibriSpeech pairs of different sentences | 0 | SD 3.0 | SD 3.8 |
+
+RAVDESS ([Livingstone and Russo 2018](https://doi.org/10.1371/journal.pone.0196391),
+CC BY-NC-SA 4.0) has 24 actors saying two sentences twice. Changes were
+made with Praat "Change gender", which scales every formant together.
+Voice training usually moves the lower formants more, so real changes
+may be followed better or worse than this. These are actors and read
+speech, not clients before and after training.
+
+A pitch change alone moved matched spacing by 0.1% or less, so the
+matched comparison allows up to 7 semitones of pitch difference and says
+how far pitch moved. One bright female voice whose whole-take median read
+0.8% darker after a 16% brightening read 13.1% brighter at matched moments.
+Different sentences do not match: the prompt check matters.
+
 High pitches leave larger gaps between harmonics, making individual formants
 harder to locate. A change in vowel, background noise, mic processing or the
 formants available can shift ΔF. Repeat comparable takes and listen to the
