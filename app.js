@@ -4453,10 +4453,17 @@ export class VoxBallGame {
 
   /** Show/hide info-popup tooltips via JS (CSS-only approach was unreliable) */
   _setupInfoPopups() {
+    let tooltipCounter = 0;
     document.querySelectorAll('.info-wrapper').forEach(wrapper => {
       const popup = wrapper.querySelector('.info-popup');
       const trigger = wrapper.querySelector('.info-trigger');
       if (!popup || !trigger) return;
+
+      if (!popup.id) {
+        popup.id = `info-popup-${tooltipCounter++}`;
+      }
+      trigger.setAttribute('aria-describedby', popup.id);
+      trigger.setAttribute('aria-expanded', 'false');
 
       const show = () => {
         popup.removeAttribute('hidden');
@@ -4464,6 +4471,7 @@ export class VoxBallGame {
         popup.style.opacity = '1';
         popup.style.visibility = 'visible';
         popup.style.pointerEvents = 'auto';
+        trigger.setAttribute('aria-expanded', 'true');
       };
       const hide = () => {
         popup.style.display = 'none';
@@ -4471,6 +4479,7 @@ export class VoxBallGame {
         popup.style.visibility = 'hidden';
         popup.style.pointerEvents = 'none';
         popup.setAttribute('hidden', '');
+        trigger.setAttribute('aria-expanded', 'false');
       };
 
       wrapper.addEventListener('mouseenter', show);
